@@ -5,6 +5,7 @@ import type { KindRegistration } from "../registry/type.ts";
 
 /** 外部通知请求（服务面 `send` 的入参）。 */
 export interface NotifyRequest {
+  sessionId?: string;
   /** 种类：自己登记的动态 kind，或内置种类（内置的照走内置那一套开关与路由）。 */
   kind: NotifyKind;
   /** 展示强度；缺省即「没指定」，各出口回落自己的默认。 */

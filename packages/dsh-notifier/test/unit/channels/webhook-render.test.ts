@@ -16,6 +16,14 @@ function varsOf(over: Partial<Parameters<typeof renderWebhookBody>[2]> = {}) {
 }
 
 describe("模板渲染（纯函数，无网络）", () => {
+  it("sessionId is optional and remains JSON escaped", () => {
+    const template = '{"session":"{{sessionId}}"}';
+    expect(
+      JSON.parse(renderWebhookBody(template, "raw", varsOf({ sessionId: 'session-"quoted' })))
+        .session,
+    ).toBe('session-"quoted');
+    expect(JSON.parse(renderWebhookBody(template, "raw", varsOf())).session).toBe("");
+  });
   // 预设模板是对端 API 的契约：键名或结构漂移，用户的 ntfy/gotify 就再也收不到。
   // ntfy 的 priority 是数字（官方 JSON 协议 1..5；旧名称字面量由出口归一，见下）。
   it("空模板回落到预设默认模板，三个预设的顶层键各自固定", () => {

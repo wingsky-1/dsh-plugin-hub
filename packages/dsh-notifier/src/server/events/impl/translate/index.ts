@@ -30,7 +30,15 @@ function render(
   locale: NotificationLocale = "zh",
 ): Translation {
   const text = getNotifyKinds(locale)[kind];
-  return { ok: true, request: { kind, title: text.title, body: text.body(detail) } };
+  return {
+    ok: true,
+    request: {
+      kind,
+      title: text.title,
+      body: text.body(detail),
+      ...(detail.sessionId === undefined ? {} : { sessionId: detail.sessionId }),
+    },
+  };
 }
 
 /** 任务名；`agent` 可缺（提问载荷上是可选的），缺了就是没有任务名。 */
@@ -48,6 +56,7 @@ export function translateApproval(
     "ask",
     {
       tool: request.toolName,
+      sessionId: request.agent?.id,
       taskTitle: title.found ? title.title : undefined,
       reason: request.reason,
     },
@@ -66,6 +75,7 @@ export function translateUserQuestion(
     "question",
     {
       taskTitle: title.found ? title.title : undefined,
+      sessionId: request.agent?.id,
       question: first !== undefined && first.question.length > 0 ? first.question : undefined,
     },
     locale,
@@ -88,7 +98,7 @@ export function translateAgentStatus(
   if (!outcome.ok) return NOT_A_NOTIFICATION;
   return render(
     outcome.kind,
-    { taskTitle: outcome.taskTitle, durationMs: outcome.durationMs },
+    { taskTitle: outcome.taskTitle, durationMs: outcome.durationMs, sessionId: payload.agent.id },
     locale,
   );
 }
@@ -106,7 +116,11 @@ export function translateTurnStopping(
 ): Translation {
   const outcome = agentStates.observeTurnStopping(payload);
   if (!outcome.ok) return NOT_A_NOTIFICATION;
-  return render("turn-end", { turn: outcome.turn, taskTitle: outcome.taskTitle }, locale);
+  return render(
+    "turn-end",
+    { turn: outcome.turn, taskTitle: outcome.taskTitle, sessionId: payload.agent.id },
+    locale,
+  );
 }
 
 /** agent 出错 → `error`（错误文本 + turn + step + 任务名）。 */
@@ -119,6 +133,7 @@ export function translateAgentError(
     "error",
     {
       message: payload.error,
+      sessionId: payload.agent.id,
       taskTitle: title.found ? title.title : undefined,
       turn: payload.turn,
       step: payload.step,

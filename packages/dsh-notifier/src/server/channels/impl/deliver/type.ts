@@ -10,6 +10,7 @@ export type { NotifySeverity };
 
 /** 待投递消息：正文已渲染；无出口身份，`kind` / `ts` 是「这是什么、何时发生」而非收件人。 */
 export interface NotifyMessage {
+  sessionId?: string;
   title: string;
   body: string;
   severity?: NotifySeverity;

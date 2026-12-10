@@ -13,6 +13,7 @@ import type { NotifyKind } from "./kinds.ts";
  * 与投递域的 `NotifyMessage` 不同：请求是未加工的陈述，消息是已定稿的载荷。
  */
 export interface NotifyRequest {
+  sessionId?: string;
   /** 事件种类：裁决与路由据此查事件开关与频道。 */
   kind: NotifyKind;
   /**
