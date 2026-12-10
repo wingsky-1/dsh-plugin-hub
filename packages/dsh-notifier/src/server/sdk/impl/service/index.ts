@@ -134,6 +134,11 @@ class HostedService implements NotifierService {
         typeof title === "string" && title.length > 0 ? title : defaultTitle(this.readLocale()),
       body,
     };
+    if (request.sessionId !== undefined) {
+      if (typeof request.sessionId !== "string")
+        throw new Error("dsh-notifier: sessionId must be a string");
+      submit.sessionId = request.sessionId;
+    }
     const severity = request.severity;
     if (severity !== undefined) submit.severity = severity;
     this.pipeline.submit(submit);

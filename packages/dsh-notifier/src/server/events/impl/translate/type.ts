@@ -12,6 +12,7 @@ export type Translation = { ok: true; request: NotifyRequest } | { ok: false };
 
 /** 渲染一条通知需要的事实（不含工具参数等敏感信息）。 */
 export interface NotifyDetail {
+  sessionId?: string;
   tool?: string;
   taskTitle?: string;
   reason?: string;

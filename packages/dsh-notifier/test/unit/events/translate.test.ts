@@ -419,3 +419,13 @@ describe("prettyToolName：工具 ID 原样展示", () => {
     expect(prettyToolName(name)).toBe(text);
   });
 });
+
+describe("sessionId template context", () => {
+  it("carries the originating session through approval, question and error translation", () => {
+    const agent = makeAgent("session-link", "Task");
+    expect(requestOf(translateApproval(approval({ agent }))).sessionId).toBe(agent.id);
+    expect(requestOf(translateUserQuestion(question({ agent }))).sessionId).toBe(agent.id);
+    expect(requestOf(translateAgentError(agentError({ agent }))).sessionId).toBe(agent.id);
+    expect(requestOf(translateApproval(approval()))).not.toHaveProperty("sessionId");
+  });
+});
