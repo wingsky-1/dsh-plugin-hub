@@ -142,6 +142,17 @@ export function isLoopbackRequest(
  *
  * 闭包只保留 Context；每次请求重新 `get("connection", false)`，不缓存 connection 或方法。
  */
+/** 把 DSH 0.3 connection.admit() 的结果折成围栏判词；未知形状一律 fail-closed 403。 */
+function admitRejectionOf(admission: unknown): RemoteAdmissionRejection {
+  if (admission === null || typeof admission !== "object") return 403;
+  if ("peer" in admission) {
+    const peer = admission.peer;
+    return peer !== null && typeof peer === "object" ? undefined : 403;
+  }
+  const rejection = "rejection" in admission ? admission.rejection : undefined;
+  return rejection === 401 || rejection === 403 ? rejection : 403;
+}
+
 export function liveConnectionAdmission(ctx: ConnectionLookupContext): RemoteAdmissionSource {
   return () => {
     const connection = ctx.get("connection", false);
@@ -154,23 +165,7 @@ export function liveConnectionAdmission(ctx: ConnectionLookupContext): RemoteAdm
     // either an admitted Peer or a rejection. Keep the dynamic per-request lookup above.
     if ("admit" in connection && typeof connection.admit === "function") {
       const admit = connection.admit;
-      return (request) => {
-        const admission = admit.call(connection, request);
-        if (
-          admission !== null &&
-          typeof admission === "object" &&
-          "peer" in admission &&
-          admission.peer !== null &&
-          typeof admission.peer === "object"
-        ) {
-          return undefined;
-        }
-        const rejection =
-          admission !== null && typeof admission === "object" && "rejection" in admission
-            ? admission.rejection
-            : undefined;
-        return rejection === 401 || rejection === 403 ? rejection : 403;
-      };
+      return (request) => admitRejectionOf(admit.call(connection, request));
     }
     return undefined;
   };
