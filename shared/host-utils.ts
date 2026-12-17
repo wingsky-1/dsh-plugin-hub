@@ -145,16 +145,34 @@ export function isLoopbackRequest(
 export function liveConnectionAdmission(ctx: ConnectionLookupContext): RemoteAdmissionSource {
   return () => {
     const connection = ctx.get("connection", false);
-    if (
-      connection === null ||
-      typeof connection !== "object" ||
-      !("requestRejection" in connection) ||
-      typeof connection.requestRejection !== "function"
-    ) {
-      return undefined;
+    if (connection === null || typeof connection !== "object") return undefined;
+    if ("requestRejection" in connection && typeof connection.requestRejection === "function") {
+      const requestRejection = connection.requestRejection;
+      return (request) => requestRejection.call(connection, request) as RemoteAdmissionRejection;
     }
-    const requestRejection = connection.requestRejection;
-    return (request) => requestRejection.call(connection, request) as RemoteAdmissionRejection;
+    // DSH 0.3.0-rc.3 removed requestRejection(); HostConnectionService.admit() answers with
+    // either an admitted Peer or a rejection. Keep the dynamic per-request lookup above.
+    if ("admit" in connection && typeof connection.admit === "function") {
+      const admit = connection.admit;
+      return (request) => {
+        const admission = admit.call(connection, request);
+        if (
+          admission !== null &&
+          typeof admission === "object" &&
+          "peer" in admission &&
+          admission.peer !== null &&
+          typeof admission.peer === "object"
+        ) {
+          return undefined;
+        }
+        const rejection =
+          admission !== null && typeof admission === "object" && "rejection" in admission
+            ? admission.rejection
+            : undefined;
+        return rejection === 401 || rejection === 403 ? rejection : 403;
+      };
+    }
+    return undefined;
   };
 }
 
