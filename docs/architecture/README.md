@@ -73,7 +73,7 @@ flowchart LR
 
 | 机制 | 说明 | 实现位置 |
 |---|---|---|
-| **loopback 快路径 + 官方身份/Peer 生命周期** | loopback 直接走快路径；非回环短请求仅当官方 `requestRejection` 返回 `undefined` 时准入。非回环 SSE 还须经 `connection.admit` 保留 `PeerScope`，Peer 释放时立即停止广播并关闭。异常、401/403 或生命周期绑定失败均 fail-closed；逐插件隔离验证未完成 | `shared/host-utils.ts`；官方 `requestRejection` / `admit` seam |
+| **loopback 快路径 + 官方身份/Peer 生命周期** | 插件路由显式 `auth: "anonymous"` 保留自有围栏（0.3 WebServer 默认 `required`，0.3 connection 仍对 anonymous 做 Host/Origin 检查）。loopback 直接走快路径；非回环短请求实时读取 `ctx.connection`：0.2 优先 `requestRejection()`，0.3 回退 `admit()`，仅 `undefined`/有效 `PeerScope` 准入，401/403/503、未知结果、异常或伪 Peer fail-closed。非回环 SSE 还须经 `connection.admit` 保留 `PeerScope`，Peer 释放时立即停止广播并关闭；逐插件隔离验证未完成 | `shared/host-utils.ts`；官方 `requestRejection` / `admit` seam |
 | **官方 settings 存储** | 使用此机制的插件将配置存官方 `settings.register` 命名空间，cordis config 作 base 层，热更新由 `settings/document-updated` 驱动；notifier 当前自持 `config.json`，官方 settings 仅作迁移来源，见其 DA 视图 | `shared/settings-namespace.ts`（`installSettingsNamespace`） |
 | **客户端干净模块** | 只 `export function apply(ctx)` + `export const inject`；样式独立 `src/client/style.css`；构建期内联（`scripts/build/build-client.ts`） | 各包 `src/client/index.ts` |
 | **发布物自包含** | 第三方依赖构建期内联进 `lib/`，运行时零 npm 依赖；license 自动归集 `lib/THIRD-PARTY-LICENSES` | `scripts/build/` |
