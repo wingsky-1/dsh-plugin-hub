@@ -235,10 +235,10 @@ export const checks = [
 | --- | --- |
 | base 无 policy、head 是首次引入且通过 schema | 跳过数值比较，打印 notice（首次引导 PR 可以过） |
 | base 有 policy、head 删除 policy | exit 1（摘除门禁） |
-| base 与 head 都缺 policy / head 不可解析 | exit 2（必需事实源缺失或不可信） |
+| base 与 head 都缺 policy / head 不可解析 / schema 未知 | exit 2（必需事实源缺失或不可信；schema 升级须同 PR 更新比较器） |
 | 读 base 的 git ref 失败 | exit 2 |
-| 任意数字下降、布尔 `true` 变 `false` | exit 1 |
-| 删除 metric key、删除 `protectedPaths` 条目、改 `schema` 或 schema 未知 | exit 1（结构削弱）；schema 升级需同 PR 改比较器 |
+| 质量下限数字下降；全局 `lintWarnings` / `complexity` 阈值升高；布尔 `true` 变 `false` | exit 1（均属削弱） |
+| 删除 metric key、删除 `protectedPaths` 条目 | exit 1（结构削弱） |
 | 删除 `quality.packages[unit]` 且该单元运行时源码仍存在 | exit 1 |
 | 删除 `quality.packages[unit]` 且该单元运行时源码已不存在 | 允许（单元退役） |
 | 新单元源码存在但 policy 无条目 | exit 1（policy 校验） |
@@ -288,7 +288,7 @@ export const checks = [
 | ESLint shape 抑制（`max-lines` 49 / `max-lines-per-function` 56 / `maxDepth` 9） | 114/116 条，涉及 74 文件 | 这三条 shape 规则不再作为硬门禁；保留复杂度 10/15（当前 0 违规）与 0 warning | 直接清零：删 shape 规则（或只进报告），不保留 74 文件抑制 |
 | ESLint `no-unused-vars` 抑制 | 2 条，位于 `tools/lint/fixtures/lint-probe-fixture.ts` | 不在 lint 门禁保留抑制文件；夹具按结构类别处理或修掉 | 小整改（夹具，不是产品债），切换时一并清 |
 | CRAP 观察期 | `strict: false`，116 热点，`reviewBy 2026-11-08` 已过期 | CRAP 不作为门禁，也不进默认质量流程；从门禁体系退役（需要时本地临时跑） | 直接清零：删脚本与 `strict`/观察期开关，不再保留豁免 |
-| dir-imports 基线 + provider `--soft` | 三个包 quality 证据集合全为空；provider-usage 硬模式实测 exit 0 | 全包硬规则，无基线、无 `--soft` | 直接清零，无需改代码 |
+| dir-imports 基线 + provider `--soft` | 三个包 quality 证据集合全为空；provider-usage 硬模式实测 exit 0 | 无存量；该门禁是 2589 行的重构期架构守卫，不再大规模迭代后与成本不匹配，**门禁、基线、`--soft` 一并退役** | 直接清零，无需改代码 |
 | export-faces 分类与 legacy | legacy 1 条（provider-usage 的 `HotReloadableAdapter`）；faces 58/4/40；alias 0 | 保留导出面快照 diff 作为 ABI 契约（基线迁 `packages/<pkg>/export-surface.json`）；不做分类门禁 | 直接清零：去掉 faces 分类门禁与 alias；若仍要分类，只做一次归面裁决，不设白名单 |
 | `gate-exemptions.json` / `export-entry-alias.json` | 0 条 | 删除台账与豁免通道 | 直接清零 |
 | release observe 前置 `skip_observe_check` | override 逃生口 | release 调用 quality 实测后发布，无 override | 直接清零 |
@@ -346,7 +346,7 @@ override」清零。不需要任何大规模重构，也不引入新的豁免登
 
 - PR 计划在单包、多包、shared、docs-only、ci-only、未知路径、无 diff 基准七种输入下产出可预期的检查集合；plan 单测覆盖。
 - 新 PR gate 完跑耗时满足 p50 ≤ 3m / p90 ≤ 5m；日志里没有质量测量任务。
-- policy 比较器按 §5.6 表逐例有单测：降低数值/删 key/删 protectedPaths 条目/删仍存续单元条目/删 policy → exit 1；policy 不可解析、schema 未知、base ref 不可读 → exit 2；首次引入 policy 的引导 PR 跳过数值比较；退役单元可删条目；新单元缺条目判红。
+- policy 比较器按 §5.6 表逐例有单测：降低质量下限/提高全局 lintWarnings 或 complexity 阈值/删 key/删 protectedPaths 条目/删仍存续单元条目/删 policy → exit 1；policy 不可解析、schema 未知、base ref 不可读、base 与 head 都缺 policy → exit 2；首次引入 policy 的引导 PR 跳过数值比较；退役单元可删条目；新单元缺条目判红。
 - main push 红线审批不误红（不评估审批），`policy-monotonic` 以 `before` 为基仍挡住直接降低下限的 push。
 - `approved` 按 PR 级行为验证：新 push 后已有 `approved` 仍放行受保护路径；不带 `approved` 的受保护路径改动判红；补标签后触发重新评估并转绿。
 - 质量流程由夜间定时、手动 dispatch、release 调用三种入口都能跑，且 release 复用与独立运行同一套测量与判分。
