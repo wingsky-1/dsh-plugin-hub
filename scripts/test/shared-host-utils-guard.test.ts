@@ -242,18 +242,20 @@ test("非回环：官方 admission undefined 后按方法白名单放行", () =>
   assert.equal(rec.body, "");
 });
 
-test("非回环：401/403 原样返回且先于方法白名单", () => {
-  for (const status of [401, 403] as const) {
+test("非回环：401/403/503 原样返回且先于方法白名单", () => {
+  const expected = {
+    401: '{"error":"unauthorized"}',
+    403: '{"error":"forbidden: loopback-only"}',
+    503: '{"error":"authentication unavailable"}',
+  } as const;
+  for (const status of [401, 403, 503] as const) {
     const { rec, res } = fakeRes();
     const allow = guardLoopbackMethod(remoteReq({ method: "DELETE" }), res, ["GET"], {
       remoteAdmission: () => () => status,
     });
     assert.equal(allow, false, `${status} 不放行`);
     assert.equal(rec.status, status);
-    assert.equal(
-      rec.body,
-      status === 401 ? '{"error":"unauthorized"}' : '{"error":"forbidden: loopback-only"}',
-    );
+    assert.equal(rec.body, expected[status]);
   }
 });
 
@@ -283,7 +285,10 @@ test("非回环：admission 缺失、异常或返回未知值均 fail-closed 403
         throw new Error("admission failed");
       },
     ],
-    ["admission returns unknown", () => (() => 500) as unknown as () => 401 | 403 | undefined],
+    [
+      "admission returns unknown",
+      () => (() => 500) as unknown as () => 401 | 403 | 503 | undefined,
+    ],
   ];
   for (const [name, remoteAdmission] of cases) {
     const { rec, res } = fakeRes();
@@ -343,7 +348,9 @@ test("DSH 0.3：无 requestRejection 时回退 connection.admit()，保留 this 
       assert.equal(this.marker, "current");
       seen.push(request);
       const decision = request.headers["x-admit"];
+      if (decision === "unauth") return { rejection: 401 as const };
       if (decision === "deny") return { rejection: 403 as const };
+      if (decision === "unavailable") return { rejection: 503 as const };
       if (decision === "unknown") return { rejection: 500 } as unknown as { rejection: 403 };
       if (decision === "throw") throw new Error("admission failed");
       return { peer: { ctx: { effect: () => () => undefined } } };
@@ -356,10 +363,25 @@ test("DSH 0.3：无 requestRejection 时回退 connection.admit()，保留 this 
   assert.equal(routeFenceRejection(request, { remoteAdmission: source }), undefined);
   assert.deepEqual(seen, [request], "admit 收到原请求对象");
   assert.equal(
+    routeFenceRejection(remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "unauth" } }), {
+      remoteAdmission: source,
+    }),
+    401,
+  );
+  assert.equal(
     routeFenceRejection(remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "deny" } }), {
       remoteAdmission: source,
     }),
     403,
+  );
+  assert.equal(
+    routeFenceRejection(
+      remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "unavailable" } }),
+      {
+        remoteAdmission: source,
+      },
+    ),
+    503,
   );
   assert.equal(
     routeFenceRejection(remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "unknown" } }), {
@@ -375,6 +397,23 @@ test("DSH 0.3：无 requestRejection 时回退 connection.admit()，保留 this 
   );
   current = undefined;
   assert.equal(routeFenceRejection(remoteReq(), { remoteAdmission: source }), 403);
+});
+
+test("DSH 0.3 admit 伪形状 fail-closed：空对象与缺 ctx.effect 的 peer 不得放行", () => {
+  for (const admitted of [{}, { peer: {} }, { peer: { ctx: {} } }, null, 42]) {
+    const connection = { admit: () => admitted };
+    const source = liveConnectionAdmission({ get: () => connection });
+    assert.equal(
+      routeFenceRejection(remoteReq(), { remoteAdmission: source }),
+      403,
+      `admit 返回 ${JSON.stringify(admitted)} 必须 fail-closed`,
+    );
+  }
+  const connection = {
+    admit: () => ({ rejection: 503 }),
+  };
+  const source = liveConnectionAdmission({ get: () => connection });
+  assert.equal(routeFenceRejection(remoteReq(), { remoteAdmission: source }), 503);
 });
 
 test("DSH 0.2 兼容：requestRejection 与 admit 同时存在时优先 requestRejection", () => {
@@ -454,8 +493,8 @@ test("长连接 admission：loopback 不绑定 Peer，非回环保留官方 Peer
   assert.equal(peerCleanupCalls, 0, "admission 本身不注册 effect");
 });
 
-test("长连接 admission：401/403 保持，缺失/异常/未知结果 fail-closed", () => {
-  for (const status of [401, 403] as const) {
+test("长连接 admission：401/403/503 保持，缺失/异常/未知结果 fail-closed", () => {
+  for (const status of [401, 403, 503] as const) {
     assert.deepEqual(
       admitLongLivedRequest(remoteReq(), {
         remotePeerAdmission: () => () => ({ rejection: status }),
@@ -479,6 +518,17 @@ test("长连接 admission：401/403 保持，缺失/异常/未知结果 fail-clo
   assert.deepEqual(admitLongLivedRequest(remoteReq(), { remotePeerAdmission: () => invalid }), {
     rejection: 403,
   });
+  const malformed = [
+    () => ({}),
+    () => ({ rejection: 500 }),
+    () => ({ rejection: undefined }),
+    () => null,
+  ] as unknown as RemotePeerAdmissionSource[];
+  for (const source of malformed) {
+    assert.deepEqual(admitLongLivedRequest(remoteReq(), { remotePeerAdmission: source }), {
+      rejection: 403,
+    });
+  }
 });
 
 test("peer lifecycle：官方 ctx effect 释放与客户端 disposer 都能移除长连接", () => {
