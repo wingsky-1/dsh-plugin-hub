@@ -67,11 +67,13 @@ npx @deepseek-ai/dsh plugin --profile web update @wingsky-1/dsh-plugins-all
 > run `dsh plugin --profile web remove @wingsky-1/dsh-gzip` to uninstall after upgrading.
 >
 > `@wingsky-1/dsh-lan-proxy` is retired (#1159) and no longer ships with the bundle. DSH
-> `0.2.2-rc.5` provides a concrete LAN bind, TLS, Host/Origin and token/session identity
+> `0.3.0-rc.5` provides a concrete LAN bind, TLS, Host/Origin and token/session identity
 > admission, but the old proxy rewriting, Brotli, WS bridge/keep-alive and local CA
-> management have no equivalence promise. Short requests and long streams now depend on
-> official `requestRejection` identity admission and an admitted Peer lifecycle respectively;
-> do not treat every plugin as LAN-ready before isolated verification. See the
+> management have no equivalence promise. Plugin routes declare `auth: "anonymous"` explicitly to
+> keep their own fence (the 0.3 connection service still applies Host/Origin source checks):
+> short requests use official `requestRejection`/`admit` identity admission
+> (401/403/503/fail-closed), and long streams use an admitted Peer lifecycle; do not treat every
+> plugin as LAN-ready before isolated verification. See the
 > [migration guide](../../docs/migrations/dsh-lan-proxy.md). Users who installed it should run
 > `dsh plugin --profile web remove @wingsky-1/dsh-lan-proxy` to uninstall.
 >
