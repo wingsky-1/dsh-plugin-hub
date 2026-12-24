@@ -1,6 +1,9 @@
 /**
- * api 域路由块：注册端点并给每条请求套上围栏——回环围栏（非回环一律 403，必须用共享层默认参数：放行 `no-cors` 的开关
- * 只给资源伺服路由）、方法围栏（方法不在表里给 405 而不是 404）、异常收口（漏出去的异常留下的不是错误页，是一个挂住的连接）。
+ * api 域路由块：注册端点并给每条请求套上围栏——回环/官方认证围栏（loopback 快路径；非回环走
+ * connection admission 的 401/403/503，必须用共享层默认参数：放行 `no-cors` 的开关只给资源伺服
+ * 路由）、方法围栏（方法不在表里给 405 而不是 404）、异常收口（漏出去的异常留下的不是错误页，
+ * 是一个挂住的连接）。路由以 `auth: "anonymous"` 注册：DSH 0.3 WebServer 缺省 `required` 会在
+ * handler 前拒绝，认证由本块的围栏统一承担（0.3 connection 仍对 anonymous 路由做源检查）。
  */
 import type { ServerResponse } from "node:http";
 import { REFUSAL_CODES } from "../../../../shared/interface.ts";
@@ -70,14 +73,23 @@ export function sendRefused(
   sendJson(res, status, { error: reason, code, status }, headers);
 }
 
-/** 认证围栏 401/403 的结构化拒绝出口；调用方不再各自携带 refusal code 映射。 */
-export function sendRouteRefusal(res: ServerResponse, rejection: 401 | 403): void {
-  sendRefused(
-    res,
-    rejection,
-    rejection === 401 ? REFUSAL_CODES.UNAUTHORIZED : REFUSAL_CODES.FORBIDDEN_LOOPBACK,
-    rejection === 401 ? "unauthorized" : "forbidden: loopback-only",
-  );
+/** 认证围栏 401/403/503 的结构化拒绝出口；调用方不再各自携带 refusal code 映射。
+ * 503 是官方认证服务不可用（0.3 connection.admit / webserver/authorize 的拒绝面），
+ * 与来源非法的 403 分开，客户端据此给可重试提示而不是回环引导。 */
+export function sendRouteRefusal(res: ServerResponse, rejection: 401 | 403 | 503): void {
+  const code =
+    rejection === 401
+      ? REFUSAL_CODES.UNAUTHORIZED
+      : rejection === 503
+        ? REFUSAL_CODES.AUTH_UNAVAILABLE
+        : REFUSAL_CODES.FORBIDDEN_LOOPBACK;
+  const reason =
+    rejection === 401
+      ? "unauthorized"
+      : rejection === 503
+        ? "authentication unavailable"
+        : "forbidden: loopback-only";
+  sendRefused(res, rejection, code, reason);
 }
 
 /**
@@ -131,6 +143,11 @@ function registerAll(
       register({
         kind: "exact",
         path: endpoint.path,
+        // DSH 0.3 的 WebServer 路由默认 auth=required（无 webserver/authorize 授权者时
+        // 直接 503，根本到不了 handler）。本插件自己承担认证围栏：显式 anonymous 让
+        // 0.3 的 connection 仍执行 Host/Origin isTrustedRequest 检查后放行到 handler，
+        // handler 内的 routeFenceRejection 继续做所有权判定与非回环 401/403/503/fail-closed。
+        auth: "anonymous",
         handler: (req, res) => {
           const rejection = remote.fence(req);
           if (rejection !== undefined) {

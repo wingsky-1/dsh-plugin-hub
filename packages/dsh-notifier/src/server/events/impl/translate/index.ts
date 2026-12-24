@@ -133,7 +133,8 @@ export function translateAgentError(
     "error",
     {
       message: payload.error,
-      sessionId: payload.agent.id,
+      // 畸形载荷缺 agent（或 id 非字符串）时不丢这条错误通知：sessionId 是可选上下文，缺失就不外发。
+      sessionId: typeof payload.agent?.id === "string" ? payload.agent.id : undefined,
       taskTitle: title.found ? title.title : undefined,
       turn: payload.turn,
       step: payload.step,

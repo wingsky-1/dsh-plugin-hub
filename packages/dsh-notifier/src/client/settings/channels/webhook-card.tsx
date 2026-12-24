@@ -238,6 +238,7 @@ export function webhookCard(
     "{{severity}}",
     "{{priority}}",
     "{{source}}",
+    "{{sessionId}}",
   ];
   const insertTpl = (token: string): void => {
     insertTokenAtCursor(chId, token, ch.template || "", function (next) {

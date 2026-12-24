@@ -9,7 +9,7 @@ import {
   assertEventReachability,
   assertRealCordisContextSemantics,
 } from "../../../../test/smoke-lib.ts";
-import { pollUntil, settleMicrotasks } from "../helpers.ts";
+import { jsonReq, makeRes, pollUntil, settleMicrotasks } from "../helpers.ts";
 import {
   ROUTE_PATHS,
   countKind,
@@ -223,10 +223,114 @@ function registerAssemblyGuards(): void {
   });
 }
 
+function registerConnectionAdmission(): void {
+  it("组合根：非回环短请求现读 ctx.connection.admit（401/403/503 透传，有效 peer 放行，坏形状 fail-closed）", async () => {
+    const cases: Array<{
+      readonly label: string;
+      readonly admitted: unknown;
+      readonly status: number;
+      readonly code?: string;
+      readonly error?: string;
+    }> = [
+      {
+        label: "rejection 401",
+        admitted: { rejection: 401 },
+        status: 401,
+        code: "UNAUTHORIZED",
+        error: "unauthorized",
+      },
+      {
+        label: "rejection 503",
+        admitted: { rejection: 503 },
+        status: 503,
+        code: "AUTH_UNAVAILABLE",
+        error: "authentication unavailable",
+      },
+      {
+        label: "有效 peer",
+        admitted: { peer: { ctx: { effect: () => () => {} } } },
+        status: 200,
+      },
+      {
+        label: "peer 缺 ctx.effect",
+        admitted: { peer: {} },
+        status: 403,
+        code: "FORBIDDEN_LOOPBACK",
+        error: "forbidden: loopback-only",
+      },
+      {
+        label: "空对象",
+        admitted: {},
+        status: 403,
+        code: "FORBIDDEN_LOOPBACK",
+        error: "forbidden: loopback-only",
+      },
+    ];
+    let admitted: unknown = cases[0]!.admitted;
+    const connection = { admit: () => admitted };
+    const { host, root, unmount } = await mount({ services: { connection } });
+    const route = host.routes.find((item) => item.path === "/api/dsh-notifier/config");
+    if (route === undefined) throw new Error("config 路由未注册");
+    expect(route.auth).toBe("anonymous");
+
+    for (const item of cases) {
+      admitted = item.admitted;
+      const captured = makeRes();
+      route.handler(
+        jsonReq({
+          method: "GET",
+          url: "/api/dsh-notifier/config",
+          remoteAddress: "192.168.1.5",
+          host: "192.168.1.5:3080",
+        }),
+        captured.res,
+      );
+      await pollUntil(() => captured.rec.headersSent, `${item.label} 响应写出`);
+      expect(captured.rec.status, item.label).toBe(item.status);
+      if (item.status === 200) {
+        expect(captured.json().ok, item.label).toBe(true);
+      } else {
+        expect(captured.json(), item.label).toEqual({
+          error: item.error,
+          code: item.code,
+          status: item.status,
+        });
+      }
+    }
+
+    // connection 缺失（未提供）时非回环一律 fail-closed 403；回环快路径不受影响。
+    await unmount();
+    const withoutConnection = await mount({});
+    const bareRoute = withoutConnection.host.routes.find(
+      (item) => item.path === "/api/dsh-notifier/config",
+    );
+    if (bareRoute === undefined) throw new Error("config 路由未注册");
+    const remote = makeRes();
+    bareRoute.handler(
+      jsonReq({
+        method: "GET",
+        url: "/api/dsh-notifier/config",
+        remoteAddress: "192.168.1.5",
+        host: "192.168.1.5:3080",
+      }),
+      remote.res,
+    );
+    await pollUntil(() => remote.rec.headersSent, "无 connection 时拒绝写出");
+    expect(remote.rec.status).toBe(403);
+    const loopback = makeRes();
+    bareRoute.handler(jsonReq({ method: "GET", url: "/api/dsh-notifier/config" }), loopback.res);
+    await pollUntil(() => loopback.rec.headersSent, "回环快路径写出");
+    expect(loopback.rec.status).toBe(200);
+    expect(root.get("wingsky.notifier", false)).toBeUndefined();
+    await withoutConnection.unmount();
+  });
+}
+
 describe("装配与暴露", () => {
   registerServiceExposure();
   registerLocaleFallbacks();
   registerAssemblyGuards();
+  registerConnectionAdmission();
 });
 
 /**

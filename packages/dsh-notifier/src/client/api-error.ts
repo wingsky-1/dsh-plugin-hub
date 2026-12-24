@@ -7,9 +7,11 @@
  * 顺序因此是契约本身，必须能被直连单测打红：
  *
  *   1. 结构化 `code`（src/shared/refusal.ts 的闭集，两端同一份取值）——新宿主；
- *   2. 结构化 `status`——新宿主（也兼容只带状态码的中间形态）；
- *   3. 文案兜底——旧宿主只有 `HTTP 403` 这种 message。这条不是历史包袱：老服务端配新客户端时
- *      它是唯一信号，宿主端至今保持 `error` 为裸字符串正是为了让这条继续成立。
+ *   2. 结构化 `status`——新宿主（也兼容只带状态码的中间形态）；401/403 给回环/会话引导，
+ *      503 是认证服务不可用（另给一条可重试提示，绝不冒用 403 的 LAN 直连引导）；
+ *   3. 文案兜底——旧宿主只有 `HTTP 403` / `HTTP 401` / `HTTP 503` 这种 message。这条不是
+ *      历史包袱：老服务端配新客户端时它是唯一信号，宿主端至今保持 `error` 为裸字符串正是
+ *      为了让这条继续成立。
  *
  * 结构化命中时以结构化字段为准：`METHOD_NOT_ALLOWED` 即使状态码/文案里出现 403 也不给局域网引导
  * （那条引导只对回环围栏有意义）。
@@ -24,9 +26,9 @@ export type FailureTranslator = (key: NotifierLocaleKey) => string;
 
 /** 失败的可操作结论：界面只消费这三个字段，业务判断不再散落在各 catch 里。 */
 export interface ApiFailure {
-  /** 是否属围栏拒答（回环围栏或方法围栏）。 */
+  /** 是否属围栏拒答（回环 / 方法 / 认证不可用围栏）。 */
   refused: boolean;
-  /** 可操作引导；只有回环围栏拒答非空（非 403 一律空串，不给普通失败粘贴无关提示）。 */
+  /** 可操作引导；只有围栏拒答非空（非围栏一律空串，不给普通失败粘贴无关提示）。 */
   hint: string;
   /** 展示正文。 */
   message: string;
@@ -41,6 +43,28 @@ export interface HttpFailure {
 /** 围栏闭集的值域：从共享表派生，不抄第二份字面量。 */
 const REFUSAL_VALUES: readonly string[] = Object.values(REFUSAL_CODES);
 
+/** 结构化拒绝码 → 引导 key：401/403 是回环/会话认证提示，503 是认证服务不可用（不得给 LAN 引导）。 */
+function refusalHintKey(code: string): NotifierLocaleKey | null {
+  if (code === REFUSAL_CODES.FORBIDDEN_LOOPBACK || code === REFUSAL_CODES.UNAUTHORIZED) {
+    return "lanAccessHint";
+  }
+  if (code === REFUSAL_CODES.AUTH_UNAVAILABLE) return "authUnavailableHint";
+  return null;
+}
+
+/**
+ * 未命中结构化拒绝码时的兜底：401/403 走回环/会话认证提示，503 走认证服务不可用提示；
+ * 状态码不可读时只认 message 里的状态码本身（旧宿主 `HTTP 403` 形态）。
+ */
+function fallbackHintKey(status: number | undefined, message: string): NotifierLocaleKey | null {
+  if (status === 401 || status === 403) return "lanAccessHint";
+  if (status === 503) return "authUnavailableHint";
+  if (status !== undefined) return null;
+  if (message.includes("503")) return "authUnavailableHint";
+  if (message.includes("401") || message.includes("403")) return "lanAccessHint";
+  return null;
+}
+
 /**
  * 判定一次失败的结论。
  *
@@ -53,21 +77,15 @@ export function apiFailureOf(error: unknown, t: FailureTranslator): ApiFailure {
   const message = failureMessageOf(error, source);
   const code = stringOf(source?.code);
   if (code !== undefined && REFUSAL_VALUES.includes(code)) {
+    const hintKey = refusalHintKey(code);
     return {
       refused: true,
-      hint:
-        code === REFUSAL_CODES.FORBIDDEN_LOOPBACK || code === REFUSAL_CODES.UNAUTHORIZED
-          ? t("lanAccessHint")
-          : "",
+      hint: hintKey === null ? "" : t(hintKey),
       message,
     };
   }
-  const status = numberOf(source?.status);
-  // 状态码是契约里最稳的一条：本服务端的 403 只有回环围栏一个来源。文案兜底只认「403」这个
-  // 状态码本身（旧宿主的 message 就是 `HTTP 403`），不是中文文案匹配。
-  if (status === 403 || (status === undefined && message.includes("403"))) {
-    return { refused: true, hint: t("lanAccessHint"), message };
-  }
+  const hintKey = fallbackHintKey(numberOf(source?.status), message);
+  if (hintKey !== null) return { refused: true, hint: t(hintKey), message };
   return { refused: false, hint: "", message };
 }
 

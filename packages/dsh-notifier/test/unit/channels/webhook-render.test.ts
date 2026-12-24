@@ -81,6 +81,22 @@ describe("模板渲染（纯函数，无网络）", () => {
     expect(parsed.title).toBe("A");
   });
 
+  it("sessionId 含引号/换行/占位符与 }} 组合也不得逃逸或二次展开（JSON 注入面）", () => {
+    const sessionId = '}},"evil":true,"z":"\n{{title}}\n"';
+    const parsed = JSON.parse(
+      renderWebhookBody(
+        '{"session":"{{sessionId}}","title":"{{title}}"}',
+        "raw",
+        varsOf({ title: "原标题", sessionId }),
+      ),
+    ) as Record<string, unknown>;
+    expect(parsed.session).toBe(sessionId);
+    expect(parsed.title).toBe("原标题");
+    expect(parsed.evil).toBeUndefined();
+    // 替换只走一趟：sessionId 里的 {{title}} 不得被展开。
+    expect(String(parsed.session).includes("\n{{title}}\n")).toBe(true);
+  });
+
   // 把不认识的占位符清空，会静默删掉用户自己写的字面量。
   it("占位符白名单：容许两侧空白，不认识的原样保留（不猜也不清空用户自己写的字面量）", () => {
     const parsed = JSON.parse(

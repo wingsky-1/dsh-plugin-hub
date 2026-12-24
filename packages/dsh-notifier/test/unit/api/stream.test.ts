@@ -26,6 +26,7 @@ import {
   notifierFile,
   readTextFileSync,
 } from "../../../src/server/shared/interface.ts";
+import { liveConnectionPeerAdmission } from "../../../../../shared/host-utils.js";
 import type {
   RemoteAdmissionSource,
   RemotePeerAdmissionSource,
@@ -509,6 +510,33 @@ describe("native LAN SSE：绑定官方 admitted Peer 生命周期", () => {
     expect(connected.rec.status).toBe(200);
     expect(streamHub.size()).toBe(1);
     expect(calls).toBe(0);
+  });
+
+  it("0.3 connection.admit 形状：401/403/503 拒绝不开流，有效 peer 开流，坏 peer fail-closed 403", () => {
+    const cases: Array<[unknown, number]> = [
+      [{ rejection: 401 }, 401],
+      [{ rejection: 403 }, 403],
+      [{ rejection: 503 }, 503],
+      [{ peer: { ctx: { effect: () => () => {} } } }, 200],
+      [{ peer: {} }, 403],
+      [{}, 403],
+    ];
+    for (const [admitted, status] of cases) {
+      releaseApi();
+      const connection = { admit: () => admitted };
+      const { routes } = assemble({
+        remoteAdmission: () => () => undefined,
+        remotePeerAdmission: liveConnectionPeerAdmission({
+          get: (name) => (name === "connection" ? connection : undefined),
+        }),
+      });
+      const connected = connect(routes, "/api/dsh-notifier/events", makeRes, {
+        remoteAddress: "192.168.1.5",
+        host: "192.168.1.5:3080",
+      });
+      expect(connected.rec.status).toBe(status);
+      expect(streamHub.size()).toBe(status === 200 ? 1 : 0);
+    }
   });
 });
 
