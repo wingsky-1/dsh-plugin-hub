@@ -32,6 +32,7 @@
  */
 
 import type {
+  ToolDefinition,
   ToolExecutionInput,
   ToolExecutionResult,
   ToolExecutionToken,
@@ -667,7 +668,7 @@ export class McpMiddleware {
       rootCallId?: ToolExecutionInput["rootCallId"];
       parent?: ToolExecutionInput["parent"];
       toolStep?: ToolExecutionInput["toolStep"];
-      parentDefinition?: import("@deepseek-ai/dsh-tools").ToolDefinition;
+      parentDefinition?: ToolDefinition;
       deferContext?: ToolRunContext["deferContext"];
       concludeTurn?: ToolRunContext["concludeTurn"];
       onModelContent?: (content: NestedModelContent) => void;
