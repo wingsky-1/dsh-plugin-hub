@@ -92,7 +92,7 @@ beforeEach(() => {
     pipeline: { withTimeout: pipelineApi.withTimeout },
     workspace: fixtureWorkspaceIds,
     config: { expandServerEnv },
-    tools: { schemas: () => currentToolSchemas } as never,
+    tools: { registered: () => currentToolSchemas } as never,
     logs: fakeLogsPort() as never,
   });
 });
@@ -282,7 +282,7 @@ async function makeConcurrencyFixture(
     tools: {
       register: (definition: ToolDefinition) => {
         defs.push(definition);
-        return () => {};
+        return fakeCtxTools.register(definition as never);
       },
     },
     on: () => () => {},
@@ -312,14 +312,8 @@ async function makeConcurrencyFixture(
   /** 以某会话身份执行 ws_mcp_call。 */
   async function call(as: ReturnType<typeof session>, server: string, tool: string) {
     const agent = { session: as.session };
-    const outer = { name: "ws_mcp_call" } as ToolDefinition;
-    const toolSet = {
-      dispose() {},
-      view(scope: unknown) {
-        return scope === agent ? new Map([["ws_mcp_call", outer]]) : new Map();
-      },
-    };
-    return def("ws_mcp_call").execute(
+    const outerDefinition = def("ws_mcp_call");
+    return outerDefinition.execute(
       // server 必须是 `@<root>/<name>` 全名（dispatch 契约），这里按当前活动目录拼。
       { server: `@${activeBySession.get(as.session)}/${server}`, tool, arguments: "{}" },
       {
@@ -327,7 +321,11 @@ async function makeConcurrencyFixture(
         rootCallId: "dynamic-root",
         token: Symbol("dynamic-outer"),
         agent,
-        toolSet,
+        toolStep: {
+          agent,
+          declares: (definition: unknown) => definition === outerDefinition,
+        },
+        definition: outerDefinition,
         signal: new AbortController().signal,
       } as never,
     );

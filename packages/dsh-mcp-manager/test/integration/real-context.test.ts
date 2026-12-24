@@ -94,9 +94,6 @@ function makeDomain(name: string, log: string[], faults: FixtureFaults = {}): Fi
 
 // ---------------------------------------------------------------- 宿主夹具
 
-/** 宿主注册表里预置的一条工具 schema：schemas 转发探针拿它比对象身份，不另造投影。 */
-const SEED_TOOL_SCHEMA = { name: "mcp__itest__seed", description: "", parameters: {} };
-
 /** 组合根够得着的三样宿主服务：只实现被调用的那一面，并记下调用现场。 */
 function makeHostServices() {
   const routes: string[] = [];
@@ -104,18 +101,12 @@ function makeHostServices() {
   const sections: string[] = [];
   const provided: string[] = [];
   const removals: string[] = [];
-  const toolSchemas: Array<typeof SEED_TOOL_SCHEMA> = [SEED_TOOL_SCHEMA];
-  let schemaCalls = 0;
   return {
     routes,
     tools,
     sections,
     provided,
     removals,
-    toolSchemas,
-    get schemaCalls() {
-      return schemaCalls;
-    },
     webServer: {
       register(route: WebRoute) {
         routes.push(route.path);
@@ -127,11 +118,17 @@ function makeHostServices() {
     toolRuntime: {
       register(definition: ToolDefinition) {
         tools.push(definition.name);
-        return () => {};
+        return () => {
+          const at = tools.indexOf(definition.name);
+          if (at >= 0) tools.splice(at, 1);
+        };
       },
-      schemas() {
-        schemaCalls += 1;
-        return toolSchemas;
+      // 0.3 PTC root 的可见面：getAll/get 只能看到 run_code；本包不得拿它们枚举 mcp__*。
+      getAll() {
+        return [{ name: "run_code" }];
+      },
+      get(name: string) {
+        return name === "run_code" ? { name: "run_code" } : undefined;
       },
     } as unknown as Context["tools"],
     systemPrompt: {
@@ -225,22 +222,29 @@ describe("组合根：宿主上下文只到组合根", () => {
     expect(root.get("itest.service", false)).toBe(service);
   });
 
-  it("tools.schemas 真转发到宿主注册表，且扩 Pick 之后能力面仍是减法", async () => {
+  it("tools.registered 读自有账本（不依赖 PTC root 下只有 run_code 的 getAll/get）", async () => {
     const { fiber, host } = await mount([]);
     const faces = bindHost(fiber.ctx);
+    const definition = {
+      name: "mcp__itest__seed",
+      description: "seed",
+      parameters: { type: "object" },
+    } as unknown as ToolDefinition;
 
-    // 返回宿主那一份对象本身（不复制成快照）：六态投影要在服务器掉线后立刻看到注册面变化，
-    // 复制出的快照会让已断开的服务器永远显示 connected。
-    expect(faces.tools.schemas()).toBe(host.toolSchemas);
-    expect(host.schemaCalls).toBe(1);
-    host.toolSchemas.push({ name: "mcp__late__pong", description: "", parameters: {} });
-    expect(faces.tools.schemas().map((schema) => schema.name)).toEqual([
-      "mcp__itest__seed",
-      "mcp__late__pong",
+    expect(faces.tools.registered()).toEqual([]);
+    const dispose = faces.tools.register(definition);
+    expect(host.tools).toEqual(["mcp__itest__seed"]);
+    expect(faces.tools.registered()).toEqual([
+      { name: "mcp__itest__seed", description: "seed", parameters: { type: "object" } },
     ]);
-    // 扩 Pick 不等于把 ctx.tools 整份放出门：注册表上其余能力都不在面里。
-    for (const wider of ["execute", "restrict", "get", "guard", "register"]) {
-      expect(wider in faces.tools).toBe(wider === "register");
+    // 账本是活引用：宿主 getAll 只给 run_code 也不影响 mcp__* 投影。
+    expect(faces.tools.registered().map((schema) => schema.name)).toEqual(["mcp__itest__seed"]);
+    dispose();
+    expect(faces.tools.registered()).toEqual([]);
+    expect(host.tools).toEqual([]);
+    // 收窄面仍是减法：除注册与自有账本查询外，其余宿主能力都不在面里。
+    for (const wider of ["execute", "restrict", "get", "guard", "getAll"]) {
+      expect(wider in faces.tools).toBe(false);
     }
     expect("ctx" in faces).toBe(false);
     expect("get" in faces).toBe(false);
@@ -284,7 +288,7 @@ describe("组合根：宿主上下文只到组合根", () => {
     const fakeCtx = {
       logger: { warn: () => {}, exporter: () => () => {} },
       webServer: { register: () => () => {} },
-      tools: { register: () => () => {}, schemas: () => [] },
+      tools: { register: () => () => {}, registered: () => [] },
       on: (_event: string, listener: never) => {
         captured = listener as never;
         return () => {};
@@ -466,39 +470,111 @@ describe("组合根：LoaderPort 的解析与装载", () => {
       /宿主未提供 loader 服务/,
     );
   });
+});
 
-  it("mount 把模块挂成 ctx.plugin 的实例：apply 真被调用，ready 在其 resolve 之后 settle", async () => {
+describe("组合根：LoaderPort 的 mount（0.3 McpClientHost）", () => {
+  it("mount 经模块导出的 McpClientHost：Host 真被构造与 mount，ready 等待实例 ready", async () => {
     const { fiber } = await mount([]);
     const faces = bindHost(fiber.ctx);
     const order: string[] = [];
-    let releaseApply = () => {};
-    const handle = faces.loader.mount(
-      {
-        name: "itest:official",
-        apply: async () => {
-          order.push("apply:start");
-          await new Promise<void>((resolve) => {
-            releaseApply = () => {
-              resolve();
-            };
-          });
-          order.push("apply:end");
-        },
+    let releaseReady = () => {};
+    const module = {
+      name: "itest:official",
+      McpClientHost: class {
+        constructor(_ctx: unknown) {
+          order.push("host:construct");
+        }
+        mount(config: unknown) {
+          order.push("host:mount:" + JSON.stringify(config));
+          return {
+            ready: new Promise<unknown>((resolve) => {
+              releaseReady = () => {
+                order.push("instance:ready");
+                resolve({
+                  current: () => ({ state: "connected", toolCount: 1, connectedAt: 1 }),
+                  closure: () => ({ closeConfirmed: true }),
+                  onChange: () => () => {},
+                });
+              };
+            }),
+            dispose: async () => {
+              order.push("instance:dispose");
+            },
+          };
+        }
       },
-      { serverName: "itest" },
-    );
-    // ready 的结算时点靠**登记次序**断言，不靠等毫秒：早于 apply 收尾结算的实现在这里先红。
+    };
+    const handle = faces.loader.mount(module, { serverName: "itest" });
     void handle.ready.then(() => {
       order.push("ready");
     });
 
-    await pollUntil("apply 开始", () => order.includes("apply:start"));
-    expect(order).toEqual(["apply:start"]);
+    await pollUntil("host mount 开始", () => order.includes('host:mount:{"serverName":"itest"}'));
+    expect(order).toEqual(["host:construct", 'host:mount:{"serverName":"itest"}']);
 
-    releaseApply();
+    releaseReady();
     await handle.ready;
-    expect(order).toEqual(["apply:start", "apply:end", "ready"]);
+    expect(order).toEqual([
+      "host:construct",
+      'host:mount:{"serverName":"itest"}',
+      "instance:ready",
+      "ready",
+    ]);
+    expect(handle.connectionStatus?.current()).toEqual({
+      state: "connected",
+      toolCount: 1,
+      connectedAt: 1,
+    });
     await handle.dispose();
+    expect(order).toContain("instance:dispose");
+  });
+
+  it("隔离 tools 门面把官方实例注册记入自有账本（PTC root 仅 run_code 也可观测）", async () => {
+    const { fiber } = await mount([]);
+    const faces = bindHost(fiber.ctx);
+    let registeredFacade: { register(definition: unknown): () => void } | undefined;
+    const status = {
+      current: () => ({ state: "connected" as const, toolCount: 1, connectedAt: 1 }),
+      closure: () => ({ closeConfirmed: true }),
+      onChange: () => () => {},
+    };
+    const module = {
+      name: "itest:official",
+      McpClientHost: class {
+        constructor(inner: unknown) {
+          registeredFacade = (inner as { tools: { register(def: unknown): () => void } }).tools;
+        }
+        mount() {
+          const dispose = registeredFacade!.register({
+            name: "mcp__idseed__ping",
+            description: "ping",
+            parameters: { type: "object" },
+          });
+          return { ready: Promise.resolve(status), dispose: async () => dispose() };
+        }
+      },
+    };
+    const handle = faces.loader.mount(module, { serverName: "idseed" });
+    await handle.ready;
+    expect(faces.tools.registered()).toEqual([
+      { name: "mcp__idseed__ping", description: "ping", parameters: { type: "object" } },
+    ]);
+    // 宿主 toolRuntime 的 getAll 只有 run_code：自有账本不依赖 PTC root 的可见枚举。
+    expect((fiber.ctx.tools as unknown as { getAll(): unknown[] }).getAll()).toEqual([
+      { name: "run_code" },
+    ]);
+    await handle.dispose();
+    expect(faces.tools.registered()).toEqual([]);
+  });
+});
+
+describe("组合根：LoaderPort 的 mount 失败面与回收", () => {
+  it("mount 缺少 McpClientHost 时 fail-closed，不回落旧 apply", async () => {
+    const { fiber } = await mount([]);
+    const faces = bindHost(fiber.ctx);
+    expect(() =>
+      faces.loader.mount({ name: "itest:legacy", apply: () => {} }, { serverName: "x" }),
+    ).toThrow(/未导出 McpClientHost/);
   });
 
   it("dispose() 置位 disposed；漏释放的实例由宿主 fiber 卸载时的兜底链回收", async () => {
@@ -507,10 +583,19 @@ describe("组合根：LoaderPort 的解析与装载", () => {
     const released: string[] = [];
     const module = (name: string, tag: string) => ({
       name,
-      apply: (ctx: unknown) => {
-        (ctx as Context).effect(() => () => {
-          released.push(tag);
-        });
+      McpClientHost: class {
+        mount() {
+          return {
+            ready: Promise.resolve({
+              current: () => ({ state: "connected", toolCount: 0, connectedAt: 1 }),
+              closure: () => ({ closeConfirmed: true }),
+              onChange: () => () => {},
+            }),
+            dispose: async () => {
+              released.push(tag);
+            },
+          };
+        }
       },
     });
 

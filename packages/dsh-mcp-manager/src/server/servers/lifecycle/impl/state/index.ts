@@ -1,7 +1,7 @@
 /**
  * dsh-mcp-manager — servers/lifecycle/impl/state/index.ts：六态投影（纯函数）。
  *
- * 官方旧版本不暴露状态 API；rc.3 起提供内部连接状态句柄（`connectionStatusOf`），本包只在
+ * 0.3 的 `McpClientHost.mount()` 交付连接状态句柄（current/onChange），本包只在
  * 连接运行时内部嫁接它，不新增公开 restart / probe / watch / 配置键 / 状态 DTO。句柄缺失时
  * 六态仍由「我方动作 + 工具注册面 + 我方超时封装」投影，而不是要求宿主暴露内部状态。词表的
  * 物理定义在 src/shared/status.ts（跨端契约：summary().counts 的键序与客户端分组共用同一份），
