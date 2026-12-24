@@ -352,7 +352,7 @@ interface TrendChartProps {
   /** 窄容器档（width < CHART_FALLBACK_W）：tooltip 改图下详情块，不遮挡绘图区。 */
   narrow: boolean;
   onGranSuggest: () => void;
-  chartRef: React.MutableRefObject<HTMLDivElement | null>;
+  chartRef: React.RefObject<HTMLDivElement | null>;
   onDown: (e: {
     target: EventTarget | null;
     currentTarget: HTMLDivElement;
@@ -898,7 +898,7 @@ interface TrendChInput {
   dirMode: boolean;
   /** C-1：实测内容盒宽（viewBox 宽度事实源；0 = 尚未测量）。 */
   chartWidth: number;
-  chartRef: React.MutableRefObject<HTMLDivElement | null>;
+  chartRef: React.RefObject<HTMLDivElement | null>;
 }
 function chartTip(
   tip: { idx: number; offsetX: number } | null,
@@ -986,7 +986,7 @@ function chartChrome(
   hasData: boolean,
   data: TrendResponse | null,
   stackOrder: string[],
-  chartRef: React.MutableRefObject<HTMLDivElement | null>,
+  chartRef: React.RefObject<HTMLDivElement | null>,
 ) {
   const showLegend = hasData && data !== null && stackOrder.length > 0;
   const tipWidth =
