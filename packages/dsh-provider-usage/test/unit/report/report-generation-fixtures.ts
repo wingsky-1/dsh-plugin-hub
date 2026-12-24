@@ -176,6 +176,11 @@ const STREAM_CASES = [
     expected: SAFE_STREAM_FAILURE,
   },
   {
+    name: "INVALID_TOOL_ARGUMENTS（0.3 retryChoice，按 transient 映射）",
+    error: { code: "INVALID_TOOL_ARGUMENTS", message: RAW_PROVIDER_FAILURE },
+    expected: SAFE_STREAM_FAILURE,
+  },
+  {
     name: "RATE_LIMIT",
     error: { code: "RATE_LIMIT", message: RAW_PROVIDER_FAILURE },
     expected: SAFE_STREAM_FAILURE,

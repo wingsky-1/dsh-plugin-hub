@@ -24,7 +24,12 @@ export function handleEvents(
   });
   if ("rejection" in admission) {
     writeJson(res, admission.rejection, {
-      error: admission.rejection === 401 ? "unauthorized" : "forbidden: loopback-only",
+      error:
+        admission.rejection === 401
+          ? "unauthorized"
+          : admission.rejection === 503
+            ? "authentication unavailable"
+            : "forbidden: loopback-only",
     });
     return;
   }

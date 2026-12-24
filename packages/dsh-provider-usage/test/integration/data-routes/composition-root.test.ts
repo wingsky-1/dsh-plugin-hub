@@ -57,6 +57,7 @@ import * as dataRoutesDepsNs from "../../../src/server/data-routes/deps.ts";
 import type { DataRoutesEnsureHotReload } from "../../../src/server/data-routes/deps.ts";
 import type { StatsService } from "../../../src/server/pipeline/interface.ts";
 import { ROUTES } from "../../../src/apply/index.ts";
+import { liveConnectionAdmission } from "../../../../../shared/host-utils.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
@@ -329,8 +330,13 @@ describe("D10二 越围栏必须红（403 先于 405）", () => {
     expect(wrongMethod.code).toBe(405);
   });
 
-  it("非回环 + 官方 401/403 原样返回，connection 卸载 fail-closed", async () => {
-    for (const status of [401, 403] as const) {
+  it("非回环 + 官方 401/403/503 原样返回且文案锁定，connection 卸载 fail-closed", async () => {
+    const expectedError = {
+      401: "unauthorized",
+      403: "forbidden: loopback-only",
+      503: "authentication unavailable",
+    } as const;
+    for (const status of [401, 403, 503] as const) {
       const ctx = {
         ...stubStatsCtx(),
         remoteAdmission: () => () => status,
@@ -341,6 +347,7 @@ describe("D10二 越围栏必须红（403 先于 405）", () => {
         ctx,
       );
       expect(got.code).toBe(status);
+      expect((got.body as { error?: string }).error).toBe(expectedError[status]);
     }
     const unloaded = {
       ...stubStatsCtx(),
@@ -408,6 +415,49 @@ describe("D10二 越围栏必须红（403 先于 405）", () => {
     expect((body as { ok?: boolean }).ok).toBe(true);
     expect((body as { adapterName?: null }).adapterName).toBe(null);
     expect(hotReloadCalls).toEqual([]);
+  });
+});
+
+describe("D10二 0.3 admit-only connection admission 形态", () => {
+  it("短请求 admission 按 peer/401/403/503 判定，伪 Peer 与空对象 fail-closed", async () => {
+    const peer = { ctx: { effect: () => () => undefined } };
+    let decision: unknown = { peer };
+    const connection = {
+      admit(request: IncomingMessage) {
+        expect(request.socket.remoteAddress).toBe("10.0.0.2");
+        return decision;
+      },
+    };
+    const source = liveConnectionAdmission({ get: () => connection });
+    const routeCtx = { ...stubStatsCtx(), remoteAdmission: source };
+
+    const allowed = await callStatus(handleStats as AnyHandler, nonLoopbackReq(), routeCtx);
+    expect(allowed.code).toBe(200);
+    const wrongMethod = await callStatus(
+      handleStats as AnyHandler,
+      nonLoopbackReq({ method: "POST" }),
+      routeCtx,
+    );
+    expect(wrongMethod.code).toBe(405);
+
+    for (const status of [401, 403, 503] as const) {
+      decision = { rejection: status };
+      const got = await callStatus(handleStats as AnyHandler, nonLoopbackReq(), routeCtx);
+      expect(got.code).toBe(status);
+    }
+
+    for (const malformed of [{ peer: {} }, {}, null, { rejection: 500 }]) {
+      decision = malformed;
+      const got = await callStatus(handleStats as AnyHandler, nonLoopbackReq(), routeCtx);
+      expect(got.code).toBe(403);
+    }
+
+    const noConnection = liveConnectionAdmission({ get: () => undefined });
+    const missing = await callStatus(handleStats as AnyHandler, nonLoopbackReq(), {
+      ...stubStatsCtx(),
+      remoteAdmission: noConnection,
+    });
+    expect(missing.code).toBe(403);
   });
 });
 

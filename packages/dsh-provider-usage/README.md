@@ -36,6 +36,7 @@ dsh plugin --profile web add @wingsky-1/dsh-provider-usage
 ## 安装
 
 前提：已安装 DeepSeek Harness 且 `dsh web` 可正常启动（未全局安装 dsh 见下方「未全局安装 dsh」）。
+本包唯一适配目标为 DSH **0.3**（`0.3.0-rc.5` 基线，不承诺 alpha），运行前提 Node **^24.22.3 或 >=26.13.1**。
 
 ### 安装插件（add）
 
@@ -89,6 +90,8 @@ npx @deepseek-ai/dsh plugin --profile web add @wingsky-1/dsh-provider-usage
 > provider 跟随语义（0.1.2 投影面，#383）：切换会话即时刷新；会话内切模型经宿主
 > modelSelection 投影帧（control frame type:projection）实时推送、客户端**切完即重拉**；
 > 信号缺失最坏场景由每次取数前的复检兜底自愈（#71）——最长一个轮询周期内收敛。
+> 投影链全缺时兜底读全局目录 `default.provider`：0.3 起走官方 `remote.models.catalog()`
+> （`inject` 声明 `remote.models`；客户端带 TTL 缓存/并发共享，失败或缺失按不可用处理）。
 
 > **图解文档**：完整的流程图 / 时序图（启动装配、`/stats` 取数全链路、`/history` 面板、自定义适配器注入三条路径与热更新、客户端交互、密钥解析链）见 [docs/architecture.md](docs/architecture.md)。
 
@@ -236,6 +239,14 @@ dsh-mcp-manager 浮窗的默认位置（`top-right`、距顶 8px、高约 26px�
 > 全空时取数报 `no-api-key` 并降级 stale 帧（峰谷徽标仍渲染，胶囊追加最后成功更新时间）。
 
 ## 路由（loopback 快路径 + 官方 LAN 认证）
+
+0.3 的 WebServer 默认要求路由认证（`auth: required`）；本包注册的全部 `WebRoute` 显式声明
+`auth: "anonymous"`，由插件 handler 内的 `guardLoopbackMethod` / `admitLongLivedRequest`
+自己保留 loopback 快路径与官方 connection admission 围栏（不依赖宿主前置认证，也不删除
+插件侧重复 admission）。非回环短请求按官方 `connection` 判定原样返回 **401 unauthorized /
+403 forbidden: loopback-only / 503 authentication unavailable**，认证通过后才进入 405
+方法判定；非回环 SSE 绑定 admitted Peer 生命周期（拒绝 401/403/503 与伪 Peer/空对象
+一律 fail-closed 403/503）。
 
 | 路由 | 说明 |
 | --- | --- |
@@ -429,11 +440,13 @@ v1 旧契约已随破坏性变更 #932 删除，仅支持 v2 契约（`fetchData
 - **fail-fast 加载**：适配器缺导出/类型错/name 不合白名单 → 拒绝加载并登记可排障错误
 - **历史数据**：按天分片 JSONL 落盘（`0600` 权限），超龄/超量自动清理；
   原始 data 在落盘前经过序列化校验（不可序列化对象拒收）
-- 所有路由接受 loopback 快路径；非 loopback 请求必须由官方 `dsh-client-connection`
-  的浏览器/API 会话通过 Host、Origin、cross-site 与凭据校验，未认证保持 401/403，
-  认证通过后才进入方法判定（错方法 405）。非 loopback SSE 还会保留官方
-  `connection.admit` 返回的 admitted PeerScope；Peer 释放或 connection 卸载时立即从
-  连接表删除并关闭，未认证或生命周期绑定失败不得写 200 或注册流。loopback SSE
+- 所有路由在 0.3 WebServer 上显式声明 `auth: "anonymous"`，由插件 handler 自有围栏
+  接受 loopback 快路径；非 loopback 请求必须由官方 `dsh-client-connection` 的
+  浏览器/API 会话通过 Host、Origin、cross-site 与凭据校验，未认证保持 401/403，
+  认证服务不可用时为 503（`authentication unavailable`），认证通过后才进入方法判定
+  （错方法 405）。非 loopback SSE 还会保留官方 `connection.admit` 返回的
+  admitted PeerScope（含 503 拒绝面）；Peer 释放或 connection 卸载时立即从连接表
+  删除并关闭，未认证、伪 Peer 或生命周期绑定失败不得写 200 或注册流。loopback SSE
   继续走既有插件生命周期。管理端点信息面最小披露
   （用户文件只显示 basename）；请求频率受控（轮询 ≤1 次/60s + 预热 ≤1 次/5min + 60s TTL 缓存）
 

@@ -87,7 +87,7 @@ function registerReportRoutesFenceTableCase(): void {
       },
     );
 
-    it("非回环 + 官方 admission undefined 放行，401/403 保持且错方法后置", async () => {
+    it("非回环 + 官方 admission undefined 放行，401/403/503 保持且错方法后置", async () => {
       const root = isolatedDir("dou-reportroutes-native-lan-");
       const allowed = stubReportCtx(root, {
         remoteAdmission: () => () => undefined,
@@ -105,7 +105,12 @@ function registerReportRoutesFenceTableCase(): void {
       );
       expect(wrongMethod.code).toBe(405);
 
-      for (const status of [401, 403] as const) {
+      const expectedError = {
+        401: "unauthorized",
+        403: "forbidden: loopback-only",
+        503: "authentication unavailable",
+      } as const;
+      for (const status of [401, 403, 503] as const) {
         const rejected = stubReportCtx(root, {
           remoteAdmission: () => () => status,
         }).ctx;
@@ -115,6 +120,7 @@ function registerReportRoutesFenceTableCase(): void {
           rejected,
         );
         expect(got.code).toBe(status);
+        expect((got.body as { error?: string }).error).toBe(expectedError[status]);
       }
     });
   });
