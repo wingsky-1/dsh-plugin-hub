@@ -177,8 +177,8 @@ export interface ConsumerDeps {
      判别式**，要么用**写出去风格**：助手收到目标对象、返回 `void`，把结果写进去
      （先例：`assignText` / `assignAuth` / `assignAuthHeader`）。可选**参数**用 `?:`。
    - **助手私有**，不进导出面。只有某个口径确实从外面读不出来时（例如 clamp 的产物只落在
-     `AbortSignal` 的 deadline 上），才提成块内导出纯函数，并跑 `export-surface-snapshot`
-     证明包入口零漂移。
+     `AbortSignal` 的 deadline 上），才提成块内导出纯函数，并跑 `node ci/checks/export-surface.mjs`
+     证明包入口零漂移（需要更新基线时用 `--snapshot` 写入 `packages/<pkg>/export-surface.json`）。
 4. **等价性证据分三级，交付里必须标级**：`A 差分实测`（旧实现与新实现喂同一组输入比较输出）
    > `B 定向变异`（改坏新实现的那一行，既有用例只红对应那一条）> `C 读代码论证`。
    只给得出 C 级的地方要写明「升到 A 级还缺什么」。值得做 A 级差分的几处：可选键的「有/无」、

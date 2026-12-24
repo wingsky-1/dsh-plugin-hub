@@ -248,7 +248,7 @@ notifier 与 lan-proxy 曾各复刻的 `warnLog` 已经统一到这个导出（�
   `pnpm docs:check`（相对链接与命令引用校验）。
 - 配置键复核用符号搜索（如 `grep -rn "apiKey" packages/dsh-provider-usage/src/shared/config.ts`），
   不以行号为长期依据。
-- 门禁语义的唯一出处是门禁代码与其数据/源码输入面本身
-  （`scripts/lib/config-matrix-gate.ts`、`scripts/lib/config-matrix-lib.ts`、
-  `scripts/data/plugins-manifest.json`、以及 lan-proxy `Config` 键旁的 `@not-gui`
-  标记）；本文档是现状记录，语义分歧以它们为准。
+- 判据语义的唯一出处是包测试 / 契约断言与源码本身（`scripts/lib/config-matrix-lib.ts` 的
+  提取逻辑、`scripts/data/plugins-manifest.json` 的声明、各包 `src/` 内的实现及
+  lan-proxy `Config` 键旁的 `@not-gui` 标记）；旧集中 config-matrix 门禁脚本已随新 CI 删除，
+  本文档是现状记录，语义分歧以它们为准。
