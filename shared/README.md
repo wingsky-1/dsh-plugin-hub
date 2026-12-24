@@ -93,6 +93,9 @@ R2 把 T1 原语层从 dsh-provider-usage 的端内面（`src/client/shared/ui/`
   各包 lib/ 产物。**发布物必须自包含**——npm 包内不得残留 `../../shared` 运行时引用。
 - 修改 shared 后回归：`pnpm build && pnpm test`（回归全部插件 smoke）+
   `pnpm typecheck`（shared 声明与消费方类型一致性）。
+- shared 自身回归：`pnpm --filter ./shared test` 同时运行 vitest 变异用例与
+  `node --test` 单测（`shared/test/config-shape.test.ts`、`upgrade-chain.test.ts`、
+  `upgrade-tick.test.ts`）。
 - **真 TypeScript 源码**（#1028 后续重构，取代此前的「js + d.ts 双写 / 不可 TS 化」）：
   shared 实现一律 `.ts`，声明由 tsc 产出、**原地 emit**（与源码同目录，已 gitignore）。
   - 为什么能原地 emit：消费方用相对说明符 `../../shared/paths.js`，而构建是两段式

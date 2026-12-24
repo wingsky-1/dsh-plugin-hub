@@ -279,6 +279,51 @@ test("CLI --unit skips non-library units with exit 0", () => {
   );
 });
 
+test("CLI --unit fails when a baseline exists but types exports were removed", () => {
+  withFixture(
+    {
+      "packages/dsh-x/package.json": JSON.stringify({
+        name: "@wingsky-1/dsh-x",
+        exports: {
+          ".": { default: "./lib/index.js" },
+          "./package.json": "./package.json",
+          "./locale/*": "./locale/*",
+        },
+      }),
+      "packages/dsh-x/lib/index.d.ts": "export declare function apply(): void;\n",
+      "packages/dsh-x/export-surface.json": baselineJson("dsh-x", {
+        ".": [{ name: "apply", isType: false }],
+      }),
+    },
+    (root) => {
+      const proc = runCli(["--root", root, "--unit", "./packages/dsh-x"]);
+      assert.equal(proc.status, 1, proc.stderr + proc.stdout);
+      const output = proc.stderr + proc.stdout;
+      assert.match(output, /baseline|types exports/i);
+      assert.doesNotMatch(output, /skip/i);
+    },
+  );
+});
+
+test("CLI without --unit fails when a baseline package loses its types exports", () => {
+  withFixture(
+    {
+      "packages/dsh-x/package.json": JSON.stringify({
+        name: "@wingsky-1/dsh-x",
+        exports: { ".": "./lib/index.js" },
+      }),
+      "packages/dsh-x/export-surface.json": baselineJson("dsh-x", {
+        ".": [{ name: "apply", isType: false }],
+      }),
+    },
+    (root) => {
+      const proc = runCli(["--root", root]);
+      assert.equal(proc.status, 1, proc.stderr + proc.stdout);
+      assert.match(proc.stderr + proc.stdout, /types exports|baseline/i);
+    },
+  );
+});
+
 test("CLI without --unit checks all applicable packages and skips non-library ones", () => {
   withFixture(
     {

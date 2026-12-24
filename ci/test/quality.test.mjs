@@ -43,7 +43,14 @@ test("deriveShards covers every quality unit with non-empty unique shards", () =
   assert.ok(shards.length >= 8, `expected >= 8 shards, got ${shards.length}`);
   const ids = shards.map((shard) => shard.id);
   assert.equal(new Set(ids).size, ids.length, "shard ids must be unique");
-  assert.deepEqual(ids, [...ids].sort(), "shards must be sorted alphabetically by id");
+  const expectedOrder = [...shards].sort(
+    (a, b) => b.mutateFiles.length - a.mutateFiles.length || a.id.localeCompare(b.id),
+  );
+  assert.deepEqual(
+    ids,
+    expectedOrder.map((shard) => shard.id),
+    "shards ordered LPT by file count",
+  );
   for (const shard of shards) {
     assert.ok(shard.mutateFiles.length >= 1, `${shard.id} must have mutate files`);
     assert.equal(shard.timeoutMinutes, 45);
@@ -106,9 +113,64 @@ test("deriveShards testInclude lists package layers and shared mutation tests", 
           `${shard.id} missing layer ${layer}`,
         );
       }
-      assert.equal(shard.testInclude.length, SOURCE_LAYERS.length);
+      const hasE2eFallback = shard.testInclude.includes(
+        `packages/${shard.unit}/${PACKAGE_LAYERS.e2e}`,
+      );
+      if (shard.unit === "dsh-verify-isolated") {
+        assert.ok(hasE2eFallback, `${shard.id} must include e2e fallback tests`);
+        assert.equal(shard.testInclude.length, SOURCE_LAYERS.length + 1);
+      } else {
+        assert.ok(!hasE2eFallback, `${shard.id} should not add e2e when source-layer tests exist`);
+        assert.equal(shard.testInclude.length, SOURCE_LAYERS.length);
+      }
     }
   }
+});
+
+test("every derived shard testInclude matches at least one existing test file", () => {
+  const units = qualityUnits(ROOT);
+  const shards = deriveShards(ROOT, units, POLICY);
+  for (const shard of shards) {
+    const matched = shard.testInclude.flatMap((glob) => globSync(glob, { cwd: ROOT }));
+    assert.ok(
+      matched.length > 0,
+      `${shard.id} testInclude matches no test files: ${JSON.stringify(shard.testInclude)}`,
+    );
+  }
+  const isolated = shards.find((shard) => shard.unit === "dsh-verify-isolated");
+  assert.ok(isolated, "expected a dsh-verify-isolated shard");
+  const isolatedMatches = isolated.testInclude.flatMap((glob) => globSync(glob, { cwd: ROOT }));
+  assert.ok(
+    isolatedMatches.some((file) => file.startsWith("packages/dsh-verify-isolated/test/e2e/")),
+    "verify-isolated shard must match its e2e tests",
+  );
+});
+
+test("deriveShards splits package server sources by domain and bounds shard size", () => {
+  const units = qualityUnits(ROOT);
+  const shards = deriveShards(ROOT, units, POLICY);
+  const maxShardFiles = 50;
+  for (const shard of shards) {
+    assert.ok(
+      shard.mutateFiles.length <= maxShardFiles,
+      `${shard.id} has ${shard.mutateFiles.length} files (> ${maxShardFiles})`,
+    );
+    if (shard.unit === "shared" || !shard.id.includes("-server-")) continue;
+    const domain = shard.id.slice(`${shard.unit}-server-`.length);
+    assert.ok(domain.length > 0, `${shard.id} must encode a server domain`);
+    const prefix = `packages/${shard.unit}/src/server/${domain}/`;
+    for (const file of shard.mutateFiles) {
+      assert.ok(file.startsWith(prefix), `${shard.id} file ${file} outside ${prefix}`);
+    }
+  }
+  const notifierDomains = shards
+    .filter((shard) => shard.unit === "dsh-notifier" && shard.id.includes("-server-"))
+    .map((shard) => shard.id);
+  assert.ok(notifierDomains.length > 1, "dsh-notifier server sources must split by domain");
+  const managerDomains = shards
+    .filter((shard) => shard.unit === "dsh-mcp-manager" && shard.id.includes("-server-"))
+    .map((shard) => shard.id);
+  assert.ok(managerDomains.length > 1, "dsh-mcp-manager server sources must split by domain");
 });
 
 test("scoreCoverage aggregates per-unit istanbul summary percentages", () => {
@@ -163,7 +225,7 @@ test("scoreCoverage throws for missing summary or a unit with no files", () => {
 });
 
 test("scoreMutationReports tallies statuses and computes score", () => {
-  const shards = [{ id: "dsh-notifier-core", unit: "dsh-notifier" }];
+  const shards = [{ id: "dsh-notifier-core", unit: "dsh-notifier", mutateFiles: ["a.ts"] }];
   const report = {
     files: {
       "a.ts": {
@@ -189,10 +251,60 @@ test("scoreMutationReports tallies statuses and computes score", () => {
   });
 });
 
+test("scoreMutationReports normalizes absolute and backslash report file keys", () => {
+  const shard = {
+    id: "dsh-notifier-core",
+    unit: "dsh-notifier",
+    mutateFiles: ["packages/dsh-notifier/src/a.ts", "packages/dsh-notifier/src/b.ts"],
+  };
+  const report = {
+    files: {
+      "/repo/packages/dsh-notifier/src/a.ts": { mutants: [{ status: "Killed" }] },
+      "packages\\dsh-notifier\\src\\b.ts": { mutants: [{ status: "Survived" }] },
+    },
+  };
+  const scores = scoreMutationReports({ [shard.id]: report }, [shard], "/repo");
+  assert.equal(scores["dsh-notifier"].score, 50);
+  assert.equal(scores["dsh-notifier"].killed, 1);
+  assert.equal(scores["dsh-notifier"].survived, 1);
+});
+
+test("scoreMutationReports throws when a shard mutate file is missing or empty", () => {
+  const shard = {
+    id: "dsh-notifier-core",
+    unit: "dsh-notifier",
+    mutateFiles: ["a.ts", "b.ts"],
+  };
+  const onlyA = { files: { "a.ts": { mutants: [{ status: "Killed" }] } } };
+  assert.throws(() => scoreMutationReports({ [shard.id]: onlyA }, [shard]), /missing file b\.ts/);
+  const partial = {
+    files: {
+      "a.ts": { mutants: [{ status: "Killed" }] },
+      "b.ts": { mutants: [] },
+    },
+  };
+  assert.throws(
+    () => scoreMutationReports({ [shard.id]: partial }, [shard]),
+    /b\.ts has no mutants/,
+  );
+});
+
+test("scoreMutationReports faults on unexpected mutant statuses", () => {
+  const shard = { id: "dsh-notifier-core", unit: "dsh-notifier", mutateFiles: ["a.ts"] };
+  for (const status of ["CompileError", "RuntimeError", "Pending", undefined]) {
+    const report = { files: { "a.ts": { mutants: [{ status }] } } };
+    assert.throws(
+      () => scoreMutationReports({ [shard.id]: report }, [shard]),
+      /unexpected mutant status/,
+      String(status),
+    );
+  }
+});
+
 test("scoreMutationReports throws when a shard report is missing", () => {
   const shards = [
-    { id: "dsh-notifier-core", unit: "dsh-notifier" },
-    { id: "dsh-notifier-server", unit: "dsh-notifier" },
+    { id: "dsh-notifier-core", unit: "dsh-notifier", mutateFiles: ["a.ts"] },
+    { id: "dsh-notifier-server", unit: "dsh-notifier", mutateFiles: ["a.ts"] },
   ];
   const report = { files: { "a.ts": { mutants: [{ status: "Killed" }] } } };
   assert.throws(() => scoreMutationReports({ "dsh-notifier-core": report }, shards));
@@ -348,12 +460,15 @@ function writeCoverageSummary(dir, units) {
   return file;
 }
 
-function writeMutationReports(dir, shardIds, mutantFor) {
+function writeMutationReports(dir, shards, mutantFor) {
   const mutationDir = path.join(dir, "mutation");
   mkdirSync(mutationDir, { recursive: true });
-  for (const id of shardIds) {
-    const body = JSON.stringify({ files: { "a.ts": { mutants: mutantFor(id) } } });
-    writeFileSync(path.join(mutationDir, `${id}.json`), body, "utf8");
+  for (const shard of shards) {
+    const files = {};
+    for (const file of shard.mutateFiles) {
+      files[file] = { mutants: mutantFor(shard.id, file) };
+    }
+    writeFileSync(path.join(mutationDir, `${shard.id}.json`), JSON.stringify({ files }), "utf8");
   }
   return mutationDir;
 }
@@ -363,9 +478,9 @@ test("CLI report writes report/status and maps floors and faults to exit codes",
   try {
     const units = Object.keys(POLICY.quality.packages);
     const coverageFile = writeCoverageSummary(dir, units);
-    const shardIds = deriveShards(ROOT, qualityUnits(ROOT), POLICY).map((shard) => shard.id);
-    const mutationDir = writeMutationReports(dir, shardIds, (id) =>
-      id === "dsh-notifier-server" ? [{ status: "Survived" }] : [{ status: "Killed" }],
+    const shards = deriveShards(ROOT, qualityUnits(ROOT), POLICY);
+    const mutationDir = writeMutationReports(dir, shards, (id) =>
+      id === shards[0].id ? [{ status: "Survived" }] : [{ status: "Killed" }],
     );
     const reportFile = path.join(dir, "report.md");
     const statusFile = path.join(dir, "status.json");
@@ -392,14 +507,27 @@ test("CLI report writes report/status and maps floors and faults to exit codes",
         {
           cwd: ROOT,
           encoding: "utf8",
-          env: { ...process.env, GITHUB_STEP_SUMMARY: stepSummaryFile },
+          env: {
+            ...process.env,
+            GITHUB_STEP_SUMMARY: stepSummaryFile,
+            GITHUB_SERVER_URL: "https://github.com",
+            GITHUB_REPOSITORY: "wingsky-1/dsh-plugin-hub",
+            GITHUB_RUN_ID: "12345",
+            GITHUB_RUN_ATTEMPT: "2",
+          },
         },
       );
 
     const below = runReport();
     assert.equal(below.status, 1, below.stderr);
     assert.equal(JSON.parse(readFileSync(statusFile, "utf8")).code, 1);
-    assert.ok(readFileSync(reportFile, "utf8").includes("dsh-notifier"));
+    const reportText = readFileSync(reportFile, "utf8");
+    assert.ok(reportText.includes("dsh-notifier"));
+    assert.ok(
+      reportText.includes(
+        "- run: https://github.com/wingsky-1/dsh-plugin-hub/actions/runs/12345/attempts/2",
+      ),
+    );
     assert.ok(readFileSync(stepSummaryFile, "utf8").includes("# Quality Report"));
 
     const upstreamFault = runReport("failure");
@@ -415,6 +543,25 @@ test("CLI report writes report/status and maps floors and faults to exit codes",
     const missingStatus = JSON.parse(readFileSync(statusFile, "utf8"));
     assert.ok(
       missingStatus.problems.some((problem) => problem.includes("missing mutation report")),
+    );
+
+    const partialMutationDir = writeMutationReports(dir, shards, () => [{ status: "Killed" }]);
+    const targetShard = shards[0];
+    const partialFiles = {};
+    for (const file of targetShard.mutateFiles.slice(1)) {
+      partialFiles[file] = { mutants: [{ status: "Killed" }] };
+    }
+    writeFileSync(
+      path.join(partialMutationDir, `${targetShard.id}.json`),
+      JSON.stringify({ files: partialFiles }),
+      "utf8",
+    );
+    const partial = runReport("success", partialMutationDir);
+    assert.equal(partial.status, 2);
+    const partialStatus = JSON.parse(readFileSync(statusFile, "utf8"));
+    assert.ok(
+      partialStatus.problems.some((problem) => problem.includes("missing file")),
+      JSON.stringify(partialStatus.problems),
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

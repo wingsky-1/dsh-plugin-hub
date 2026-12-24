@@ -225,6 +225,99 @@ test("deleting a required list present in base is a weakening", () => {
   assert.equal(comparePolicy(base, head, UNITS).code, 1);
 });
 
+test("removing a coverage.include entry is a weakening", () => {
+  const base = makePolicy();
+  const head = makePolicy();
+  head.quality.coverage.include = head.quality.coverage.include.filter(
+    (entry) => entry !== "shared/*.ts",
+  );
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 1);
+  assert.ok(
+    result.problems.some(
+      (problem) =>
+        problem.includes("quality.coverage.include") &&
+        problem.includes("shared/*.ts") &&
+        problem.includes("removed"),
+    ),
+  );
+});
+
+test("adding an exclusion list entry is a weakening", () => {
+  const cases = [
+    [
+      "quality.coverage.exclude",
+      (policy) => policy.quality.coverage.exclude.push("**/*.spec.ts"),
+      "**/*.spec.ts",
+    ],
+    [
+      "quality.mutation.exclude",
+      (policy) => policy.quality.mutation.exclude.push("**/generated.ts"),
+      "**/generated.ts",
+    ],
+    [
+      "quality.mutation.excludedMutations",
+      (policy) => policy.quality.mutation.excludedMutations.push("BooleanLiteral"),
+      "BooleanLiteral",
+    ],
+  ];
+  for (const [listPath, weaken, entry] of cases) {
+    const base = makePolicy();
+    const head = makePolicy();
+    weaken(head);
+    const result = comparePolicy(base, head, UNITS);
+    assert.equal(result.code, 1, listPath);
+    assert.ok(
+      result.problems.some(
+        (problem) =>
+          problem.includes(listPath) && problem.includes(entry) && problem.includes("added"),
+      ),
+      `expected added-entry problem for ${listPath}; got ${JSON.stringify(result.problems)}`,
+    );
+  }
+});
+
+test("adding an include entry or removing an exclusion entry is allowed", () => {
+  const base = makePolicy();
+  const head = makePolicy();
+  head.quality.coverage.include.push("scripts/**/*.ts");
+  head.quality.coverage.exclude = head.quality.coverage.exclude.filter(
+    (entry) => entry !== "**/*.d.mts",
+  );
+  head.quality.mutation.exclude.pop();
+  head.quality.mutation.excludedMutations.shift();
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.problems, []);
+});
+
+test("required list comparisons are order-insensitive", () => {
+  const base = makePolicy();
+  const head = makePolicy();
+  head.quality.coverage.include = [...head.quality.coverage.include].reverse();
+  head.quality.coverage.exclude = [...head.quality.coverage.exclude].reverse();
+  head.quality.mutation.exclude = [...head.quality.mutation.exclude].reverse();
+  head.quality.mutation.excludedMutations = [...head.quality.mutation.excludedMutations].reverse();
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.problems, []);
+});
+
+test("deleting the quality key from head is a weakening verdict without throwing", () => {
+  const base = makePolicy();
+  const head = { schema: 1 };
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 1);
+  assert.ok(result.problems.length > 0);
+});
+
+test("malformed non-object quality in head is a gate fault", () => {
+  const base = makePolicy();
+  const head = { ...makePolicy(), quality: [] };
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 2);
+});
+
 test("malformed or invalid head values are gate faults", () => {
   const cases = [
     [

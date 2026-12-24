@@ -187,7 +187,7 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
 | `test/client-unit/**` | 直连 `src/client/**` 的**纯逻辑**判据（判定、映射表、状态机），不需要 DOM；环境 `node` | 是                |
 | `test/client-dom/**`  | 直连 `src/client/**` 且加载期/运行期真的读写 DOM，必须 `happy-dom`                     | 是                |
 | `test/bundle/**`      | 断言对象是客户端**构建产物**形态（`lib/client.js` 等）；project 名为 `contract`        | 否                |
-| `test/e2e/**`         | 真实监听端口 / spawn 子进程 / 真机系统调用的大 smoke                                     | 否                |
+| `test/e2e/**`         | 真实监听端口 / spawn 子进程 / 真机系统调用的大 smoke                                     | 否（单元无 4 层测试时回落作为变异测试选择器，如 `dsh-verify-isolated`） |
 | `shared/test/**/*.mutation.test.ts` | 根 shared 层直连 `shared/*.ts` 的变异测试（`ROOT_LAYERS["shared-mutation"]`） | 是（shared 单元） |
 
 - 支撑文件（`test/helpers.ts`、`test/client-helpers.ts`、`test/smoke-lib.ts`、
@@ -195,8 +195,11 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
 - 质量单元由 `ci/plan.mjs` 的 `qualityUnits` 从工作区图派生：有运行时源码
   （`packages/<pkg>/src` 或 `shared/`）的包/层各为一个单元；聚合包与纯配置包不在其内。
 - 变异分片由 `ci/quality.mjs` 的 `deriveShards` 从源码目录实时派生：包内按 `src/` 顶层目录
-  分桶（顶层文件归 `entry`），`shared/` 分 `core` / `client`；不保存派生的 Stryker
-  配置目录，不维护段清单/拓扑登记表。
+  分桶（顶层文件归 `entry`），`src/server/<domain>/` 再按 domain 拆为 `server-<domain>`
+  （`src/server/` 顶层文件归 `server`），`shared/` 分 `core` / `client`；分片按文件数降序
+  （同数按 id）输出作为 LPT 调度代理；不保存派生的 Stryker 配置目录，不维护段清单/拓扑登记表。
+  包分片的 `testInclude` 默认是 4 个源码测试层，若该包 4 层均无测试文件则追加 `test/e2e/**`
+  回落（如 `dsh-verify-isolated`）。
 - 排除面只在 `ci/policy.json`：`quality.mutation.excludedMutations`（典型字面量算子）、
   `quality.mutation.exclude`（类别规则，如声明文件、适配器 .mjs）；覆盖率 include/exclude
   在同一文件 `quality.coverage`。新增/删除测试文件时同步该包 `package.json` 的 `--min`；

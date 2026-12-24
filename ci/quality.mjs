@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import path, { matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
+import { childEnv } from "./env.mjs";
 import { qualityUnits } from "./plan.mjs";
 import { COVERAGE_PROJECTS, PACKAGE_LAYERS, ROOT_LAYERS } from "./test-layers.mjs";
 
@@ -17,6 +18,12 @@ const QUALITY_SOURCE_LAYERS = ["unit", "integration", "client-unit", "client-dom
 const SOURCE_EXTENSIONS = /\.(?:ts|tsx)$/;
 const COVERAGE_METRICS = ["lines", "branches", "functions", "statements"];
 const MUTATION_COUNT_FIELDS = ["killed", "timeout", "survived", "noCoverage"];
+const KNOWN_MUTANT_STATUSES = new Map([
+  ["killed", "killed"],
+  ["timeout", "timeout"],
+  ["survived", "survived"],
+  ["nocoverage", "noCoverage"],
+]);
 const ISSUE_TITLE = "chore(quality): 质量棘轮未达标";
 
 class CliError extends Error {
@@ -54,8 +61,10 @@ function sourceFiles(root, relDir, excludePatterns) {
 }
 
 function packageBucketForFile(unit, rel) {
-  const [bucket, ...rest] = rel.slice(`packages/${unit}/src/`.length).split("/");
-  return rest.length > 0 ? bucket : "entry";
+  const [first, ...rest] = rel.slice(`packages/${unit}/src/`.length).split("/");
+  if (rest.length === 0) return "entry";
+  if (first === "server" && rest.length >= 2) return `server-${rest[0]}`;
+  return first;
 }
 
 function sharedBucketForFile(rel) {
@@ -81,6 +90,14 @@ function packageShardsFor(root, unit, excludePatterns, testInclude) {
   return bucketMapToShards(unit, buckets, testInclude);
 }
 
+function packageTestInclude(root, unit) {
+  const layers = QUALITY_SOURCE_LAYERS.map((layer) => `packages/${unit}/${PACKAGE_LAYERS[layer]}`);
+  const hasLayerTests = layers.some((glob) => globSync(glob, { cwd: root }).length > 0);
+  if (hasLayerTests) return layers;
+  const e2e = `packages/${unit}/${PACKAGE_LAYERS.e2e}`;
+  return globSync(e2e, { cwd: root }).length > 0 ? [...layers, e2e] : layers;
+}
+
 function sharedShardsFor(root, excludePatterns, packageTestIncludes) {
   const buckets = new Map();
   for (const rel of sourceFiles(root, "shared", excludePatterns)) {
@@ -94,8 +111,11 @@ function sharedShardsFor(root, excludePatterns, packageTestIncludes) {
  * Derive deterministic mutation shards from the repository's source files.
  *
  * Package buckets use the first directory segment under `src/` (top-level files
- * become `entry`). Shared sources split into `core` (`shared/*.ts`) and `client`
- * (`shared/client/**`). Files excluded by policy are never mutated.
+ * become `entry`); sources under `src/server/<domain>/...` bucket by domain as
+ * `server-<domain>` while top-level server files stay in `server`. Shared
+ * sources split into `core` (`shared/*.ts`) and `client` (`shared/client/**`).
+ * Files excluded by policy are never mutated. Shards are ordered by descending
+ * file count with id tie-break as a deterministic LPT scheduling proxy.
  */
 export function deriveShards(root, units, policy) {
   const unitNames = (units ?? []).map((unit) => (typeof unit === "string" ? unit : unit.unit));
@@ -104,19 +124,19 @@ export function deriveShards(root, units, policy) {
   const packageTestIncludes = [];
   for (const unit of unitNames) {
     if (unit === "shared") continue;
-    const testInclude = QUALITY_SOURCE_LAYERS.map(
-      (layer) => `packages/${unit}/${PACKAGE_LAYERS[layer]}`,
-    );
+    const testInclude = packageTestInclude(root, unit);
     packageTestIncludes.push(...testInclude);
     shards.push(...packageShardsFor(root, unit, excludePatterns, testInclude));
   }
   if (unitNames.includes("shared")) {
     shards.push(...sharedShardsFor(root, excludePatterns, packageTestIncludes));
   }
-  return shards.sort((a, b) => a.id.localeCompare(b.id));
+  return shards.sort(
+    (a, b) => b.mutateFiles.length - a.mutateFiles.length || a.id.localeCompare(b.id),
+  );
 }
 
-function summaryRelativePath(root, key) {
+function repoRelativePath(root, key) {
   const normalized = String(key).replaceAll("\\", "/");
   if (!path.isAbsolute(normalized)) return normalized.replace(/^\.\//, "");
   const rel = path.relative(root, normalized).replaceAll("\\", "/");
@@ -173,7 +193,7 @@ export function scoreCoverage(summary, units, root = process.cwd()) {
   const unitTotals = createUnitTotals(units);
   for (const [key, entry] of Object.entries(summary)) {
     if (key === "total") continue;
-    const unit = unitForSummaryPath(summaryRelativePath(root, key));
+    const unit = unitForSummaryPath(repoRelativePath(root, key));
     if (unit === null || !unitTotals.has(unit)) continue;
     accumulateCoverageEntry(unitTotals.get(unit), key, entry);
   }
@@ -192,23 +212,55 @@ function findMutationReport(reportByPath, shardId) {
   throw new Error(`missing mutation report for shard "${shardId}"`);
 }
 
-function tallyMutant(counts, mutant) {
+function tallyMutant(counts, mutant, context) {
   const status = typeof mutant?.status === "string" ? mutant.status.toLowerCase() : "";
-  const key = status === "nocoverage" ? "noCoverage" : status;
-  if (key in counts) counts[key] += 1;
+  const key = KNOWN_MUTANT_STATUSES.get(status);
+  if (key === undefined) {
+    throw new Error(
+      `${context}: unexpected mutant status ${JSON.stringify(mutant?.status ?? null)}`,
+    );
+  }
+  counts[key] += 1;
 }
 
-function tallyMutationReport(report, shardId) {
+function reportFileEntries(report, shardId, root) {
   if (!isPlainObject(report) || !isPlainObject(report.files)) {
     throw new Error(`shard ${shardId}: mutation report has no files`);
   }
-  const counts = emptyMutationCounts();
-  for (const file of Object.values(report.files)) {
+  return new Map(
+    Object.entries(report.files).map(([key, file]) => [repoRelativePath(root, key), file]),
+  );
+}
+
+function validateReportMutants(files, shardId) {
+  for (const [rel, file] of files) {
     if (!Array.isArray(file?.mutants)) {
-      throw new Error(`shard ${shardId}: mutation report file has no mutants`);
+      throw new Error(`shard ${shardId}: mutation report file ${rel} has no mutants`);
     }
-    for (const mutant of file.mutants) tallyMutant(counts, mutant);
   }
+}
+
+function verifyShardCoverage(files, shard, root, counts) {
+  for (const rel of shard.mutateFiles ?? []) {
+    const expected = repoRelativePath(root, rel);
+    const file = files.get(expected);
+    if (file === undefined) {
+      throw new Error(`shard ${shard.id}: mutation report missing file ${rel}`);
+    }
+    if (file.mutants.length === 0) {
+      throw new Error(`shard ${shard.id}: mutation report file ${rel} has no mutants`);
+    }
+  }
+  for (const [rel, file] of files) {
+    for (const mutant of file.mutants) tallyMutant(counts, mutant, `shard ${shard.id}: ${rel}`);
+  }
+}
+
+function tallyMutationReport(report, shard, root) {
+  const files = reportFileEntries(report, shard.id, root);
+  validateReportMutants(files, shard.id);
+  const counts = emptyMutationCounts();
+  verifyShardCoverage(files, shard, root, counts);
   return counts;
 }
 
@@ -219,11 +271,15 @@ function mutationScore(counts) {
 
 /**
  * Tally Stryker JSON reports into per-unit mutation scores.
+ *
+ * Report file keys are normalized to repo-relative POSIX paths; every shard
+ * mutate file must be present with at least one mutant, and unknown mutant
+ * statuses are faults instead of silently ignored counts.
  */
-export function scoreMutationReports(reportByPath, shards) {
+export function scoreMutationReports(reportByPath, shards, root = process.cwd()) {
   const totals = new Map();
   for (const shard of shards ?? []) {
-    const counts = tallyMutationReport(findMutationReport(reportByPath, shard.id), shard.id);
+    const counts = tallyMutationReport(findMutationReport(reportByPath, shard.id), shard, root);
     const current = totals.get(shard.unit) ?? emptyMutationCounts();
     for (const field of MUTATION_COUNT_FIELDS) current[field] += counts[field];
     totals.set(shard.unit, current);
@@ -446,7 +502,10 @@ function shardCommand(options) {
   writeFileSync(path.join(root, configRel), `${JSON.stringify(config, null, 2)}\n`, "utf8");
   writeFileSync(path.join(root, vitestRel), renderShardVitestConfig(shard), "utf8");
 
-  const res = spawnSync("pnpm", ["exec", "stryker", "run", configRel], { stdio: "inherit" });
+  const res = spawnSync("pnpm", ["exec", "stryker", "run", configRel], {
+    stdio: "inherit",
+    env: childEnv(),
+  });
   const code = exitCodeFor(res, { shard: true });
   if (code !== 0) console.error(`[quality] shard ${id}: stryker ${describeChildResult(res)}`);
   return code;
@@ -457,7 +516,7 @@ function runCoverage() {
   const projects = COVERAGE_PROJECTS.flatMap((project) => ["--project", project]);
   const args = ["exec", "vitest", "run", "--coverage", ...projects];
   console.log(`[quality] coverage: pnpm ${args.join(" ")}`);
-  const res = spawnSync("pnpm", args, { cwd, stdio: "inherit" });
+  const res = spawnSync("pnpm", args, { cwd, stdio: "inherit", env: childEnv() });
   const code = exitCodeFor(res);
   if (code !== 0) {
     console.error(`[quality] coverage: vitest ${describeChildResult(res)}`);
@@ -478,7 +537,7 @@ function measureCommand() {
   ];
   for (const [label, command, args] of steps) {
     console.log(`[quality] measure: ${label} ...`);
-    const res = spawnSync(command, args, { cwd, stdio: "inherit" });
+    const res = spawnSync(command, args, { cwd, stdio: "inherit", env: childEnv() });
     const code = exitCodeFor(res);
     if (code !== 0) {
       console.error(`[quality] measure: ${label} failed (${describeChildResult(res)})`);
@@ -607,11 +666,23 @@ function reportCommand(options) {
   const meta = {};
   if (process.env.GITHUB_REF_NAME) meta.ref = process.env.GITHUB_REF_NAME;
   if (process.env.GITHUB_SHA) meta.sha = process.env.GITHUB_SHA;
+  const runLink = githubRunUrl();
+  if (runLink !== null) meta.run = runLink;
   writeReportOutputs(result, reportFile, statusFile, meta);
   return result.code;
 }
 
-const ghResult = (args, cwd) => spawnSync("gh", args, { cwd, encoding: "utf8", env: process.env });
+function githubRunUrl(env = process.env) {
+  const server = env.GITHUB_SERVER_URL;
+  const repository = env.GITHUB_REPOSITORY;
+  const runId = env.GITHUB_RUN_ID;
+  if (!server || !repository || !runId) return null;
+  const base = `${server.replace(/\/+$/, "")}/${repository}/actions/runs/${runId}`;
+  const attempt = env.GITHUB_RUN_ATTEMPT;
+  return attempt ? `${base}/attempts/${attempt}` : base;
+}
+
+const ghResult = (args, cwd) => spawnSync("gh", args, { cwd, encoding: "utf8", env: childEnv() });
 
 function warnGhFailure(prefix, res) {
   console.warn(`[quality] warning: ${prefix} (${describeChildResult(res)})`);

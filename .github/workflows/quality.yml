@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: quality-${{ github.ref }}
@@ -100,6 +99,9 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -122,6 +124,16 @@ jobs:
           path: coverage/mutation-artifacts
       - name: Build quality report
         run: node ci/quality.mjs report --coverage coverage/coverage-summary.json --mutation-dir coverage/mutation-artifacts --measure-result "${{ needs.measure.result }}" --mutation-result "${{ needs.mutation.result }}" --report-file quality-report.md --status-file quality-status.json
+      - name: Upload quality report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-report
+          path: |
+            quality-report.md
+            quality-status.json
+          retention-days: 1
+          if-no-files-found: warn
       - name: Publish quality issue
         if: always()
         env:

@@ -16,7 +16,9 @@
  *   node ci/checks/export-surface.mjs [--unit <path>] [--snapshot] [--root <dir>]
  *
  *   --unit <path>   check one unit (./packages/<pkg> or ./shared); non-library
- *                   units without types exports print skip and exit 0
+ *                   units without types exports print skip and exit 0 only when
+ *                   no baseline exists (an existing baseline whose types
+ *                   exports disappeared is a mismatch)
  *   --snapshot      write baseline files from current built lib/*.d.ts
  *   --root <dir>    repository root override (defaults to this checkout)
  *
@@ -245,6 +247,10 @@ function comparePackageEntries(label, baselineEntries, actual, faults, mismatche
 function checkTarget(root, target, faults, mismatches) {
   const baseline = readBaseline(root, target, faults);
   if (baseline === null) return;
+  if (target.entries.length === 0) {
+    mismatches.push(`${target.label}: baseline exists but package has no types exports (removed?)`);
+    return;
+  }
   let actual;
   try {
     actual = readCurrentSurface(target.pkgDir, target.label, target.entries);
@@ -265,7 +271,7 @@ function listPackageTargets(root) {
     if (!existsSync(join(pkgDir, "package.json"))) continue;
     const pkg = readPackageJson(pkgDir, entry.name);
     const entries = typesExportEntries(pkg);
-    if (entries.length === 0) continue;
+    if (entries.length === 0 && !existsSync(baselinePathFor(pkgDir))) continue;
     targets.push({ label: entry.name, pkgDir, entries });
   }
   return targets.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
@@ -306,7 +312,8 @@ function parseArgs(argv) {
 function resolveTargets(root, unit) {
   if (unit === null) return { targets: listPackageTargets(root), skipped: false };
   const target = resolveUnitTarget(root, unit);
-  return { targets: [target], skipped: target.entries.length === 0 };
+  const hasBaseline = existsSync(baselinePathFor(target.pkgDir));
+  return { targets: [target], skipped: target.entries.length === 0 && !hasBaseline };
 }
 
 function runSnapshot(root, targets, faults) {

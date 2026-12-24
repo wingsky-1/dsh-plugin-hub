@@ -20,12 +20,25 @@ const GLOBAL_THRESHOLDS = [
 ];
 
 const REQUIRED_LISTS = [
-  { path: "quality.coverage.include", read: (policy) => policy?.quality?.coverage?.include },
-  { path: "quality.coverage.exclude", read: (policy) => policy?.quality?.coverage?.exclude },
-  { path: "quality.mutation.exclude", read: (policy) => policy?.quality?.mutation?.exclude },
+  {
+    path: "quality.coverage.include",
+    read: (policy) => policy?.quality?.coverage?.include,
+    weakerChange: "removed",
+  },
+  {
+    path: "quality.coverage.exclude",
+    read: (policy) => policy?.quality?.coverage?.exclude,
+    weakerChange: "added",
+  },
+  {
+    path: "quality.mutation.exclude",
+    read: (policy) => policy?.quality?.mutation?.exclude,
+    weakerChange: "added",
+  },
   {
     path: "quality.mutation.excludedMutations",
     read: (policy) => policy?.quality?.mutation?.excludedMutations,
+    weakerChange: "added",
   },
 ];
 
@@ -222,8 +235,26 @@ function compareGlobalThresholds(basePolicy, headPolicy, problems, faults) {
   }
 }
 
+function compareListEntries(metricPath, weakerChange, baseValue, headValue, problems) {
+  const baseSet = new Set(Array.isArray(baseValue) ? baseValue : []);
+  const headSet = new Set(headValue);
+  if (weakerChange === "removed") {
+    for (const entry of baseSet) {
+      if (!headSet.has(entry)) {
+        problems.push(`${metricPath} entry removed: ${entry} (weakened)`);
+      }
+    }
+    return;
+  }
+  for (const entry of headSet) {
+    if (!baseSet.has(entry)) {
+      problems.push(`${metricPath} entry added: ${entry} (weakened)`);
+    }
+  }
+}
+
 function compareRequiredLists(basePolicy, headPolicy, problems, faults) {
-  for (const { path: metricPath, read } of REQUIRED_LISTS) {
+  for (const { path: metricPath, read, weakerChange } of REQUIRED_LISTS) {
     const baseValue = read(basePolicy);
     const headValue = read(headPolicy);
     if (headValue === undefined) {
@@ -236,7 +267,9 @@ function compareRequiredLists(basePolicy, headPolicy, problems, faults) {
     }
     if (!isStringArray(headValue)) {
       faults.push(`${metricPath} must be an array of strings`);
+      continue;
     }
+    compareListEntries(metricPath, weakerChange, baseValue, headValue, problems);
   }
 }
 
@@ -332,7 +365,7 @@ function reportRetiredUnits(basePackages, headPackages, unitNames, notices) {
 
 function comparePackages(basePolicy, headPolicy, unitNames, problems, faults, notices) {
   const basePackages = basePolicy.quality.packages;
-  const headPackages = headPolicy.quality.packages;
+  const headPackages = isPlainObject(headPolicy.quality) ? headPolicy.quality.packages : undefined;
   if (headPackages === undefined) {
     problems.push("quality.packages deleted (present in base)");
   }

@@ -47,7 +47,8 @@
 
 ## 质量报告与工单
 
-- 测量结果写入 step summary 与 artifact（覆盖率摘要、各分片变异报告）。
+- 测量结果写入 step summary 与 artifact（覆盖率摘要、各分片变异报告、
+  `quality-report.md` 与 `quality-status.json`）。
 - 任一指标低于 [ci/policy.json](../ci/policy.json) 下限判红（exit 1）；数据缺失/解析失败判门禁故障
   （exit 2）。绿时不开 issue；判红或故障时按标题 `chore(quality): 质量棘轮未达标` 创建或追加 issue，
   带上 run 链接与各项差距。

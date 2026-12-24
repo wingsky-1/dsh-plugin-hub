@@ -241,4 +241,15 @@ test("manifest integrity", () => {
     assert.ok(check.lanes.includes("pr") && check.lanes.includes("main"));
     assert.ok(typeof check.why === "string" && check.why.length > 0);
   }
+  const jobTimeoutSeconds = 600;
+  for (const job of ["package", "static"]) {
+    const total = CHECKS.filter((check) => check.job === job).reduce(
+      (sum, check) => sum + check.timeoutSeconds,
+      0,
+    );
+    assert.ok(
+      total <= jobTimeoutSeconds,
+      `${job} check timeouts sum to ${total}s (> ${jobTimeoutSeconds}s job timeout)`,
+    );
+  }
 });

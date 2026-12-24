@@ -44,6 +44,7 @@ jobs:
           exit 1
 
   quality:
+    needs: ref-guard
     uses: ./.github/workflows/quality.yml
     permissions:
       contents: read

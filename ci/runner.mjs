@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { CHECKS } from "./manifest.mjs";
+import { childEnv } from "./env.mjs";
 import { computePlan, discoverUnits, qualityUnits } from "./plan.mjs";
 import { comparePolicy, redLineProblems } from "./policy-compare.mjs";
 
@@ -76,12 +77,6 @@ function formatDuration(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function taskEnv() {
-  const env = { ...process.env };
-  delete env.NODE_USE_ENV_PROXY;
-  return env;
-}
-
 function describeGitResult(res) {
   if (res?.error) {
     const parts = [res.error.code, res.error.message].filter(Boolean);
@@ -101,7 +96,7 @@ function gitFailure(prefix, res) {
 function spawnGit(args) {
   return spawnSync("git", args, {
     encoding: "utf8",
-    env: taskEnv(),
+    env: childEnv(),
     maxBuffer: 32 * 1024 * 1024,
   });
 }
@@ -318,7 +313,7 @@ function planCommand(options) {
 function spawnTask(command, check) {
   const [file, ...args] = command;
   const timeoutMs = Number(check.timeoutSeconds) * 1000;
-  const options = { stdio: "inherit", env: taskEnv() };
+  const options = { stdio: "inherit", env: childEnv() };
   if (Number.isFinite(timeoutMs) && timeoutMs > 0) options.timeout = timeoutMs;
   try {
     return spawnSync(file, args, options);
