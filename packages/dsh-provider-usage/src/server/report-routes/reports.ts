@@ -644,31 +644,37 @@ export function createReportRoutes(
     {
       kind: "exact",
       path: routes.reportConfig,
+      auth: "anonymous",
       handler: (req, res) => handleReportConfig(req, res, context),
     },
     {
       kind: "exact",
       path: routes.reportModels,
+      auth: "anonymous",
       handler: (req, res) => handleReportModels(req, res, context),
     },
     {
       kind: "exact",
       path: routes.reports,
+      auth: "anonymous",
       handler: (req, res) => handleReports(req, res, context),
     },
     {
       kind: "exact",
       path: routes.reportDetail,
+      auth: "anonymous",
       handler: (req, res) => handleReportDetail(req, res, context),
     },
     {
       kind: "exact",
       path: routes.reportGenerate,
+      auth: "anonymous",
       handler: (req, res) => handleReportGenerate(req, res, context),
     },
     {
       kind: "exact",
       path: routes.reportGenerateStatus,
+      auth: "anonymous",
       handler: (req, res) => handleReportStatus(req, res, context),
     },
   ];

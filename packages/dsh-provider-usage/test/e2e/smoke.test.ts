@@ -459,12 +459,15 @@ describe("enabled 开关", () => {
 describe("注册十六路由", () => {
   let registeredPaths: string[];
   let allRouteKindsValid: boolean;
+  let allRoutesAnonymous: boolean;
 
   beforeAll(async () => {
     const { ctx, routes } = makeFakeCtx();
     await apply(ctx, { ...ISOLATED_CONFIG });
     registeredPaths = routes.map((r) => r.path).sort();
     allRouteKindsValid = routes.every((r) => r.kind === "exact" || r.kind === "prefix");
+    // 0.3 WebServer 默认 auth: required；本包路由必须显式 anonymous 并保留插件自有围栏
+    allRoutesAnonymous = routes.every((r) => r.auth === "anonymous");
   });
 
   it("注册十六条路由（stats/history/trend/adapters.json/select/inspect/add/health/ui-config/events + #503 报告四路由 + #532 模型候选 + #625 生成状态）", () => {
@@ -492,6 +495,10 @@ describe("注册十六路由", () => {
 
   it("路由 kind 合法", () => {
     expect(allRouteKindsValid).toBeTruthy();
+  });
+
+  it("全部路由显式声明 auth: anonymous（0.3 WebServer 默认 required 会先拦截）", () => {
+    expect(allRoutesAnonymous).toBeTruthy();
   });
 });
 
@@ -1797,8 +1804,8 @@ describe("客户端契约", () => {
     expect((clientContractObs.injectLine as string).includes('"remote"')).toBeTruthy();
   });
 
-  it("inject 数组必须声明 remote.session（modelCatalog 兜底，#383）", () => {
-    expect((clientContractObs.injectLine as string).includes('"remote.session"')).toBeTruthy();
+  it("inject 数组必须声明 remote.models（0.3 目录兜底，remote.models.catalog）", () => {
+    expect((clientContractObs.injectLine as string).includes('"remote.models"')).toBeTruthy();
   });
 
   it("inject 数组必须声明 slots（否则 ctx.slots 访问抛 without inject，#383）", () => {
