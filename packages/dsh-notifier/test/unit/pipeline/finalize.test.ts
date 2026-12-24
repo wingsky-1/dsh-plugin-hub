@@ -35,6 +35,12 @@ function requestOf(over: Partial<NotifyRequest> = {}): NotifyRequest {
 }
 
 describe("finalizeRequest", () => {
+  it("preserves the optional originating session for webhook templates", () => {
+    expect(finalizeRequest(requestOf({ sessionId: "session-origin" }), 1).sessionId).toBe(
+      "session-origin",
+    );
+    expect(finalizeRequest(requestOf(), 1)).not.toHaveProperty("sessionId");
+  });
   // 缺省强度串了档，用户看到的呈现与事件严重性不符（error 看起来像普通提示）。
   it("内置 kind 补缺省强度：error 必须是 failure（出错通知显示成普通提示就白通知了）", () => {
     for (const [kind, severity] of KIND_SEVERITY_EXPECTED) {

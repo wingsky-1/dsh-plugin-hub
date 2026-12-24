@@ -39,7 +39,7 @@ import type {
 // 故这里是**兜跨边界值**的那一道，不声称与配置层同一口径。
 
 /** 占位符（`{{ts}}` 不在其中：它只在文本层替换，见 renderWebhookBody）。 */
-const TOKEN_RE = /\{\{\s*(title|message|kind|severity|priority|source)\s*\}\}/g;
+const TOKEN_RE = /\{\{\s*(title|message|kind|severity|priority|source|sessionId)\s*\}\}/g;
 
 /** `{{priority}}` 渲染值；severity 非法（跨边界值不受编译期约束）视同未提供。 */
 export function priorityFor(preset: WebhookPreset, severity?: NotifySeverity): string {
@@ -75,6 +75,7 @@ export function renderWebhookBody(
     severity: vars.severity ?? "",
     priority: priorityFor(preset, vars.severity),
     source: "",
+    sessionId: vars.sessionId ?? "",
   });
   // ntfy 官方 JSON 协议要求 `priority` 为 1..5 数字（字符串会被 400）：模板里仍写
   // `"{{priority}}"` 占位，这里归一成数字。旧字面量（`urgent` 等名称）兼容映射，
@@ -330,6 +331,7 @@ export async function sendWebhook(
       title: truncateCodePoints(message.title, displayCaps.webhook.titleMax),
       message: truncateCodePoints(message.body, displayCaps.webhook.bodyMax),
       kind: message.kind,
+      sessionId: message.sessionId,
       severity: message.severity,
       ts: message.ts,
     });

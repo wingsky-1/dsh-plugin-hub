@@ -29,6 +29,7 @@ export interface WebhookTarget {
 
 /** 模板渲染变量（`source` 恒空串，不在入参里）。 */
 export interface WebhookRenderVars {
+  sessionId?: string;
   title: string;
   message: string;
   kind: string;

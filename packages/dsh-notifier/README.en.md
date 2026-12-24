@@ -330,7 +330,7 @@ is always the raw severity):
 `custom` does no mapping — `{{priority}}` passes the severity through verbatim for the
 gateway to handle.
 
-Template placeholder list: `{{title}}`, `{{message}}`, `{{kind}}`, `{{severity}}`,
+Template placeholder list: `{{sessionId}}` (originating session ID; empty when absent), `{{title}}`, `{{message}}`, `{{kind}}`, `{{severity}}`,
 `{{priority}}` (mapping above), `{{source}}` (renders as an empty string, reserved), and
 `{{ts}}` (rounded epoch milliseconds, emitted as a bare number — the only placeholder
 allowed unquoted in the template).

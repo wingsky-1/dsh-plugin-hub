@@ -37,6 +37,7 @@ export function finalizeRequest(request: NotifyRequest, ts: number): NotifyMessa
     ts,
     title: truncateCodePoints(request.title, TITLE_MAX_CODE_POINTS),
     body: request.body,
+    ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
   };
   const severity = resolveSeverity(request);
   return severity.provided ? { ...base, severity: severity.severity } : base;

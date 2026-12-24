@@ -227,3 +227,12 @@ describe("出站 URL 硬闸（#1016 P0）：发出去之前先判地址", () => 
     expect(calls[0]!.url).toBe("https://ntfy.sh/x?tenant=a");
   });
 });
+
+it("passes sessionId from the delivered notification into a custom webhook template", async () => {
+  const calls = stubFetch(() => new Response("{}", { status: 200 }));
+  await sendWebhook(
+    targetOf({ template: '{"session":"{{sessionId}}"}' }),
+    messageOf({ sessionId: "session-link" }),
+  );
+  expect(JSON.parse(calls[0]!.body)).toEqual({ session: "session-link" });
+});
