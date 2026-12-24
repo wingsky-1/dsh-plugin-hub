@@ -69,6 +69,7 @@ type _NotifierServiceShape = Expect<
       send(request: {
         kind: NotifyKindShape;
         severity?: NotifySeverityShape;
+        sessionId?: string;
         title?: string;
         body: string;
       }): Promise<void>;

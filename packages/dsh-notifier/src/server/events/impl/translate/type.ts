@@ -12,6 +12,7 @@ export type Translation = { ok: true; request: NotifyRequest } | { ok: false };
 
 /** 渲染一条通知需要的事实（不含工具参数等敏感信息）。 */
 export interface NotifyDetail {
+  /** 通知来源会话 ID（只有事件载荷带 agent 时才有；缺省不写键）。 */
   sessionId?: string;
   tool?: string;
   taskTitle?: string;

@@ -27,11 +27,16 @@ without a global install, see "Without a global dsh install" below).
 <a id="deployment--how-to-access-important"></a><a id="user-content-deployment--how-to-access-important"></a>
 ## Deployment & how to access (important)
 
-Plugin endpoints keep the local loopback fast path. A request made through a LAN address must
-also pass the official `dsh-client-connection` Host/Origin/cross-site fence and browser or API
-session authentication; unauthenticated requests receive 401/403 and the plugin never grants
-access itself. HTTP over the LAN is still not a browser secure context, so system notifications
-use the fallback channel there; use native HTTPS for mobile PWA notifications.
+Plugin endpoints keep the local loopback fast path. Routes are registered with explicit
+`auth: "anonymous"` on the WebServer (DSH 0.3 defaults to `auth=required`, which would reject
+before any handler runs); the plugin's own fence owns authentication: for a LAN address, every
+short request re-reads the official `dsh-client-connection` admission (0.2 `requestRejection`
+first, falling back to 0.3 `connection.admit`), letting the official service validate
+Host/Origin/cross-site metadata and browser or API session authentication. 401 means
+unauthenticated, 403 non-loopback / bad origin, 503 authentication unavailable; only
+successful admission reaches method dispatch (405), and the plugin never grants access itself.
+HTTP over the LAN is still not a browser secure context, so system notifications use the
+fallback channel there; use native HTTPS for mobile PWA notifications.
 
 Pick one of the following access forms (both the settings card and the README surface a hint for each):
 
@@ -44,8 +49,9 @@ Pick one of the following access forms (both the settings card and the README su
 <a id="security--boundaries"></a><a id="user-content-security--boundaries"></a>
 ## Security model
 
-- **The LAN management surface reuses official session authentication**: loopback keeps its fast path; every non-loopback request re-reads `ctx.connection` and calls `requestRejection`, letting the official service validate Host, Origin, cross-site metadata and either a browser cookie or a live API peer. A 401/403 remains unchanged, and only successful admission reaches method dispatch. Missing, unloaded or throwing connections fail closed. The plugin does not trust a private LAN, TLS, `X-Forwarded-For`, or a client-reported source address.
-- **Non-loopback SSE is bound to its admitted Peer lifecycle**: ordinary requests keep the minimal `requestRejection` seam; `/events` first calls the official `connection.admit` and retains the public PeerScope before writing 200 or registering a connection. Peer release or connection unload synchronously unregisters the stream and destroys the response through the `peer.ctx.effect` callback, so later broadcasts and heartbeat passes cannot reach it. A released API socket also makes the next request fail instead of reusing stale admission. Loopback SSE does not call the official Peer admission and keeps the existing plugin lifecycle.
+- **The LAN management surface reuses official session authentication (dual 0.2/0.3 path)**: loopback keeps its fast path; every route is explicitly registered with `auth: "anonymous"` (DSH 0.3's WebServer defaults to `required`, which would reject before the handler runs; 0.3's connection still applies its Host/Origin `isTrustedRequest` source check to anonymous routes). For each non-loopback request the plugin's in-handler fence re-reads `ctx.connection`: 0.2 prefers `requestRejection`, 0.3 falls back to `connection.admit`, letting the official service validate Host, Origin, cross-site metadata and either a browser cookie or a live API peer. 401 (unauthenticated) / 403 (bad origin or credentials) / 503 (authentication unavailable) keep their status and refusal code (`UNAUTHORIZED` / `FORBIDDEN_LOOPBACK` / `AUTH_UNAVAILABLE`), and only successful admission reaches method dispatch (405); a missing, unloaded or throwing connection fails closed (403). The plugin does not trust a private LAN, TLS, `X-Forwarded-For`, or a client-reported source address.
+- **Non-loopback SSE is bound to its admitted Peer lifecycle**: `/events` calls the official `connection.admit` again on the non-loopback path and retains the public PeerScope before writing 200 or registering a connection (401/403/503 or malformed shapes never open a stream). Peer release or connection unload synchronously unregisters the stream and destroys the response through the `peer.ctx.effect` callback, so later broadcasts and heartbeat passes cannot reach it. A released API socket also makes the next request fail instead of reusing stale admission. Loopback SSE does not call the official Peer admission and keeps the existing plugin lifecycle.
+- **Webhook `{{sessionId}}` disclosure boundary**: the originating session ID is only optional notification context; only a webhook template that explicitly contains `{{sessionId}}` puts it into that channel's outbound body (default preset templates do not include it, and the settings chip must be clicked to insert it). Rendering uses the JSON-aware two-step pass (value-level substitution plus re-serialization escaping, never re-scanned), so quotes/newlines/`}}` or placeholder literals cannot escape the string or inject JSON fields; without a session it renders as an empty string. SDK `send({sessionId})` requires a string of at most 256 characters, otherwise it rejects.
 - Notification text only contains metadata such as task title / tool name / request reason — **never tool parameters** (prevents sensitive info leakage)
 - **Notification body and title are no longer masked (#733 convergence)**: the old `sanitizeContent` rule table (paths / PEM private keys / connection-string credentials / tokens / emails …) has been deleted — notifications, history writes (including suppressed entries) and delivery all carry the original text; the body is not truncated here, and length is capped by each delivery channel's display limit. Deployments that need "a given kind of text never appears in logs" must handle it at the event source
 - **The only remaining credential masking is in the settings view**: channel credentials in `GET /config`'s `user` + `effective` and in `PUT` success responses (bark `deviceKey`, webhook `token` / `password` / `headerValue`) are always masked as `********`; submitting the full mask = keep the original value (backfilled aligned by instance id so a reordering never swaps credentials between instances); **a mask with no stored value to restore (a new instance, or a cross-type mask left over from retyping) returns 400 — the write path and the dry-run share that one sentence, and a placeholder never reaches disk** (`CHANNEL_SECRET_FIELDS` is the per-channel-type single source of truth)
@@ -330,7 +336,7 @@ is always the raw severity):
 `custom` does no mapping — `{{priority}}` passes the severity through verbatim for the
 gateway to handle.
 
-Template placeholder list: `{{sessionId}}` (originating session ID; empty when absent), `{{title}}`, `{{message}}`, `{{kind}}`, `{{severity}}`,
+Template placeholder list: `{{sessionId}}` (originating session ID; empty when absent; **disclosed only when the template names it explicitly**, default preset templates omit it), `{{title}}`, `{{message}}`, `{{kind}}`, `{{severity}}`,
 `{{priority}}` (mapping above), `{{source}}` (renders as an empty string, reserved), and
 `{{ts}}` (rounded epoch milliseconds, emitted as a bare number — the only placeholder
 allowed unquoted in the template).
@@ -758,7 +764,7 @@ The service surface is exposed on the host context as `ctx["wingsky.notifier"]`,
 - **The `wingsky-notify/sent` event is retired**: delivery terminal states are now carried by two query surfaces — `GET /api/dsh-notifier/status` (per-channel latest state + consecutive failure count) and `GET /api/dsh-notifier/history` (recent records, including per-channel delivery details);
 - **`registerChannel` is retired**: it promised a channel-contribution model that never landed; channel types are built-in only (system / browser / bark / webhook);
 - **`send` no longer returns an accepted array**: it returns `Promise<void>` — the `ok` in that array meant "accepted", not "delivered", and misreading the direction is more expensive than having no return value at all;
-- **`registerKind` and `send` themselves are unchanged**: consumers using only those two are unaffected.
+- **`registerKind` is unchanged; `send` adds an optional `sessionId` on top of its existing fields**: `send` still returns `Promise<void>`; the new `sessionId?: string` is the originating session ID (at most 256 characters; non-string or overlong values reject) and is only sent to webhook templates that explicitly name `{{sessionId}}`; when absent the placeholder renders as an empty string. Consumers using only the existing fields are unaffected.
 
 ### Type dependencies
 
@@ -769,6 +775,11 @@ compile-time usage** — build artifacts contain zero official runtime imports; 
 runtime objects are injected by the dsh host. The package declares this host coupling
 as optional peerDependencies; consumers running type checks against the plugin must
 be able to resolve these official packages (skipping type checking is unaffected).
+
+`engines.dsh` compatibility range: `>=0.2.2-rc.5 <0.2.3-0 || >=0.3.0-rc.5 <0.4.0-0`. The 0.2 line
+uses `requestRejection` for non-loopback short requests; the 0.3 line registers routes with
+explicit `auth: "anonymous"` and uses `connection.admit` for 401/403/503 and the PeerScope
+lifecycle (see "Security model").
 
 ### Test layers
 

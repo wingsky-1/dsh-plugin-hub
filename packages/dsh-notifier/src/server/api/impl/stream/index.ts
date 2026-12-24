@@ -132,7 +132,7 @@ class StreamHub {
     req: IncomingMessage,
     res: ServerResponse,
     remote: RemoteAccessPort,
-  ): 401 | 403 | undefined {
+  ): 401 | 403 | 503 | undefined {
     if (!this.installed) {
       res.writeHead(503);
       res.end();

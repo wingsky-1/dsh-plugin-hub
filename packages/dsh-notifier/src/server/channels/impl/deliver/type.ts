@@ -10,6 +10,7 @@ export type { NotifySeverity };
 
 /** 待投递消息：正文已渲染；无出口身份，`kind` / `ts` 是「这是什么、何时发生」而非收件人。 */
 export interface NotifyMessage {
+  /** 通知来源会话 ID（可选）；只有 webhook 模板显式写 `{{sessionId}}` 时才会出现在出站 body 里。 */
   sessionId?: string;
   title: string;
   body: string;

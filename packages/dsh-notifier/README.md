@@ -26,10 +26,13 @@ dsh plugin --profile web add @wingsky-1/dsh-notifier
 <a id="部署与访问方式重要"></a><a id="user-content-部署与访问方式重要"></a>
 ## 部署与访问方式（重要）
 
-插件接口保留本机 loopback 快路径。从局域网地址直连时，请求还必须通过官方
-`dsh-client-connection` 的 Host/Origin/cross-site 围栏以及浏览器或 API 会话认证；
-未认证请求返回 401/403，认证失败不会被插件自行放行。HTTP LAN 仍不属于浏览器安全
-上下文，系统通知会走降级通道，移动端 PWA 系统通知应使用原生 HTTPS。
+插件接口保留本机 loopback 快路径。路由以显式 `auth: "anonymous"` 挂到 WebServer（DSH 0.3
+默认 `auth=required` 会在 handler 前直接拒绝），由插件自己的围栏承担认证：从局域网地址
+直连时，短请求每次现读官方 `dsh-client-connection` 的 admission（0.2 的
+`requestRejection` 优先，0.3 回退 `connection.admit`），由官方校验 Host/Origin/cross-site
+以及浏览器或 API 会话认证；未认证 401、非回环 403、认证服务不可用 503，认证通过后才判
+方法错 405，认证失败不会被插件自行放行。HTTP LAN 仍不属于浏览器安全上下文，系统通知会
+走降级通道，移动端 PWA 系统通知应使用原生 HTTPS。
 
 请选用下列任一形态访问（均在设置卡片与 README 中给出提示）：
 
@@ -42,17 +45,26 @@ dsh plugin --profile web add @wingsky-1/dsh-notifier
 <a id="安全与边界"></a><a id="user-content-安全与边界"></a>
 ## 安全模型
 
-- **LAN 管理面复用官方会话认证**：loopback 保持原有快路径；非回环请求每次现读
-  `ctx.connection` 并调用 `requestRejection`，由官方校验 Host、Origin、cross-site、
-  浏览器 cookie 或 live API peer。401/403 保持原状态，认证通过后才进入方法判定；
-  connection 缺失、卸载或异常一律拒绝。插件不信任 LAN 私网、TLS、`X-Forwarded-For`
-  或客户端自报来源。
-- **非回环 SSE 绑定 admitted Peer 生命周期**：普通请求仍走最小
-  `requestRejection` seam；`/events` 在写 200 与注册连接表前调用官方
-  `connection.admit` 并保留公开 PeerScope。Peer 释放或 connection 卸载时经
-  `peer.ctx.effect` 回调和 `SseHub.unregister` 同步出表、停止心跳处理并关闭响应；
-  API socket 释放后的下一次请求不能复用旧 admission。loopback SSE 不调用官方
-  Peer admission，保持既有插件生命周期。
+- **LAN 管理面复用官方会话认证（0.2/0.3 双路径）**：loopback 保持原有快路径；所有路由显式
+  注册为 `auth: "anonymous"`（DSH 0.3 的 WebServer 缺省 `required`，不显式声明会在 handler 前
+  被宿主的 webserver/authorize 拒绝；0.3 的 connection 对 anonymous 路由仍执行
+  Host/Origin `isTrustedRequest` 源检查）。插件 handler 内的围栏对非回环请求每次现读
+  `ctx.connection`：0.2 优先 `requestRejection`，0.3 回退 `connection.admit`，由官方校验
+  Host、Origin、cross-site、浏览器 cookie 或 live API peer。401（未认证）/ 403（来源或凭据
+  非法）/ 503（认证服务不可用）保持原状态与对应 refusal code（`UNAUTHORIZED` /
+  `FORBIDDEN_LOOPBACK` / `AUTH_UNAVAILABLE`），认证通过后才进入方法判定 405；
+  connection 缺失、卸载或异常一律失败关闭（403）。插件不信任 LAN 私网、TLS、
+  `X-Forwarded-For` 或客户端自报来源。
+- **非回环 SSE 绑定 admitted Peer 生命周期**：`/events` 在写 200 与注册连接表前，非回环
+  路径再次调用官方 `connection.admit` 并保留公开 PeerScope（401/403/503 或坏形状一律不开流）。
+  Peer 释放或 connection 卸载时经 `peer.ctx.effect` 回调和 `SseHub.unregister` 同步出表、
+  停止心跳处理并关闭响应，此后广播与心跳不再触达该连接；API socket 释放后的下一次请求
+  不能复用旧 admission。loopback SSE 不调用官方 Peer admission，保持既有插件生命周期。
+- **webhook `{{sessionId}}` 外发边界**：通知来源会话 ID 只作为可选上下文随通知携带；只有用户
+  **显式写入** `{{sessionId}}` 的 webhook 模板才会把它放进该频道出站 body（默认预设模板不含
+  它，设置页 chip 需点击插入）。渲染沿用 JSON-aware 两步法（值级替换 + 重新序列化统一转义、
+  不二次展开），含引号/换行/`}}` 或占位符字面量都无法逃逸字符串或注入 JSON 字段；没有会话时
+  渲染为空串。SDK `send({sessionId})` 须为字符串且不超过 256 字符，否则 reject。
 - 通知文本只含任务标题/工具名/申请理由等元信息，**不含工具参数**（防敏感信息外泄）
 - **通知正文与标题不再打码（#733 收敛）**：原 `sanitizeContent` 的规则表（路径 / PEM 私钥 / 连接串凭据 / 令牌 / 邮箱…）已删除——通知、历史落盘（含 suppressed 落史）与投递都是原文；正文不截断，长度由投递频道的展示上限截断。需要「日志里不出现某类文本」的部署，请自行在事件源侧处理
 - **仅存的凭据掩码在设置页视图**：`GET /config` 的 `user` + `effective` 与 `PUT` 成功响应中的频道凭据（bark `deviceKey`、webhook `token` / `password` / `headerValue`）一律掩码 `********`，提交整值掩码 = 保持原值（按实例 id 对齐回填，防数组序变化串凭据），**没有原值可还原的掩码（新实例、换型残留的跨 type 掩码）写面 400，dry-run 同一句——占位符不是凭据，绝不落盘**（`CHANNEL_SECRET_FIELDS` 按频道类型单一事实源）
@@ -300,7 +312,7 @@ http/https）、`deviceKey`（Bark App 内查看；响应中一律掩码 `******
 
 `custom` 不映射——`{{priority}}` 直出 severity 原文，由网关自行处理。
 
-模板占位符清单：`{{sessionId}}`（通知来源会话 ID；没有会话时为空串）、`{{title}}`、`{{message}}`、`{{kind}}`、`{{severity}}`、`{{priority}}`（映射见上表）、`{{source}}`（渲染为空串，预留位）、`{{ts}}`（毫秒时间戳取整，数字直出——唯一允许以裸值形态出现在模板中的占位符）。
+模板占位符清单：`{{sessionId}}`（通知来源会话 ID；没有会话时为空串；**仅模板显式写入才外发**，默认预设模板不含）、`{{title}}`、`{{message}}`、`{{kind}}`、`{{severity}}`、`{{priority}}`（映射见上表）、`{{source}}`（渲染为空串，预留位）、`{{ts}}`（毫秒时间戳取整，数字直出——唯一允许以裸值形态出现在模板中的占位符）。
 
 渲染语义（JSON-aware 两步法）：先把 `{{ts}}` 替换为数字字面量 → 模板整体 `JSON.parse` → 树遍历仅对**字符串值**做占位符替换 → 重新 `JSON.stringify`。替换发生在已解析字符串内部、重新序列化时统一转义——通知内容含引号 / `"}}` 也无法逃逸出字符串注入额外字段（防注入收口）。模板不是合法 JSON = 该频道投递失败并落记录（不静默降级为文本，不影响其他频道）。`ntfy` 预设的 `priority` 归一成 1..5 数字发出（旧名称字面量兼容映射，非法值按投递失败落记录）。
 
@@ -637,7 +649,7 @@ context filter checks」）。取舍如下（issue #290）：
 - **`wingsky-notify/sent` 事件退役**：投递终态改由两个查询面承担——`GET /api/dsh-notifier/status`（per-channel 最近终态 + 连续失败计数）与 `GET /api/dsh-notifier/history`（最近记录，含逐出口投递明细）；
 - **`registerChannel` 退役**：它承诺了一个从未入库的频道贡献模型；频道类型以内置为准（系统 / 浏览器 / bark / webhook）；
 - **`send` 不再返回受理数组**：改为返回 `Promise<void>`——原数组里的 `ok` 是「已受理」而不是「已送达」，读错方向比没有返回值更贵；
-- **`registerKind` 与 `send` 本身不变**：只用这两个的消费方不受影响。
+- **`registerKind` 不变；`send` 在原有字段外新增可选 `sessionId`**：`send` 仍返回 `Promise<void>`；新增 `sessionId?: string`（通知来源会话 ID，≤256 字符，非字符串/超长 reject），只对模板显式写入 `{{sessionId}}` 的 webhook 外发，缺省时该占位符渲染为空串。只用原有字段的消费方不受影响。
 
 ### 类型依赖
 
@@ -646,6 +658,10 @@ context filter checks」）。取舍如下（issue #290）：
 **仅 `import type` 编译期使用**，编译产物零官方运行时导入，运行时对象全部由 dsh
 宿主注入。包以 optional peerDependencies 声明这一宿主耦合；对插件做类型检查的
 消费者需可解析这些官方包（跳过类型检查则无影响）。
+
+`engines.dsh` 兼容范围：`>=0.2.2-rc.5 <0.2.3-0 || >=0.3.0-rc.5 <0.4.0-0`。0.2 线非回环短请求走
+`requestRejection`；0.3 线路由显式 `auth: "anonymous"` 并以 `connection.admit` 判 401/403/503
+与 PeerScope 生命周期（见「安全模型」）。
 
 ### 测试分层
 

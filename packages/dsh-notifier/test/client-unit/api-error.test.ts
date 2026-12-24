@@ -19,6 +19,8 @@ const t = (key: string): string => "T:" + key;
 describe("apiFailureOf：结构化优先、状态码与文案兜底", () => {
   it("线上取值与宿主端逐字一致（改名即断掉两端共享的那份闭集）", () => {
     expect(REFUSAL_CODES.FORBIDDEN_LOOPBACK).toBe("FORBIDDEN_LOOPBACK");
+    expect(REFUSAL_CODES.UNAUTHORIZED).toBe("UNAUTHORIZED");
+    expect(REFUSAL_CODES.AUTH_UNAVAILABLE).toBe("AUTH_UNAVAILABLE");
     expect(REFUSAL_CODES.METHOD_NOT_ALLOWED).toBe("METHOD_NOT_ALLOWED");
   });
 
@@ -98,10 +100,14 @@ describe("apiFailureOf：结构化优先、状态码与文案兜底", () => {
   });
 
   it("引导文案的 key 在 zh/en 字典里都在，且判定给出的就是这条文案", () => {
-    expect(zh.lanAccessHint).toBeTypeOf("string");
-    expect(zh.lanAccessHint).not.toBe("");
-    expect(en.lanAccessHint).toBeTypeOf("string");
-    expect(en.lanAccessHint).not.toBe("");
+    for (const dictionary of [zh, en]) {
+      for (const key of ["lanAccessHint", "authUnavailableHint"] as const) {
+        expect(dictionary[key]).toBeTypeOf("string");
+        expect(dictionary[key]).not.toBe("");
+      }
+      // 503 的提示必须与 LAN 直连引导不同句：复用同一条就等于把认证不可用说成来源被拒。
+      expect(dictionary.authUnavailableHint).not.toBe(dictionary.lanAccessHint);
+    }
     // 把 key 与判定连起来：用字典本身当翻译函数，判定给出的引导必须**等于字典里那一条**。
     // 判定侧换成别的 key、或退化成恒等实现，这里都红——而原来那条断的是本文件 :16 的
     // T: 前缀桩，等于断自己传进去的东西，写成什么都绿。
@@ -111,6 +117,78 @@ describe("apiFailureOf：结构化优先、状态码与文案兜底", () => {
     );
     expect(apiFailureOf({ code: REFUSAL_CODES.UNAUTHORIZED }, zhT).hint).toBe(zh.lanAccessHint);
     expect(apiFailureOf({ status: 403, message: "boom" }, zhT).hint).toBe(zh.lanAccessHint);
+    expect(apiFailureOf({ code: REFUSAL_CODES.AUTH_UNAVAILABLE }, zhT).hint).toBe(
+      zh.authUnavailableHint,
+    );
+    expect(apiFailureOf({ status: 503, message: "boom" }, zhT).hint).toBe(zh.authUnavailableHint);
+    expect(apiFailureOf({ code: REFUSAL_CODES.METHOD_NOT_ALLOWED }, zhT).hint).toBe("");
+  });
+});
+
+describe("apiFailureOf：401/403/503 分流与未知码不误判", () => {
+  it("status=401 走认证提示，与 403 同属回环/会话认证引导", () => {
+    expect(apiFailureOf({ status: 401, message: "unauthorized" }, t)).toEqual({
+      refused: true,
+      hint: "T:lanAccessHint",
+      message: "unauthorized",
+    });
+  });
+
+  it("503 与 AUTH_UNAVAILABLE 给认证服务不可用提示，绝不误报成 403 的 LAN 直连引导", () => {
+    expect(
+      apiFailureOf(
+        {
+          code: REFUSAL_CODES.AUTH_UNAVAILABLE,
+          status: 503,
+          message: "authentication unavailable",
+        },
+        t,
+      ),
+    ).toEqual({
+      refused: true,
+      hint: "T:authUnavailableHint",
+      message: "authentication unavailable",
+    });
+    // 没有 code、只有 status 的中间形态同样分流到认证不可用。
+    expect(apiFailureOf({ status: 503, message: "authentication unavailable" }, t)).toEqual({
+      refused: true,
+      hint: "T:authUnavailableHint",
+      message: "authentication unavailable",
+    });
+    // 旧宿主/裸字符串兜底只认状态码本身；503 不能被当成 403。
+    expect(apiFailureOf("HTTP 503", t)).toEqual({
+      refused: true,
+      hint: "T:authUnavailableHint",
+      message: "HTTP 503",
+    });
+    expect(apiFailureOf("HTTP 401", t)).toEqual({
+      refused: true,
+      hint: "T:lanAccessHint",
+      message: "HTTP 401",
+    });
+  });
+
+  it("未知 code 与 429/500 等普通失败不误判成围栏拒答", () => {
+    expect(apiFailureOf({ code: "SOMETHING_ELSE", message: "boom" }, t)).toEqual({
+      refused: false,
+      hint: "",
+      message: "boom",
+    });
+    expect(apiFailureOf({ code: "dry-run-busy", status: 429, message: "请求过多" }, t)).toEqual({
+      refused: false,
+      hint: "",
+      message: "请求过多",
+    });
+    expect(apiFailureOf({ status: 429, message: "too many" }, t)).toEqual({
+      refused: false,
+      hint: "",
+      message: "too many",
+    });
+    expect(apiFailureOf({ status: 500, message: "boom" }, t)).toEqual({
+      refused: false,
+      hint: "",
+      message: "boom",
+    });
   });
 });
 
@@ -130,6 +208,19 @@ describe("markHttpFailure：结构化字段必须真的挂到 Error 上", () => 
       refused: true,
       hint: "T:lanAccessHint",
       message: "HTTP 403",
+    });
+
+    const unavailable = markHttpFailure(new Error("HTTP 503"), 503, {
+      error: "authentication unavailable",
+      code: REFUSAL_CODES.AUTH_UNAVAILABLE,
+      status: 503,
+    });
+    expect(unavailable.code).toBe(REFUSAL_CODES.AUTH_UNAVAILABLE);
+    expect(unavailable.status).toBe(503);
+    expect(apiFailureOf(unavailable, t)).toEqual({
+      refused: true,
+      hint: "T:authUnavailableHint",
+      message: "HTTP 503",
     });
   });
 
