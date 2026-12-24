@@ -13,7 +13,10 @@
 `>=0.3.0-rc.5 <0.4.0-0`，官方类型锁在 catalog）；不承诺兼容 alpha 或更早 rc。官方
 MCP 客户端只经 `McpClientHost` 创建/挂载实例并取得连接状态句柄（`connectionStatusOf`
 根导出已移除）；工具注册面由本包自有账本提供（0.3 的 PTC root 下 `ctx.tools.get/getAll`
-只返回 `run_code`，不得用于枚举 `mcp__*`）。
+只返回 `run_code`，不得用于枚举 `mcp__*`）。官方 0.3 web profile 自带
+`@deepseek-ai/dsh-mcp-manager`（`mcpManager`/`mcpClientHost`）；本包必须在独立 scope 隔离
+`tools`/`attachments`/`mcpClientHost` 并以先就绪 provider fiber 再挂载的两段式创建 `McpClientHost`，
+不得与官方服务撞名或复用其实例。
 
 ## 改动前必守（本包特有）
 

@@ -13,7 +13,7 @@
  * 都是宿主行为，夹具替代会把「装配顺序 / 释放逆序」测成对夹具的断言。宿主服务（webServer / tools /
  * systemPrompt）是假的，但事件总线、effect 与 lifecycle 全是真的。落盘面不参与本文件。
  */
-import { Context } from "@deepseek-ai/cordis";
+import { Context, Service } from "@deepseek-ai/cordis";
 import type { Events, Fiber } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
@@ -573,6 +573,55 @@ describe("组合根：LoaderPort 的 mount（0.3 McpClientHost）", () => {
     ]);
     await handle.dispose();
     expect(faces.tools.registered()).toEqual([]);
+  });
+});
+
+describe("组合根：LoaderPort 的 mcpClientHost 服务隔离", () => {
+  it("父作用域已有官方 mcpClientHost 时，多个实例仍可各自构造 McpClientHost 并挂载", async () => {
+    const { fiber } = await mount([]);
+    // 0.3 shipped web profile mounts the official @deepseek-ai/dsh-mcp-manager, which registers
+    // mcpClientHost on the app scope. The plugin's per-instance host must live in its own isolate.
+    fiber.ctx.provide("mcpClientHost", { official: true });
+    const faces = bindHost(fiber.ctx);
+    class FakeMcpClientHost extends Service {
+      constructor(ctx: Context) {
+        super(ctx, "mcpClientHost");
+      }
+      mount(_config: { serverName?: string }) {
+        return {
+          ready: Promise.resolve({
+            current: () => ({ state: "connected" as const, toolCount: 1, connectedAt: 1 }),
+            closure: () => ({ closeConfirmed: true }),
+            onChange: () => () => {},
+          }),
+          dispose: async () => undefined,
+        };
+      }
+      validate(input: unknown) {
+        return input;
+      }
+    }
+    const module = {
+      name: "itest:service-host",
+      McpClientHost: FakeMcpClientHost,
+    } as unknown as OfficialPluginModule;
+
+    const first = faces.loader.mount(module, { serverName: "first" });
+    const second = faces.loader.mount(module, { serverName: "second" });
+    await Promise.all([first.ready, second.ready]);
+    expect(first.connectionStatus?.current()).toEqual({
+      state: "connected",
+      toolCount: 1,
+      connectedAt: 1,
+    });
+    expect(second.connectionStatus?.current()).toEqual({
+      state: "connected",
+      toolCount: 1,
+      connectedAt: 1,
+    });
+    expect((fiber.ctx.get("mcpClientHost", false) as { official?: boolean }).official).toBe(true);
+    await first.dispose();
+    await second.dispose();
   });
 });
 

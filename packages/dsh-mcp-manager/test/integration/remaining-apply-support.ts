@@ -65,6 +65,7 @@ interface FakePluginModule {
 }
 
 export interface FakePluginFiber {
+  readonly ctx: Record<string, unknown>;
   await(): Promise<FakePluginFiber>;
   dispose(): Promise<void>;
 }
@@ -81,6 +82,7 @@ export function fakePluginBridge(
 ) {
   const bridge = (module: FakePluginModule, config?: unknown): FakePluginFiber => {
     let loading: unknown;
+    let loadingContext: Record<string, unknown> | undefined;
     if (
       typeof config === "object" &&
       config !== null &&
@@ -88,6 +90,7 @@ export function fakePluginBridge(
       typeof config.serverName === "string"
     ) {
       onOfficial(module, config as { serverName: string });
+      loadingContext = ctx;
       loading = module.apply?.(ctx, config);
     } else {
       const provided = new Map<string, unknown>();
@@ -112,9 +115,13 @@ export function fakePluginBridge(
             : undefined;
         },
       };
+      loadingContext = child;
       loading = module.apply?.(child, config);
     }
     const fiber: FakePluginFiber = {
+      // 真实 Cordis 的 plugin() 返回 fiber 包装并把子 Context 挂在 .ctx 上；0.3 的
+      // McpClientHost 经 provider fiber 的 ctx 构造（provider 先就绪再 mount）。
+      ctx: (loadingContext as Record<string, unknown> | undefined) ?? ctx,
       async await() {
         await loading;
         return fiber;

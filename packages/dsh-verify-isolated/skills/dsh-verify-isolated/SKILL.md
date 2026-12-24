@@ -120,7 +120,7 @@ node "$SKILL_BASE/scripts/browser-driver.mjs" snapshot --state "$DSH_HOME/browse
 | 顺序 | 弹窗 | 出现条件 | 默认处置 |
 |------|------|----------|----------|
 | 1 | 内测声明（`Continue` / `继续`） | `$DSH_HOME/settings.yaml` 的 `<namespace>.welcomeNoticeVersion` 与 dsh 客户端常量 `WELCOME_NOTICE_VERSION` **精确相等**才算已确认（命名空间 `WELCOME_NOTICE_SETTINGS_NAMESPACE` 与版本均从目标产物现取；任一事实缺失就不预置）；全新 DSH_HOME 必然未确认 | 仅在两项事实齐全时启动前预置（`--no-skip-onboarding` 关闭），否则交给 browser-driver overlay 探针 |
-| 2 | 添加 API Key（`Configure later` / `稍后配置`） | 隔离环境无任何可用 provider；且「稍后配置」**只在当前页面生命周期内有效**，刷新/新标签必重弹 | browser-driver 导航后自动点击跳过 |
+| 2 | 添加 API Key / Get started（0.2 `Configure later` / `稍后配置`；0.3 以 `Close` / `关闭` 关闭） | 隔离环境无任何可用 provider；且「稍后配置」**只在当前页面生命周期内有效**，刷新/新标签必重弹 | browser-driver 导航后自动点击跳过（0.3 仅在该引导弹窗正文命中标记文案时点其 Close 按钮） |
 
 跳过是**双保险**：目标产物事实齐全时预置消掉弹窗 1，事实缺失时由浏览器 overlay 探针兜底；
 弹窗 2 始终由浏览器侧处理。要点：

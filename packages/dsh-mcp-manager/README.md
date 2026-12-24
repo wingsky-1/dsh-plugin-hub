@@ -429,7 +429,7 @@ pnpm --filter @wingsky-1/dsh-mcp-manager test
   cwd，服务端在本次调用中解析并固定 root（旧无 body 请求回落既有绑定，新请求明确无工作区
   即 `cwd:""` 固定 `@global`，不回落到别人的 projectRoot）；客户端恢复节流按 cwd 分键覆盖
   resume，不同 cwd 的恢复不互吞。
-- 依赖 Node ≥ 20
+- 依赖 Node `^24.22.3 || >=26.13.1`（DSH 0.3 运行前提，见 package.json engines）
 
 ## 版本适配（唯一目标 0.3.0-rc.5）
 
@@ -439,6 +439,11 @@ pnpm --filter @wingsky-1/dsh-mcp-manager test
 导出 `connectionStatusOf` 已移除）；不调用已移除的 `ToolsService.schemas()/executable()/
 definitions()`、`ToolRunContext.toolSet`、`ToolExecutionSource.reject(name, nested)` 与
 `connection.requestRejection()`。改宿主版本前先确认这些契约仍成立。
+
+DSH 0.3 的官方 web profile 自带官方 `@deepseek-ai/dsh-mcp-manager`（注册 `mcpManager` 与
+`mcpClientHost`）。本包在独立 `isolate` 作用域（`tools` / `attachments` / `mcpClientHost`）
+创建自己的 `McpClientHost` 与门面，只读写自有 `mcp.json` / 自有工具账本，不复用、不覆盖官方
+管理器的服务或实例；两者可在同一宿主共存。
 
 ## 类型依赖
 

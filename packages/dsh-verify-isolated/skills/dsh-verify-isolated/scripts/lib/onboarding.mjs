@@ -23,6 +23,20 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 export const SKIP_BUTTON_TEXTS = Object.freeze(["Continue", "Configure later", "继续", "稍后配置"]);
 
 /**
+ * DSH 0.3 的「Get started / 添加 API Key」引导弹窗不再提供 Configure later，而是右上角
+ * Close（aria-label Close / 关闭）关闭按钮；仅在该弹窗正文命中标记文案时按关闭按钮，
+ * 避免误点其它对话框的关闭按钮。
+ */
+export const ONBOARDING_CLOSE_LABELS = Object.freeze(["Close", "关闭"]);
+export const ONBOARDING_DIALOG_MARKERS = Object.freeze([
+  "Get started",
+  "Add API Key",
+  "Sign in to your DeepSeek account",
+  "开始使用",
+  "添加 API Key",
+]);
+
+/**
  * 客户端产物里的须知版本常量；版本一变就会重新弹窗，故按 dsh 安装现取。
  *
  * DSH 0.3 的压缩产物把常量写成反引号字符串字面量（例如 const WELCOME_NOTICE_VERSION=`...`;），
@@ -181,13 +195,27 @@ export function buildOverlayProbeExpression(options = {}) {
   return `(() => {
   const allowClick = ${allowClick ? "true" : "false"};
   const skipTexts = ${JSON.stringify(SKIP_BUTTON_TEXTS)};
+  const closeLabels = ${JSON.stringify(ONBOARDING_CLOSE_LABELS)};
+  const dialogMarkers = ${JSON.stringify(ONBOARDING_DIALOG_MARKERS)};
   const authRequired = document.body ? document.body.innerText.includes(${JSON.stringify(AUTH_REQUIRED_MARKER)}) : false;
   const root = document.getElementById("root");
-  const dialog = document.querySelector("[role=dialog]");
-  if (!root || root.inert !== true || !dialog) return { authRequired, blocked: false };
-  const label = (b) => (b.textContent || "").trim();
+  const dialogs = [...document.querySelectorAll("[role=dialog]")];
+  if (!root || dialogs.length === 0) return { authRequired, blocked: false };
+  const markerDialog = dialogs.find((d) =>
+    dialogMarkers.some((marker) => (d.innerText || "").includes(marker))
+  );
+  const inertDialog = root.inert === true
+    ? dialogs.find((d) => d.querySelector("button")) || dialogs[0]
+    : undefined;
+  const dialog = markerDialog || inertDialog;
+  if (!dialog) return { authRequired, blocked: false };
+  const label = (b) => (b.textContent || "").trim() || (b.getAttribute("aria-label") || "").trim();
   const buttons = [...dialog.querySelectorAll("button")].filter((b) => !b.disabled);
-  const target = buttons.find((b) => skipTexts.includes(label(b)));
+  const closeTarget = buttons.find((b) =>
+    closeLabels.includes((b.getAttribute("aria-label") || "").trim()) &&
+    markerDialog === dialog
+  );
+  const target = buttons.find((b) => skipTexts.includes(label(b))) || closeTarget;
   if (!target) return { authRequired, blocked: true, dismissed: false, reason: "no-skip-button", buttons: buttons.map(label) };
   if (!allowClick) return { authRequired, blocked: true, dismissed: false, reason: "auto-dismiss-off", buttons: buttons.map(label) };
   target.click();

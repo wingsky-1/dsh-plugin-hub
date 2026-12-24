@@ -570,7 +570,7 @@ pnpm --filter @wingsky-1/dsh-mcp-manager test
   explicitly has no workspace, i.e. `cwd:""`, pins `@global` instead of falling back to
   someone else's projectRoot); the client recovery throttle covers resume keyed by cwd, so
   recoveries for different cwds never swallow each other.
-- Requires Node ≥ 20
+- Requires Node `^24.22.3 || >=26.13.1` (the DSH 0.3 runtime prerequisite; see package.json engines)
 
 ## Version support (0.3.0-rc.5 only)
 
@@ -582,6 +582,12 @@ release candidates are not promised. The official MCP client is created/mounted 
 `ToolsService.schemas()/executable()/definitions()`, `ToolRunContext.toolSet`,
 `ToolExecutionSource.reject(name, nested)` or `connection.requestRejection()`. Confirm these
 contracts before moving the host version.
+
+The DSH 0.3 shipped web profile includes the official `@deepseek-ai/dsh-mcp-manager`, which
+registers `mcpManager` and `mcpClientHost`. This package creates its own `McpClientHost` and
+facades inside isolated `tools` / `attachments` / `mcpClientHost` scopes and reads/writes only
+its own `mcp.json` and tool ledger; it neither reuses nor overrides the official manager's
+services or instances, so both can coexist in one Host.
 
 ## Type dependencies
 

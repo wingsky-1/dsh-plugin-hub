@@ -6,7 +6,7 @@
  * 必须 import 得到它。入口仍然是组合根：B2 由它调用这里的三个函数
  * （`bindHost(ctx)` → `assemble(host, domains)` → `ctx.effect(() => () => safeDisposeAll(disposers))`）。
  */
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Fiber } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 import { isAbsolute } from "node:path";
@@ -256,27 +256,39 @@ function mountWithClientHost(
       "dsh-mcp-manager: 官方 @deepseek-ai/dsh-mcp-client 未导出 McpClientHost，无法按 0.3 契约装载实例",
     );
   }
+  // 每个官方实例独立隔离 attachments（图片落库守卫）、tools（注册账本截获）与
+  // mcpClientHost（官方 McpClientHost 构造器会注册同名 service；0.3 官方 web profile 自身
+  // 也挂载 @deepseek-ai/dsh-mcp-manager 并创建 mcpClientHost，不隔离会撞名 service 注册）。
+  const isolated = ctx.isolate("attachments").isolate("tools").isolate("mcpClientHost");
+  const toolsFacade = createToolsFacade(ctx, ledger);
   let instance: OfficialMcpServerInstance | undefined;
   let statusHandle: McpConnectionStatusHandle | undefined;
-  // 每个官方实例独立隔离 attachments（图片落库守卫）与 tools（注册账本截获）：
-  // 子实例经隔离 scope 提供的 facade 注册，账本因此能精确观测 mcp__<id>__*。
-  const isolated = ctx.isolate("attachments").isolate("tools");
-  const toolsFacade = createToolsFacade(ctx, ledger);
-  const fiber = isolated.plugin({
-    name: "dsh-mcp-manager:guarded-mcp-client",
-    async apply(inner: Context) {
-      inner.provide("attachments", guardedAttachments(ctx));
-      inner.provide("tools", toolsFacade);
-      const host = new Host(inner);
-      const mounted = host.mount(config);
-      instance = mounted;
-      statusHandle = await mounted.ready;
-    },
-  });
+  let providerFiber: Fiber | undefined;
   const state = { disposed: false };
+  // Cordis 4.2 的 inject 严格解析只看见已就绪（state=2）的 provider。若在同一个 async apply
+  // 里 provide("tools") 后立刻 host.mount()，子插件的 tools 依赖永远等不到、await 会提前
+  // 结算且拿不到连接状态（实测 "activated without connection status"）。故拆成两步：
+  // 1) 同步 provider 插件只负责 provide attachments/tools 并完成加载；2) 其就绪后由
+  //    独立 context 上的 McpClientHost mount 实例。
+  const ready = (async (): Promise<void> => {
+    const provider = isolated.plugin({
+      name: "dsh-mcp-manager:guarded-mcp-client",
+      apply(inner: Context) {
+        inner.provide("attachments", guardedAttachments(ctx));
+        inner.provide("tools", toolsFacade);
+      },
+    });
+    providerFiber = provider;
+    await provider.await();
+    if (state.disposed) return;
+    const host = new Host(provider.ctx);
+    const mounted = host.mount(config);
+    instance = mounted;
+    statusHandle = await mounted.ready;
+  })();
   let disposal: Promise<void> | undefined;
   const handle: MountedPlugin = {
-    ready: fiber.await().then(() => undefined),
+    ready,
     get connectionStatus() {
       return statusHandle;
     },
@@ -286,11 +298,10 @@ function mountWithClientHost(
     dispose() {
       state.disposed = true;
       disposal ??= (async () => {
-        const current = instance;
         try {
-          if (current !== undefined) await current.dispose();
+          if (instance !== undefined) await instance.dispose();
         } finally {
-          await fiber.dispose();
+          if (providerFiber !== undefined) await providerFiber.dispose();
         }
       })();
       return disposal;
