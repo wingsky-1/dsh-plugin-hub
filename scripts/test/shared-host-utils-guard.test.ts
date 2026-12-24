@@ -335,6 +335,64 @@ test("liveConnectionAdmission 不丢失 service this，Context 读取抛错时 f
   assert.equal(routeFenceRejection(remoteReq(), { remoteAdmission: broken }), 403);
 });
 
+test("DSH 0.3：无 requestRejection 时回退 connection.admit()，保留 this 并逐请求判定", () => {
+  const seen: IncomingMessage[] = [];
+  const connection = {
+    marker: "current",
+    admit(this: { marker: string }, request: IncomingMessage) {
+      assert.equal(this.marker, "current");
+      seen.push(request);
+      const decision = request.headers["x-admit"];
+      if (decision === "deny") return { rejection: 403 as const };
+      if (decision === "unknown") return { rejection: 500 } as unknown as { rejection: 403 };
+      if (decision === "throw") throw new Error("admission failed");
+      return { peer: { ctx: { effect: () => () => undefined } } };
+    },
+  };
+  let current: unknown = connection;
+  const source = liveConnectionAdmission({ get: () => current });
+
+  const request = remoteReq();
+  assert.equal(routeFenceRejection(request, { remoteAdmission: source }), undefined);
+  assert.deepEqual(seen, [request], "admit 收到原请求对象");
+  assert.equal(
+    routeFenceRejection(remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "deny" } }), {
+      remoteAdmission: source,
+    }),
+    403,
+  );
+  assert.equal(
+    routeFenceRejection(remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "unknown" } }), {
+      remoteAdmission: source,
+    }),
+    403,
+  );
+  assert.equal(
+    routeFenceRejection(remoteReq({ headers: { host: "10.0.0.2:3080", "x-admit": "throw" } }), {
+      remoteAdmission: source,
+    }),
+    403,
+  );
+  current = undefined;
+  assert.equal(routeFenceRejection(remoteReq(), { remoteAdmission: source }), 403);
+});
+
+test("DSH 0.2 兼容：requestRejection 与 admit 同时存在时优先 requestRejection", () => {
+  let admitCalls = 0;
+  const connection = {
+    requestRejection() {
+      return 401 as const;
+    },
+    admit() {
+      admitCalls += 1;
+      return { peer: { ctx: { effect: () => () => undefined } } };
+    },
+  };
+  const source = liveConnectionAdmission({ get: () => connection });
+  assert.equal(routeFenceRejection(remoteReq(), { remoteAdmission: source }), 401);
+  assert.equal(admitCalls, 0);
+});
+
 test("非回环 Host/Origin/cross-site 由官方 admission 继续围栏", () => {
   const officialLikeFence = (req: IncomingMessage): 401 | 403 | undefined => {
     if (req.headers["sec-fetch-site"] === "cross-site") return 403;
