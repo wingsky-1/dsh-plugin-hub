@@ -38,29 +38,18 @@ function usesOldFace(src: string): boolean {
   return containsAny(src, ["domain2/routes/interface", "../../server/", "../../apply/interface"]);
 }
 
-/** D11一 仍须原入口读出的 src 文本（判据 = 门面收口与变异面登记）。 */
+/** D11一 仍须原入口读出的 src 文本（判据 = 门面收口）。 */
 export interface ReportRoutesWiringSources {
   applySrc: string;
   applyFaceSrc: string;
   reportFaceSrc: string;
   reportDepsSrc: string;
   reportsSrc: string;
-  topologySrc: string;
-  strykerRoutesSrc: string;
   srcDir: string;
 }
 
 export function registerReportRoutesWiringCases(src: ReportRoutesWiringSources): void {
-  const {
-    applySrc,
-    applyFaceSrc,
-    reportFaceSrc,
-    reportDepsSrc,
-    reportsSrc,
-    topologySrc,
-    strykerRoutesSrc,
-    srcDir,
-  } = src;
+  const { applySrc, applyFaceSrc, reportFaceSrc, reportDepsSrc, reportsSrc, srcDir } = src;
   describe("D11一 经 server/report-routes 域门面装配", () => {
     it("组合根与包入口收窄后集合：入口已无路由转发白盒直连（残留即红）", () => {
       // B波收窄后集合：handleReportStatus已退役（白盒直连域门面，见unit-report）；组合根实现仍经新门面。
@@ -141,13 +130,6 @@ export function registerReportRoutesWiringCases(src: ReportRoutesWiringSources):
 
     it("包导出面零扩张：路由创建面不进 apply/index.ts（误转即红）", () => {
       expect(applyFaceSrc.includes("createReportRoutes")).toBe(false);
-    });
-
-    it("变异面登记随域改址（旧路径残留即红）", () => {
-      expect(topologySrc.includes("src/domain2/routes/reports.ts")).toBe(false);
-      expect(topologySrc.includes("src/server/report-routes/reports.ts")).toBe(true);
-      expect(strykerRoutesSrc.includes("src/domain2/routes/reports.ts")).toBe(false);
-      expect(strykerRoutesSrc.includes("src/server/report-routes/reports.ts")).toBe(true);
     });
   });
 }

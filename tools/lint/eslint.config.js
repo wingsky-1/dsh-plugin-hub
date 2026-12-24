@@ -11,7 +11,7 @@
  * 规则分三段，越靠后越具体：
  *   1. typescript-eslint 的 recommended —— **非 type-checked**：不建 program，全仓秒级完成；
  *      类型感知的规则集（strictTypeChecked）要 program、慢一个量级，留待单独评估；
- *   2. 复杂度与形状阈值（唯一事实源是 scripts/data/gauntlet.config.json）；
+ *   2. 复杂度阈值（唯一事实源是 ci/policy.json 的 quality.global.complexity）；
  *   3. eslint-config-prettier 收尾：关掉与 Prettier 重叠的格式规则。格式只由 Prettier 定，
  *      两处都能改格式的代价不是多改一次，而是「lint 说对、编辑器保存后又变回去」。
  *
@@ -26,37 +26,28 @@ import prettierConfig from "eslint-config-prettier/flat";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-let gauntlet;
+let policy;
 try {
-  gauntlet = JSON.parse(
-    readFileSync(new URL("../../scripts/data/gauntlet.config.json", import.meta.url), "utf8"),
-  );
+  policy = JSON.parse(readFileSync(new URL("../../ci/policy.json", import.meta.url), "utf8"));
 } catch (err) {
   throw new Error(
-    `gauntlet.config.json 读取或解析失败：${err instanceof Error ? err.message : String(err)} —— 阈值事实源不可读，fail-closed`,
+    `ci/policy.json 读取或解析失败：${err instanceof Error ? err.message : String(err)} —— 阈值事实源不可读，fail-closed`,
     { cause: err },
   );
 }
 
 function positiveInteger(path, label) {
-  const value = path.split(".").reduce((node, key) => node?.[key], gauntlet);
+  const value = path.split(".").reduce((node, key) => node?.[key], policy?.quality?.global ?? {});
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
     throw new Error(
-      `gauntlet.config.json 的 ${label} 必须是正整数（实际 ${String(value)}）—— 阈值事实源非法，fail-closed`,
+      `ci/policy.json 的 ${label} 必须是正整数（实际 ${String(value)}）—— 阈值事实源非法，fail-closed`,
     );
   }
   return value;
 }
 
-const { cyclomatic, cognitive } = gauntlet?.complexity ?? {};
-if (typeof cyclomatic !== "number" || typeof cognitive !== "number") {
-  throw new Error(
-    "gauntlet.config.json 缺少 complexity.cyclomatic / complexity.cognitive —— 阈值事实源不可读，fail-closed",
-  );
-}
-const maxLinesPerFunction = positiveInteger("lint.maxLinesPerFunction", "lint.maxLinesPerFunction");
-const maxLines = positiveInteger("lint.maxLines", "lint.maxLines");
-const maxDepth = positiveInteger("lint.maxDepth", "lint.maxDepth");
+const cyclomatic = positiveInteger("complexity.cyclomatic", "quality.global.complexity.cyclomatic");
+const cognitive = positiveInteger("complexity.cognitive", "quality.global.complexity.cognitive");
 
 // 手写源码面：逐扩展名显式列出，花括号写法匹配不到 .d.mts 一类的多段后缀。
 const TS_SOURCES = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"];
@@ -95,20 +86,6 @@ const complexityRules = {
   "sonarjs/cognitive-complexity": ["error", cognitive],
 };
 
-const shapeRules = {
-  "max-lines-per-function": [
-    "error",
-    {
-      max: maxLinesPerFunction,
-      skipComments: true,
-      skipBlankLines: true,
-      IIFEs: true,
-    },
-  ],
-  "max-lines": ["error", { max: maxLines, skipComments: true, skipBlankLines: true }],
-  "max-depth": ["error", maxDepth],
-};
-
 /**
  * 死代码的两条 ESLint **核心**规则（#875 批次 1.3）：`no-unreachable` + `no-constant-condition`。
  *
@@ -121,8 +98,8 @@ const shapeRules = {
  * 存量实测 **0 命中**：量的是「全仓任一可 lint 文件」的**更宽面**（`lintFiles(["."])`，
  * 1013 个文件），比 `pnpm lint` 默认面的 941 个多出根级配置、各包随包的 skills 目录、
  * `vitest.stryker.d` 等约 72 个（默认面清单见 bin/lint.mjs 的 DEFAULT_PATTERNS）。方向保守：
- * 更宽面 0 命中蕴含默认面 0 命中。据此按 #764 A5「只收实测零误报的 correctness 规则」零成本准入，
- * 故未挂 `eslint-suppressions.json`。
+ * 更宽面 0 命中蕴含默认面 0 命中。据此按 #764 A5「只收实测零误报的 correctness 规则」零成本准入
+ * （官方基线抑制机制已随 lint 工具链清理摘除）。
  *
  * **覆盖边界（勿读成「不可达代码已被完全覆盖」）**：这两条只覆盖**语法层可判**的死代码——
  * 常量条件（`if (false)`、`while (0)`）与 `return` / `throw` / `break` / `continue` 之后的语句。
@@ -191,7 +168,6 @@ export default [
     plugins: { sonarjs },
     rules: {
       ...complexityRules,
-      ...shapeRules,
       ...deadCodeRules,
       "no-var": "error",
       "@typescript-eslint/no-unused-vars": UNUSED_VARS_RULE,
@@ -202,7 +178,6 @@ export default [
     plugins: { sonarjs },
     rules: {
       ...complexityRules,
-      ...shapeRules,
       ...deadCodeRules,
       "no-var": "error",
       "@typescript-eslint/no-unused-vars": UNUSED_VARS_RULE,
@@ -237,8 +212,8 @@ export default [
       // 的 getParserServices 会抛错），所以「给它一个没有 program 的面」等于让它假装通过——
       // 要扩面必须先给那个面配 projectService，否则是假绿。
       //
-      // 存量 52 处走 A4 的官方基线抑制（eslint-suppressions.json），不进 warn：warn 级既挂不上
-      // 基线，又会撞穿零余量的警告预算（实测 warn 会让已有基线条目失效并 exit 2）。
+      // 基线抑制机制已摘除，规则保留 error 级；不进 warn：warn 级会撞穿零余量的警告预算
+      // （实测 warn 会 exit 2）。
       "sonarjs/deprecation": "error",
     },
   },

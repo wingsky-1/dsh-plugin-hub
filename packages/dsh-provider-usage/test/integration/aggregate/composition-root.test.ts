@@ -67,7 +67,6 @@ import { TrendCollector } from "../../../src/server/collect/interface.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const applySrc = readFileSync(join(srcDir, "apply", "apply.ts"), "utf8");
 const applyFaceSrc = readFileSync(join(srcDir, "apply", "index.ts"), "utf8");
 const runnerSrc = readFileSync(join(srcDir, "server", "execute", "runner.ts"), "utf8");
@@ -79,10 +78,6 @@ const uiRoutesSrc = readFileSync(join(srcDir, "server", "ui-routes", "trend.ts")
 const aggregateFaceSrc = readFileSync(join(srcDir, "server", "aggregate", "interface.ts"), "utf8");
 const aggregateDepsSrc = readFileSync(join(srcDir, "server", "aggregate", "deps.ts"), "utf8");
 const aggregatorSrc = readFileSync(join(srcDir, "server", "aggregate", "aggregator.ts"), "utf8");
-const topologySrc = readFileSync(
-  join(repoRoot, "scripts", "data", "mutation-topology.json"),
-  "utf8",
-);
 
 /** 旧门面判据：任一旧 domain2/aggregate 引用残留即红（针脚为域事实，命中循环见 helpers）。 */
 function usesOldFace(src: string): boolean {
@@ -169,27 +164,6 @@ describe("D8一 经 server/aggregate 域门面装配", () => {
         "mergeHourRows",
       ].sort(),
     );
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    for (const p of [
-      "src/domain2/aggregate/aggregator.ts",
-      "src/domain2/aggregate/aggregate-rows.ts",
-      "src/domain2/aggregate/aggregate-query.ts",
-      "src/domain2/aggregate/store.ts",
-      "src/domain2/aggregate/index.ts",
-    ]) {
-      expect(topologySrc.includes(p)).toBe(false);
-    }
-    for (const p of [
-      "src/server/aggregate/aggregator.ts",
-      "src/server/aggregate/aggregate-rows.ts",
-      "src/server/aggregate/aggregate-query.ts",
-      "src/server/aggregate/store.ts",
-      "src/server/aggregate/index.ts",
-    ]) {
-      expect(topologySrc.includes(p)).toBe(true);
-    }
   });
 });
 

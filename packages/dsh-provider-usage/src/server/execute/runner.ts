@@ -52,21 +52,24 @@ interface IndexCacheEntry {
   stamp: string;
   value: ReportCycleMeta[];
 }
-const indexCache = new Map<string, IndexCacheEntry>();
-// 命中/未命中计数（测试可观测：确定性证明「重复读不再重解析」，不依赖时钟度量）
-let indexCacheHits = 0;
-let indexCacheMisses = 0;
+// 命中/未命中计数（测试可观测：确定性证明「重复读不再重解析」，不依赖时钟度量）收进同一状态对象，
+// 避免模块级可变 `let` 单例（源码规则 no-host-module-state）。
+const indexCache = {
+  entries: new Map<string, IndexCacheEntry>(),
+  hits: 0,
+  misses: 0,
+};
 
 /** 测试隔离钩子：清空解析缓存与计数（防同进程多测试块跨 root 残留；生产路径无需调用）。 */
 export function __clearReportIndexCacheForTests(): void {
-  indexCache.clear();
-  indexCacheHits = 0;
-  indexCacheMisses = 0;
+  indexCache.entries.clear();
+  indexCache.hits = 0;
+  indexCache.misses = 0;
 }
 
 /** 测试观测钩子：缓存命中/未命中计数（连续读 hits 只增 1 次 miss）。 */
 export function __reportIndexCacheStatsForTests(): { hits: number; misses: number } {
-  return { hits: indexCacheHits, misses: indexCacheMisses };
+  return { hits: indexCache.hits, misses: indexCache.misses };
 }
 
 export function reportHtmlFile(root: string, period: ReportPeriod, key: string): string {
@@ -618,9 +621,9 @@ export async function readReportIndex(historyRoot: string): Promise<ReportCycleM
   try {
     const st = await stat(file);
     stamp = `${st.size}:${st.mtimeMs}`;
-    const cached = indexCache.get(historyRoot);
+    const cached = indexCache.entries.get(historyRoot);
     if (cached !== undefined && cached.stamp === stamp) {
-      indexCacheHits += 1;
+      indexCache.hits += 1;
       return [...cached.value]; // 浅拷贝防调用方改写污染缓存（O(n) 拷贝远轻于重解析）
     }
     raw = await readFile(file, "utf8");
@@ -633,7 +636,7 @@ export async function readReportIndex(historyRoot: string): Promise<ReportCycleM
     }
     stamp = "";
   }
-  indexCacheMisses += 1;
+  indexCache.misses += 1;
   const records = parseReportIndexLines(raw);
   const newest = new Map<string, ReportCycleMeta>();
   for (const r of records) {
@@ -642,6 +645,6 @@ export async function readReportIndex(historyRoot: string): Promise<ReportCycleM
     if (cur === undefined || r.generatedAt > cur.generatedAt) newest.set(id, r);
   }
   const value = [...newest.values()].sort((a, b) => b.generatedAt - a.generatedAt);
-  if (stamp !== "") indexCache.set(historyRoot, { stamp, value });
+  if (stamp !== "") indexCache.entries.set(historyRoot, { stamp, value });
   return [...value]; // 与命中路径对称：浅拷贝防调用方就地突变污染缓存
 }

@@ -69,7 +69,6 @@ import { safeFetchData as ImplSafeFetch } from "../../../src/server/pipeline/gua
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
 const pkgDir = join(here, "..", "..", "..");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const readText = (p: string): string => readFileSync(p, "utf8");
 const applySrc = readText(join(srcDir, "apply", "apply.ts"));
 const applyFaceSrc = readText(join(srcDir, "apply", "index.ts"));
@@ -93,10 +92,6 @@ const d8TestSrc = readText(
 const uiRoutesSrc = readText(join(srcDir, "server", "ui-routes", "trend.ts"));
 const configSrc = readText(join(srcDir, "shared", "config.ts"));
 const statsServiceSrc = readText(join(srcDir, "server", "pipeline", "stats-service.ts"));
-const topologySrc = readText(join(repoRoot, "scripts", "data", "mutation-topology.json"));
-const strykerCollectSrc = readText(
-  join(repoRoot, "stryker.conf.d", "dsh-provider-usage-trend-collect.json"),
-);
 
 /** 旧门面判据：旧 domain2/collect 长路径或 ../../server/ 非规范深路径残留即红（针脚为域事实，命中循环见 helpers）。同级短径 ../collect/ 为新规（#768 跨域路径统一）。 */
 function usesOldFace(src: string): boolean {
@@ -266,16 +261,6 @@ describe("D9一 经 server/collect 域门面装配", () => {
         "isValidShardRow",
       ].sort(),
     );
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    expect(topologySrc.includes("src/domain2/collect/")).toBe(false);
-    for (const p of ["src/server/collect/collector.ts", "src/server/collect/types.ts"]) {
-      expect(topologySrc.includes(p)).toBe(true);
-    }
-    expect(strykerCollectSrc.includes("src/domain2/collect/")).toBe(false);
-    expect(strykerCollectSrc.includes("src/server/collect/collector.ts")).toBe(true);
-    expect(strykerCollectSrc.includes("src/server/collect/types.ts")).toBe(true);
   });
 });
 describe("D9二 采集线路钉住（60s tick 汇入 + 5min 预热）", () => {

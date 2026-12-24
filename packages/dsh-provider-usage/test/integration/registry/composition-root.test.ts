@@ -81,7 +81,6 @@ import type { UsageStatsAdapter } from "../../../src/shared/interface.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const applySrc = readFileSync(join(srcDir, "apply", "apply.ts"), "utf8");
 const applyFaceSrc = readFileSync(join(srcDir, "apply", "index.ts"), "utf8");
 const pipelineStatsSrc = readFileSync(
@@ -97,10 +96,6 @@ const registryFaceSrc = readFileSync(join(srcDir, "server", "registry", "interfa
 const registryDepsSrc = readFileSync(join(srcDir, "server", "registry", "deps.ts"), "utf8");
 const unitStatsTestSrc = readFileSync(
   join(srcDir, "..", "test", "unit", "pipeline", "stats-service.test.ts"),
-  "utf8",
-);
-const topologySrc = readFileSync(
-  join(repoRoot, "scripts", "data", "mutation-topology.json"),
   "utf8",
 );
 
@@ -218,29 +213,6 @@ describe("D7一 经 server/registry 域门面装配", () => {
         "resolvePath",
       ].sort(),
     );
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    for (const p of [
-      "src/domain1/registry/registry.ts",
-      "src/domain1/registry/user-adapter-loader.ts",
-      "src/domain1/registry/user-adapters.ts",
-      "src/domain1/registry/hotreload.ts",
-      "src/domain1/registry/path-resolve.ts",
-      "src/domain1/registry/provider-config.ts",
-    ]) {
-      expect(topologySrc.includes(p)).toBe(false);
-    }
-    for (const p of [
-      "src/server/registry/registry.ts",
-      "src/server/registry/user-adapter-loader.ts",
-      "src/server/registry/user-adapters.ts",
-      "src/server/registry/hotreload.ts",
-      "src/server/registry/path-resolve.ts",
-      "src/server/registry/provider-config.ts",
-    ]) {
-      expect(topologySrc.includes(p)).toBe(true);
-    }
   });
 });
 

@@ -38,7 +38,6 @@ import { registerReportRoutesFenceCases } from "./report-routes-composition-fenc
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const readText = (p: string): string => readFileSync(p, "utf8");
 const applySrc = readText(join(srcDir, "apply", "apply.ts"));
 const applyFaceSrc = readText(join(srcDir, "apply", "index.ts"));
@@ -48,10 +47,6 @@ const reportDepsSrc = readText(join(srcDir, "server", "report-routes", "deps.ts"
 const reportsSrc = readText(join(srcDir, "server", "report-routes", "reports.ts"));
 // host-seams R2 收敛后客户端字面量只留 client/shared/contract.ts 一份（core/report 改经具名表 import）。
 const clientContractSrc = readText(join(srcDir, "client", "shared", "contract.ts"));
-const topologySrc = readText(join(repoRoot, "scripts", "data", "mutation-topology.json"));
-const strykerRoutesSrc = readText(
-  join(repoRoot, "stryker.conf.d", "dsh-provider-usage-routes.json"),
-);
 
 registerReportRoutesWiringCases({
   applySrc,
@@ -59,8 +54,6 @@ registerReportRoutesWiringCases({
   reportFaceSrc,
   reportDepsSrc,
   reportsSrc,
-  topologySrc,
-  strykerRoutesSrc,
   srcDir,
 });
 

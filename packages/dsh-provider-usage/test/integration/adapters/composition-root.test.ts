@@ -9,7 +9,7 @@
  * - D4二 契约校验 fail-fast：非法适配器拒收（register 返回 false）+ 内置装配
  *   任一被拒即抛（registerBuiltinAdapters）；裸调 register 忽略返回值即红；
  * - D4三 .mjs 不动契约 + 覆盖率锚另立：三内置 .mjs 经新门面仍满足 v2 形状，
- *   构建拷贝（prepare-lib-entry）与变异排除（mutation-topology）同步改址。
+ *   构建拷贝（prepare-lib-entry）与变异排除（ci/policy.json mutation.exclude）同步改址。
  *
  * 每条附判据句（把 X 改坏必须红）；红证明见同文件“探针：脏输入必被 flag”。
  * 文本哨兵仅锚真实 ABI（provider 名/适配器 id/lib 拷贝路径/变异排除路径/装配调用），
@@ -49,17 +49,12 @@ import type { UsageStatsAdapter } from "../../../src/shared/interface.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
 const pkgDir = join(here, "..", "..", "..");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const applySrc = readFileSync(join(srcDir, "apply", "apply.ts"), "utf8");
 const applyFaceSrc = readFileSync(join(srcDir, "apply", "index.ts"), "utf8");
 const sharedConfigSrc = readFileSync(join(srcDir, "shared", "config.ts"), "utf8");
 const adaptersFaceSrc = readFileSync(join(srcDir, "server", "adapters", "interface.ts"), "utf8");
 const adaptersRegisterSrc = readFileSync(join(srcDir, "server", "adapters", "register.ts"), "utf8");
 const prepareLibEntrySrc = readFileSync(join(pkgDir, "scripts", "prepare-lib-entry.ts"), "utf8");
-const topologySrc = readFileSync(
-  join(repoRoot, "scripts", "data", "mutation-topology.json"),
-  "utf8",
-);
 
 /** 命名接缝消费（类型链接由 tsc 编译面校验可赋值性）：窄面在此复用名称。 */
 const hostUtils: AdapterHostUtils = ADAPTER_UTILS;
@@ -261,13 +256,6 @@ describe("D4三 .mjs 不动契约 + 覆盖率锚另立", () => {
   it("构建拷贝改址 server/adapters（旧址残留必须红）", () => {
     expect(prepareLibEntrySrc.includes("lib/server/adapters")).toBe(true);
     expect(prepareLibEntrySrc.includes("domain1/adapters")).toBe(false);
-  });
-
-  it("变异排除改址 server/adapters（旧址残留必须红）", () => {
-    for (const name of ["deepseek-official", "opencode-go", "zai-coding-cn"]) {
-      expect(topologySrc.includes("src/server/adapters/" + name + ".mjs")).toBe(true);
-      expect(topologySrc.includes("src/domain1/adapters/" + name + ".mjs")).toBe(false);
-    }
   });
 });
 

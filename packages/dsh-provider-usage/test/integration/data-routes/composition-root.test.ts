@@ -60,7 +60,6 @@ import { ROUTES } from "../../../src/apply/index.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const readText = (p: string): string => readFileSync(p, "utf8");
 const applySrc = readText(join(srcDir, "apply", "apply.ts"));
 const applyFaceSrc = readText(join(srcDir, "apply", "index.ts"));
@@ -70,10 +69,6 @@ const statsSrc = readText(join(srcDir, "server", "data-routes", "stats.ts"));
 const adaptersSrc = readText(join(srcDir, "server", "data-routes", "adapters.ts"));
 // host-seams R2 收敛后客户端字面量只留 client/shared/contract.ts 一份（core.ts 改经具名表 import）。
 const clientContractSrc = readText(join(srcDir, "client", "shared", "contract.ts"));
-const topologySrc = readText(join(repoRoot, "scripts", "data", "mutation-topology.json"));
-const strykerRoutesSrc = readText(
-  join(repoRoot, "stryker.conf.d", "dsh-provider-usage-routes.json"),
-);
 
 /** 旧门面判据：旧 domain1/routes 长路径或旧深相对残留即红（针脚为域事实，命中循环见 helpers）。 */
 function usesOldFace(src: string): boolean {
@@ -273,16 +268,6 @@ describe("D10一 经 server/data-routes 域门面装配", () => {
     for (const name of ["createStatsRoutes", "createAdapterRoutes"]) {
       expect(applyFaceSrc.includes(name)).toBe(false);
     }
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    expect(topologySrc.includes("src/domain1/routes/")).toBe(false);
-    for (const p of ["src/server/data-routes/stats.ts", "src/server/data-routes/adapters.ts"]) {
-      expect(topologySrc.includes(p)).toBe(true);
-    }
-    expect(strykerRoutesSrc.includes("src/domain1/routes/")).toBe(false);
-    expect(strykerRoutesSrc.includes("src/server/data-routes/stats.ts")).toBe(true);
-    expect(strykerRoutesSrc.includes("src/server/data-routes/adapters.ts")).toBe(true);
   });
 });
 

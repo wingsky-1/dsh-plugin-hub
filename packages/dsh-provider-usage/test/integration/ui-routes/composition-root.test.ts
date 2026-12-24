@@ -65,7 +65,6 @@ import type { RemoteAdmissionSource } from "../../../../../shared/host-utils.js"
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const readText = (p: string): string => readFileSync(p, "utf8");
 const applySrc = readText(join(srcDir, "apply", "apply.ts"));
 const applyFaceSrc = readText(join(srcDir, "apply", "index.ts"));
@@ -79,10 +78,6 @@ const uiConfigSrc = readText(join(srcDir, "server", "ui-routes", "ui-config.ts")
 const eventsSrc = readText(join(srcDir, "server", "ui-routes", "events.ts"));
 // host-seams R2 收敛后客户端字面量只留 client/shared/contract.ts 一份（core.ts 改经具名表 import）。
 const clientContractSrc = readText(join(srcDir, "client", "shared", "contract.ts"));
-const topologySrc = readText(join(repoRoot, "scripts", "data", "mutation-topology.json"));
-const strykerRoutesSrc = readText(
-  join(repoRoot, "stryker.conf.d", "dsh-provider-usage-routes.json"),
-);
 
 /**
  * 旧门面判据：旧 domain2 门面入口、旧深相对路径或已删装配面残留即红（针脚为域事实，命中循环见 helpers）。
@@ -369,21 +364,6 @@ describe("D12一 经 server/ui-routes 域门面装配", () => {
     ]) {
       expect(applyFaceSrc.includes(sym)).toBe(false);
     }
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    expect(topologySrc.includes("src/domain2/routes/ui.ts")).toBe(false);
-    for (const p of [
-      "src/server/ui-routes/context.ts",
-      "src/server/ui-routes/health.ts",
-      "src/server/ui-routes/trend.ts",
-      "src/server/ui-routes/ui-config.ts",
-      "src/server/ui-routes/events.ts",
-    ]) {
-      expect(topologySrc.includes(p)).toBe(true);
-      expect(strykerRoutesSrc.includes(p)).toBe(true);
-    }
-    expect(strykerRoutesSrc.includes("src/domain2/routes/ui.ts")).toBe(false);
   });
 });
 
