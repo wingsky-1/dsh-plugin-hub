@@ -28,6 +28,9 @@ vitest.stryker.d/
 # <pkg>-export-surface.json 约定固定，逐条列举只会随扩面腐烂（本仓已接入 3 个包）。
 # 让给生成器：格式化它只会让下一次 --snapshot 把排版顶回去。
 scripts/data/*-export-surface.json
+# 新 CI 导出面基线由 ci/checks/export-surface.mjs --snapshot 以 JSON.stringify(_, null, 2) + "\n" 写出，
+# 同属生成器 JSON 形态：格式化会与下一次 --snapshot 互相顶掉。
+packages/*/export-surface.json
 
 # ── 文档面：不格式化（#733 计划项 3.5，维护者裁决）────────────────────────────
 # 理由：Prettier 会按 printWidth 重排散文换行，docs/ 与各 README 是手写排版；

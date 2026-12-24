@@ -1,0 +1,37 @@
+{
+  "package": "dsh-notifier",
+  "entries": {
+    ".": [
+      {
+        "name": "NotifierApplyConfig",
+        "isType": true
+      },
+      {
+        "name": "NotifierService",
+        "isType": true
+      },
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "inject",
+        "isType": false
+      },
+      {
+        "name": "name",
+        "isType": false
+      }
+    ],
+    "./client": [
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "inject",
+        "isType": false
+      }
+    ]
+  }
+}
