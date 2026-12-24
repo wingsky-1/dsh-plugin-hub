@@ -21,6 +21,12 @@ dsh plugin --profile web add @wingsky-1/dsh-verify-isolated
   的 `bundledSkillDir` 配置，从包 manifest 解析本包 `skills/` 目录（参照
   [archify-dsh](https://github.com/tt-a1i/archify) 模式）——官方 provider 发现并
   注册 `skills/dsh-verify-isolated/SKILL.md`，无需自写注册代码；
+- **执行主机语义（DSH 0.3）**：官方 `@deepseek-ai/dsh-skill-filesystem` 0.3 仍支持
+  `bundledSkillDir`（本地宿主 skill 根）；当会话选定非本地执行主机且
+  `toolExecHosts.allowHostSwitch === false`（0.3 默认）时，官方 provider 只读取该
+  主机的家目录 skill 根，`tool-skill` 只保留资源落在该主机或 URL/无资源根的 skill
+  ——本包 patch 的 `bundledSkillDir` 表达式（`createRequire(baseUrl)` 从包 manifest
+  解析）在本地宿主会话照常生效，非本地主机独占会话下该内置 skill 按官方语义不列入目录；
 - **主线 + 支线披露**：`SKILL.md` 只放每次验证都要用的判据与步骤（何时用、快速路径、
   两个硬前提、隔离自检、核验与完成检查），支线内容（脚本契约、手动步骤、内核排查、
   视口几何方法论）下沉到 `references/`，各文件自包含、由主线按「读它的时机」指向——
@@ -41,9 +47,10 @@ dsh plugin --profile web add @wingsky-1/dsh-verify-isolated
   全缺失 fail-fast 打印安装指引；
 - **最小启动依赖**：profile bundles 含 `@deepseek-ai/dsh-base` +
   `@deepseek-ai/dsh-web-app`（内置 bundle 按名从 dsh 安装目录解析，不走 npm）；
-- **一键脚本** `skills/dsh-verify-isolated/scripts/verify-isolated.mjs`（Node 实现；驱动自身依赖
-  Node ≥22，但目标 DSH `0.2.2-rc.5` 的运行前提是 Node `>=24.9`）：校验 PATH 中的 dsh
-  入口并确认版本为 `0.2.2-rc.5` → 建临时 DSH_HOME → **预置首启弹窗
+- **一键脚本** `skills/dsh-verify-isolated/scripts/verify-isolated.mjs`（Node 实现；
+  驱动脚本自身仅用 Node ≥22 内置能力，目标 DSH `0.3.0-rc.5` 的运行前提是
+  Node `^24.22.3 || >=26.13.1`，同本包 `package.json` engines）：校验 PATH 中的 dsh
+  入口并确认版本为 `0.3.0-rc.5` → 建临时 DSH_HOME → **预置首启弹窗
   跳过**（写隔离 `settings.yaml` 的内测声明版本，见下）→ 建 profile
   （`plugin list` 显式初始化）→ 注入 web-app bundle → 构建并 link 本地插件
   （`--no-build` 时校验产物存在 + 陈旧警告）→ （可选 `--browser`）启动独立浏览器
@@ -75,7 +82,9 @@ dsh plugin --profile web add @wingsky-1/dsh-verify-isolated
 - **首启弹窗默认跳过**：全新 DSH_HOME 的首屏是两个**阻断式**弹窗（「内测声明」→
   「添加 API Key」），两者都把 `#root` 置为 `inert`，页面上一切点击静默失效。脚本
   启动前预置 `settings.yaml` 的 `<namespace>.welcomeNoticeVersion`（命名空间与值仅从目标
-  dsh 0.2.2-rc.5 的同一份官方客户端产物读取，不预置任何硬编码兼容值）；任一值取不到则不写入，
+  dsh 0.3.0-rc.5 的同一份官方客户端产物读取，不预置任何硬编码兼容值；0.3 压缩产物把常量写成
+  反引号字符串字面量，提取正则兼容双引号/单引号/反引号并精确锚定常量名；产物包沿
+  dsh → dsh-web-app → settings-models 依赖链经 Node 解析，兼容 npm 提升与 pnpm 隔离布局）；任一值取不到则不写入，
   由 browser-driver 在导航后以 overlay 探针兜底。「添加 API Key」无法预置消除（其「稍后配置」只在
   当前页面生命周期内有效，刷新必重弹），同样由该探针安全点击跳过。
   识别不到跳过按钮时**不猜**（弹窗内可能并列「保存并继续」这类有副作用的按钮），
@@ -98,7 +107,7 @@ skills/dsh-verify-isolated/
   references/manual-setup.md      # 支线：手动搭建隔离环境（脚本的等价展开）
   references/browser-kernel.md    # 支线：Chromium 内核探测链、三平台自查与安装
   references/viewport-geometry.md # 支线：设备视口逐档核验与几何断言方法论
-  scripts/verify-isolated.mjs     # 一键隔离验证脚本（Node，要求 PATH 中 dsh 为 0.2.2-rc.5 / --browser / --port 0 / --keep / --no-build / --evidence-dir / --audit / --audit-extra-dirs / --no-skip-onboarding / --json）
+  scripts/verify-isolated.mjs     # 一键隔离验证脚本（Node，要求 PATH 中 dsh 为 0.3.0-rc.5 / --browser / --port 0 / --keep / --no-build / --evidence-dir / --audit / --audit-extra-dirs / --no-skip-onboarding / --json）
   scripts/lib/verify-core.mjs     # 共享基础工具（退出码常量/poll/findFreePort/端口与带令牌 URL 解析/C11 归一化）
   scripts/lib/audit.mjs           # B4 隔离审计纯函数（scanSnapshot/diffAgainstWhitelist/checkSymlinkEscape/runAudit + 版本化白名单 WHITELIST_V）
   scripts/lib/emulation.mjs       # 设备模拟参数纯函数（parseEmulationFlags / buildDeviceMetrics；CDP 会话语义依据）
@@ -113,15 +122,15 @@ lib/index.js                      # 宿主门禁出口（name + 空 apply）
 
 skill 加载后按清单执行；也可直接调包内一键脚本。脚本相对 skill 的资源基础目录
 （加载 skill 时注入的 `Base directory for this skill:` 绝对路径）恒为
-`scripts/verify-isolated.mjs`（驱动本身需 Node ≥22；目标 DSH `0.2.2-rc.5` 运行要求
-Node `>=24.9`），安装形态自适应
+`scripts/verify-isolated.mjs`（驱动自身仅用 Node ≥22 内置能力；目标 DSH `0.3.0-rc.5`
+运行要求 Node `^24.22.3 || >=26.13.1`，同 package.json engines），安装形态自适应
 （npm 副本 / `link:` 开发态 / 仓库内浏览均可用），详见 SKILL.md §2。
 
-本包只支持 dsh `0.2.2-rc.5`，不兼容其它 runtime。dsh 入口从 PATH 解析；
+本包只支持 dsh `0.3.0-rc.5`，不兼容其它 runtime。dsh 入口从 PATH 解析；
 PATH 中找不到、版本读取失败或版本不匹配均 fail-closed。
 
 ```bash
-# 要求：PATH 中 `dsh --version` 为 `0.2.2-rc.5`
+# 要求：PATH 中 `dsh --version` 为 `0.3.0-rc.5`
 node "$SKILL_BASE/scripts/verify-isolated.mjs" --port 3456 <插件包路径>
 # 多会话并行/浏览器验证：--port 0 自动探测端口，--browser 拉起独立浏览器实例
 node "$SKILL_BASE/scripts/verify-isolated.mjs" --port 0 --browser <插件包路径>
@@ -141,8 +150,8 @@ node "$SKILL_BASE/scripts/verify-isolated.mjs" --port 0 --no-skip-onboarding <�
 原样透传）。
 
 浏览器实例操作（实例信息在 `$DSH_HOME/browser.state`；命令契约见
-`browser-driver.mjs --help`。**页面操作命令需 Node ≥22**——依赖内置全局
-WebSocket，更低版本会在连接时报错提示升级）：
+`browser-driver.mjs --help`。**页面操作命令依赖 Node ≥22 内置全局 WebSocket**
+（整体运行目标 DSH `0.3.0-rc.5` 仍需 Node `^24.22.3 || >=26.13.1`））：
 
 ```bash
 # --url state：用 state 里的带令牌 URL（GUI 带鉴权，裸端口只会得到 401 文本页）
@@ -178,9 +187,9 @@ node "$SKILL_BASE/scripts/browser-driver.mjs" eval --state "$DSH_HOME/browser.st
   白名单字段，URL 去 query/token，错误文本经 `redactSecrets` 兜底；探针不拼访问令牌。
   skip 表示「未验证」，不表示通过；
 - 隔离验证只覆盖**回环访问形态**（脚本固定 `--host 127.0.0.1`）。要验证局域网/
-  移动端访问形态，需使用官方 LAN 配置并单独确认被测插件的 `requestRejection` 身份
-  准入、非回环长流 admitted Peer 生命周期、Host/Origin 与 WebSocket 行为；TLS 成功
-  不构成终端验收结论；
+  移动端访问形态，需使用官方 LAN 配置并单独确认被测插件的非回环身份准入（0.2
+  `requestRejection` / 0.3 `admit`，含 503 fail-closed）、非回环长流 admitted Peer
+  生命周期、Host/Origin 与 WebSocket 行为；TLS 成功不构成终端验收结论；
 - 不关闭/重启运行中的主 `dsh web` 进程（独立端口）；
 - 浏览器实例只绑定回环调试端口（`--remote-debugging-address=127.0.0.1`），
   仅本机可连；

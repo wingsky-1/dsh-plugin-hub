@@ -26,7 +26,7 @@
 pnpm build && pnpm test
 ```
 
-包 `test` 为 `run-vitest.mjs --min 1`；另需手工空闲端口浏览器冒烟一次。
+包 `test` 为 `run-vitest.mjs --min 2`；另需手工空闲端口浏览器冒烟一次。
 
 ## 提交
 

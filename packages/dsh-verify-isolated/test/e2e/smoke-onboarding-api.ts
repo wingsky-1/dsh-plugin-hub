@@ -26,6 +26,37 @@ export function noticeExtractionContract() {
       );
     });
 
+    it("0.3 压缩产物反引号常量可解析（真实形状）", () => {
+      expect(ob.extractWelcomeNoticeVersion("const WELCOME_NOTICE_VERSION=`2026-09-28.1`;")).toBe(
+        "2026-09-28.1",
+      );
+    });
+
+    it("单引号常量同样解析", () => {
+      expect(ob.extractWelcomeNoticeVersion("const WELCOME_NOTICE_VERSION = '2026-09-28.1';")).toBe(
+        "2026-09-28.1",
+      );
+    });
+
+    it("畸形或缺失版本常量返回 null（fail-closed）", () => {
+      expect(ob.extractWelcomeNoticeVersion("const WELCOME_NOTICE_VERSION = ;")).toBe(null);
+      expect(ob.extractWelcomeNoticeVersion('const WELCOME_NOTICE_VERSION = "unterminated;')).toBe(
+        null,
+      );
+      expect(ob.extractWelcomeNoticeVersion('const WELCOME_NOTICE_VERSION = `mismatch";')).toBe(
+        null,
+      );
+    });
+
+    it("版本常量名精确匹配：前缀/后缀相近字段不误匹配", () => {
+      expect(
+        ob.extractWelcomeNoticeVersion('const OTHER_WELCOME_NOTICE_VERSION = "2026-09-28.1";'),
+      ).toBe(null);
+      expect(
+        ob.extractWelcomeNoticeVersion('const WELCOME_NOTICE_VERSION_EXTRA = "2026-09-28.1";'),
+      ).toBe(null);
+    });
+
     it("无版本常量返回 null（降级不抛）", () => {
       expect(ob.extractWelcomeNoticeVersion("nothing here")).toBe(null);
     });
@@ -40,6 +71,38 @@ export function noticeExtractionContract() {
           'const WELCOME_NOTICE_SETTINGS_NAMESPACE = "ui-settings-general";',
         ),
       ).toBe("ui-settings-general");
+    });
+
+    it("0.3 压缩产物命名空间反引号常量可解析（真实形状）", () => {
+      expect(
+        ob.extractWelcomeNoticeNamespace(
+          "const WELCOME_NOTICE_SETTINGS_NAMESPACE=`ui-settings-general`;",
+        ),
+      ).toBe("ui-settings-general");
+    });
+
+    it("畸形或缺失命名空间常量返回 null（调用方不得预置旧值）", () => {
+      expect(ob.extractWelcomeNoticeNamespace("const WELCOME_NOTICE_SETTINGS_NAMESPACE = ;")).toBe(
+        null,
+      );
+      expect(
+        ob.extractWelcomeNoticeNamespace(
+          'const WELCOME_NOTICE_SETTINGS_NAMESPACE = "unterminated;',
+        ),
+      ).toBe(null);
+    });
+
+    it("命名空间常量名精确匹配：前缀/后缀相近字段不误匹配", () => {
+      expect(
+        ob.extractWelcomeNoticeNamespace(
+          'const MY_WELCOME_NOTICE_SETTINGS_NAMESPACE = "ui-settings-general";',
+        ),
+      ).toBe(null);
+      expect(
+        ob.extractWelcomeNoticeNamespace(
+          'const WELCOME_NOTICE_SETTINGS_NAMESPACE_EXTRA = "ui-settings-general";',
+        ),
+      ).toBe(null);
     });
 
     it("无命名空间常量返回 null（调用方不得预置旧值）", () => {
@@ -97,6 +160,8 @@ type InstallRootState = {
   fixBare: string;
   fixMissingNamespace: string;
   fixMissingVersion: string;
+  pnpmFix: string;
+  pnpmBareFix: string;
   installRoot: string;
   welcomeClientFile: string | null;
   version: string | undefined;
@@ -105,6 +170,11 @@ type InstallRootState = {
   missingVersion: unknown;
   bareClientFile: string | null;
   bareVersion: unknown;
+  pnpmClientFile: string | null;
+  pnpmVersion: string | undefined;
+  pnpmNamespace: string | undefined;
+  pnpmBareClient: string | null;
+  pnpmBareVersion: unknown;
 };
 
 async function initializeInstallRoot(state: InstallRootState) {
@@ -179,10 +249,52 @@ async function initializeInstallRoot(state: InstallRootState) {
   writeFileSync(join(rootBare, "lib", "bin.js"), "");
   state.bareClientFile = ob.welcomeClientFileOf(rootBare);
   state.bareVersion = ob.findWelcomeNoticeVersion(join(rootBare, "lib", "bin.js"));
+
+  // pnpm 隔离布局：dsh 的 node_modules 里没有 settings-models（只在 dsh-web-app 的
+  // 直接依赖下）；解析须经 dsh-web-app manifest 的第二候选锚点，不得硬编码版本路径。
+  const makeWebAppHostedFixture = (prefix: string, clientSource: string | null) => {
+    const fixture = mkdtempSync(join(tmpdir(), prefix));
+    const root = join(fixture, "node_modules", "@deepseek-ai", "dsh");
+    const webApp = join(root, "node_modules", "@deepseek-ai", "dsh-web-app");
+    mkdirSync(join(root, "lib"), { recursive: true });
+    mkdirSync(webApp, { recursive: true });
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.0.0" }),
+    );
+    writeFileSync(join(root, "lib", "bin.js"), "");
+    writeFileSync(
+      join(webApp, "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh-web-app", version: "0.0.0" }),
+    );
+    if (clientSource !== null) {
+      const client = join(webApp, "node_modules", "@deepseek-ai", "dsh-client-ui-settings-models");
+      mkdirSync(join(client, "lib"), { recursive: true });
+      writeFileSync(
+        join(client, "package.json"),
+        JSON.stringify({ name: "@deepseek-ai/dsh-client-ui-settings-models" }),
+      );
+      writeFileSync(join(client, "lib", "client.js"), clientSource);
+    }
+    return { fixture, binPath: join(root, "lib", "bin.js"), root };
+  };
+  const pnpmHosted = makeWebAppHostedFixture(
+    "dsh-verify-onboarding-pnpm-",
+    "const WELCOME_NOTICE_SETTINGS_NAMESPACE=`ui-settings-general`;\nconst WELCOME_NOTICE_VERSION=`2099-01-01.1`;",
+  );
+  state.pnpmFix = pnpmHosted.fixture;
+  state.pnpmClientFile = ob.welcomeClientFileOf(pnpmHosted.root);
+  const pnpmFound = ob.findWelcomeNoticeVersion(pnpmHosted.binPath);
+  state.pnpmVersion = pnpmFound?.version;
+  state.pnpmNamespace = pnpmFound?.namespace;
+  const pnpmBare = makeWebAppHostedFixture("dsh-verify-onboarding-pnpm-bare-", null);
+  state.pnpmBareFix = pnpmBare.fixture;
+  state.pnpmBareClient = ob.welcomeClientFileOf(pnpmBare.root);
+  state.pnpmBareVersion = ob.findWelcomeNoticeVersion(pnpmBare.binPath);
 }
 
 export function installRootContract() {
-  describe("10c. dsh 安装根与产物定位（mkdtemp fixture 建模 npm 提升布局）", () => {
+  describe("10c. dsh 安装根与产物定位（mkdtemp fixture 建模 npm 提升 + pnpm 隔离布局）", () => {
     const state = {} as InstallRootState;
 
     beforeAll(async () => initializeInstallRoot(state));
@@ -192,6 +304,8 @@ export function installRootContract() {
       rmSync(state.fixBare, { recursive: true, force: true });
       rmSync(state.fixMissingNamespace, { recursive: true, force: true });
       rmSync(state.fixMissingVersion, { recursive: true, force: true });
+      rmSync(state.pnpmFix, { recursive: true, force: true });
+      rmSync(state.pnpmBareFix, { recursive: true, force: true });
     });
 
     it("dshRootOf 从入口向上解析安装根", () => {
@@ -239,6 +353,35 @@ export function installRootContract() {
 
     it("产物缺失时端到端返回 null（预置失败只警告）", () => {
       expect(state.bareVersion).toBe(null);
+    });
+
+    it("pnpm 布局：settings-models 仅在 dsh-web-app 下时经第二候选解析", () => {
+      expect(state.pnpmClientFile).toBe(
+        join(
+          state.pnpmFix,
+          "node_modules",
+          "@deepseek-ai",
+          "dsh",
+          "node_modules",
+          "@deepseek-ai",
+          "dsh-web-app",
+          "node_modules",
+          "@deepseek-ai",
+          "dsh-client-ui-settings-models",
+          "lib",
+          "client.js",
+        ),
+      );
+    });
+
+    it("pnpm 布局端到端解析 0.3 反引号常量", () => {
+      expect(state.pnpmVersion).toBe("2099-01-01.1");
+      expect(state.pnpmNamespace).toBe("ui-settings-general");
+    });
+
+    it("pnpm 布局缺 settings-models 时返回 null（降级不抛）", () => {
+      expect(state.pnpmBareClient).toBe(null);
+      expect(state.pnpmBareVersion).toBe(null);
     });
   });
 }

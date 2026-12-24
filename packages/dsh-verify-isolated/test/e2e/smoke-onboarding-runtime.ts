@@ -37,6 +37,7 @@ type PresetState = {
   noDshDir: string;
   missingCase: PresetCase;
   validCase: PresetCase;
+  backtickCase: PresetCase;
   legacyRejectedCase: PresetCase;
   tooNewVersionCase: PresetCase;
   oldVersionCase: PresetCase;
@@ -48,7 +49,7 @@ function makeDshInstall(
   tmp: string,
   name: string,
   clientSource: string,
-  versionOutput: string | null = "0.2.2-rc.5",
+  versionOutput: string | null = TARGET_DSH_VERSION,
   versionExitCode = 0,
 ) {
   const fixture = mkdtempSync(join(tmp, name));
@@ -185,10 +186,16 @@ function executePresetRuns(state: PresetState) {
     "valid-",
     'const WELCOME_NOTICE_SETTINGS_NAMESPACE = "ui-settings-general";\nconst WELCOME_NOTICE_VERSION = "2099-01-01.1";',
   );
+  // 0.3 压缩产物的真实形态：常量以反引号字符串字面量出现、无等号两侧空白。
+  const backtick = makeDshInstall(
+    state.tmp,
+    "backtick-",
+    "const WELCOME_NOTICE_SETTINGS_NAMESPACE=`ui-settings-general`;const WELCOME_NOTICE_VERSION=`2099-01-01.1`;",
+  );
   const clientSource =
     'const WELCOME_NOTICE_SETTINGS_NAMESPACE = "ui-settings-general";\nconst WELCOME_NOTICE_VERSION = "2099-01-01.1";';
   const legacyRejected = makeDshInstall(state.tmp, "rejected-legacy-", clientSource, "0.2.0-rc.2");
-  const tooNewVersion = makeDshInstall(state.tmp, "too-new-version-", clientSource, "0.2.3-rc.1");
+  const tooNewVersion = makeDshInstall(state.tmp, "too-new-version-", clientSource, "0.3.1-rc.1");
   const oldVersion = makeDshInstall(state.tmp, "old-version-", clientSource, "0.1.5-rc.1");
   const versionReadFailure = makeDshInstall(
     state.tmp,
@@ -201,6 +208,7 @@ function executePresetRuns(state: PresetState) {
 
   state.missingCase = runCase(state, pathEntryFor(missing.entry));
   state.validCase = runCase(state, pathEntryFor(valid.entry));
+  state.backtickCase = runCase(state, pathEntryFor(backtick.entry));
   state.legacyRejectedCase = runCase(state, pathEntryFor(legacyRejected.entry));
   state.tooNewVersionCase = runCase(state, pathEntryFor(tooNewVersion.entry));
   state.oldVersionCase = runCase(state, pathEntryFor(oldVersion.entry));
@@ -221,6 +229,7 @@ export function presetWelcomeNoticeContract() {
       for (const result of [
         state.missingCase,
         state.validCase,
+        state.backtickCase,
         state.legacyRejectedCase,
         state.tooNewVersionCase,
         state.oldVersionCase,
@@ -250,9 +259,9 @@ export function presetWelcomeNoticeContract() {
       expect(state.legacyRejectedCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
     });
 
-    it("越界版本 0.2.3-rc.1 被拒绝，不退化为 semver range", () => {
+    it("越界版本 0.3.1-rc.1 被拒绝，不退化为 semver range", () => {
       expect(state.tooNewVersionCase.status).toBe(2);
-      expect(state.tooNewVersionCase.report).toContain("实际版本: 0.2.3-rc.1");
+      expect(state.tooNewVersionCase.report).toContain("实际版本: 0.3.1-rc.1");
       expect(state.tooNewVersionCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
     });
 
@@ -293,7 +302,7 @@ export function presetWelcomeNoticeContract() {
 
     it("目标 namespace+version 仍预置真实 settings，报告显式真实 namespace", () => {
       expect(state.validCase.status).toBe(0);
-      expect(state.validCase.report).toContain("0.2.2-rc.5");
+      expect(state.validCase.report).toContain(TARGET_DSH_VERSION);
       expect(state.validCase.verdict.onboarding).toMatchObject({
         skip: true,
         source: "preset",
@@ -308,6 +317,21 @@ export function presetWelcomeNoticeContract() {
         "ui-settings-general.welcomeNoticeVersion=2099-01-01.1",
       );
       expect(state.validCase.report).not.toContain("ui-onboarding");
+    });
+
+    it("0.3 反引号真实产物仍预置 settings（与双引号旧 fixture 同等判定）", () => {
+      expect(state.backtickCase.status).toBe(0);
+      expect(state.backtickCase.report).toContain(TARGET_DSH_VERSION);
+      expect(state.backtickCase.verdict.onboarding).toMatchObject({
+        skip: true,
+        source: "preset",
+        version: "2099-01-01.1",
+        namespace: "ui-settings-general",
+      });
+      expect(state.backtickCase.settings).toBe(
+        "ui-settings-general:\n  welcomeNoticeVersion: 2099-01-01.1\n",
+      );
+      expect(state.backtickCase.settingsWrites).toHaveLength(1);
     });
 
     it("单版锚定：0.2.0-rc.2 已不再被接受", () => {

@@ -22,15 +22,22 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 /** 跳过语义的按钮文案（客户端 welcomeContinue / onboardingLater 的 en + zh）。 */
 export const SKIP_BUTTON_TEXTS = Object.freeze(["Continue", "Configure later", "继续", "稍后配置"]);
 
-/** 客户端产物里的须知版本常量；版本一变就会重新弹窗，故按 dsh 安装现取。 */
-export const WELCOME_NOTICE_VERSION_RE = /WELCOME_NOTICE_VERSION\s*=\s*"([^"]+)"/;
+/**
+ * 客户端产物里的须知版本常量；版本一变就会重新弹窗，故按 dsh 安装现取。
+ *
+ * DSH 0.3 的压缩产物把常量写成反引号字符串字面量（例如 const WELCOME_NOTICE_VERSION=`...`;），
+ * 0.2 及未压缩产物可能是双引号/单引号；三种字面量都接受，并允许 `=` 两侧空白。
+ * 前置边界锚定完整常量名，避免匹配到 `OTHER_WELCOME_NOTICE_VERSION` 这类无关字段。
+ */
+export const WELCOME_NOTICE_VERSION_RE =
+  /(?:^|[^A-Za-z0-9_$])WELCOME_NOTICE_VERSION\s*=\s*(["'`])([^"'`]+)\1/;
 
 /**
  * 客户端产物里的须知命名空间常量（与客户端 onboarding-copy 同名常量对齐，
- * 与目标 dsh 客户端产物同名常量对齐）；正则现取，单源。
+ * 与目标 dsh 客户端产物同名常量对齐）；正则现取，单源。引号形态与版本常量同口径。
  */
 export const WELCOME_NOTICE_SETTINGS_NAMESPACE_RE =
-  /WELCOME_NOTICE_SETTINGS_NAMESPACE\s*=\s*"([^"]+)"/;
+  /(?:^|[^A-Za-z0-9_$])WELCOME_NOTICE_SETTINGS_NAMESPACE\s*=\s*(["'`])([^"'`]+)\1/;
 
 export const WELCOME_SETTINGS_FIELD = "welcomeNoticeVersion";
 
@@ -47,7 +54,7 @@ export const MAX_OVERLAY_ROUNDS = 3;
  */
 export function extractWelcomeNoticeVersion(source) {
   const m = WELCOME_NOTICE_VERSION_RE.exec(String(source ?? ""));
-  return m ? m[1] : null;
+  return m ? m[2] : null;
 }
 
 /**
@@ -57,7 +64,7 @@ export function extractWelcomeNoticeVersion(source) {
  */
 export function extractWelcomeNoticeNamespace(source) {
   const m = WELCOME_NOTICE_SETTINGS_NAMESPACE_RE.exec(String(source ?? ""));
-  return m ? m[1] : null;
+  return m ? m[2] : null;
 }
 
 /**
@@ -105,17 +112,37 @@ export function dshRootOf(dshBinPath) {
   return null;
 }
 
+/** 客户端产物包与其在 dsh 依赖链中的直接宿主（0.3：dsh → dsh-web-app → settings-models）。 */
+const SETTINGS_MODELS_PACKAGE = "@deepseek-ai/dsh-client-ui-settings-models";
+const WEB_APP_PACKAGE = "@deepseek-ai/dsh-web-app";
+
+function clientFileFrom(anchor) {
+  try {
+    const req = createRequire(anchor);
+    const manifest = req.resolve(`${SETTINGS_MODELS_PACKAGE}/package.json`);
+    return join(dirname(manifest), "lib", "client.js");
+  } catch {
+    return null;
+  }
+}
+
 /**
- * 定位客户端产物：交给 Node 的解析算法从 dsh 安装根解析依赖，npm 提升布局与
- * pnpm 软链布局都自洽（路径拼接会在其中一种布局下指向不存在的目录）。
+ * 定位客户端产物：交给 Node 的解析算法从 dsh 安装根解析依赖，多候选来源覆盖
+ * npm 提升布局与 pnpm 隔离软链布局（路径拼接会在其中一种布局下指向不存在的目录）：
+ *   1. 直接从 dsh 安装根解析（npm 提升：settings-models 平铺在 dsh/node_modules）；
+ *   2. 0.3 依赖链中 settings-models 是 dsh-web-app 的直接依赖（pnpm 布局下只在
+ *      dsh-web-app/node_modules 可见）：先解析 dsh-web-app manifest，再从它的
+ *      require 锚点解析 settings-models。不硬编码版本目录或 node_modules 路径。
  * @param dshRoot - dsh 安装根。
  * @returns client.js 绝对路径；解析失败返回 null。
  */
 export function welcomeClientFileOf(dshRoot) {
+  const dshAnchor = join(dshRoot, "package.json");
+  const direct = clientFileFrom(dshAnchor);
+  if (direct) return direct;
   try {
-    const req = createRequire(join(dshRoot, "package.json"));
-    const manifest = req.resolve("@deepseek-ai/dsh-client-ui-settings-models/package.json");
-    return join(dirname(manifest), "lib", "client.js");
+    const webAppManifest = createRequire(dshAnchor).resolve(`${WEB_APP_PACKAGE}/package.json`);
+    return clientFileFrom(webAppManifest);
   } catch {
     return null;
   }

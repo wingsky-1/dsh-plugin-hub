@@ -8,6 +8,7 @@ import {
   REF_FILES,
   SKILL_FILE,
   SCRIPTS_DIR,
+  TARGET_DSH_VERSION,
   parseFrontmatter,
   scriptFile,
   scriptSupportFiles,
@@ -92,6 +93,14 @@ export function bundledSkillPatchContract() {
     it("bundledSkillDir 从包 manifest 解析（不猜路径）", () => {
       expect(patch.includes("@wingsky-1/dsh-verify-isolated/package.json")).toBeTruthy();
     });
+
+    it("bundledSkillDir 表达式锚定 Loader baseUrl（0.3 同款 createRequire 形态）", () => {
+      expect(patch.includes("createRequire(baseUrl)")).toBeTruthy();
+    });
+
+    it("不硬编码 node_modules 路径（安装布局无关）", () => {
+      expect(!patch.includes("node_modules/@wingsky-1")).toBeTruthy();
+    });
   });
 
   // ---------------------------------------------------------------- 4. bundledSkillDir JS 表达式模拟
@@ -164,8 +173,16 @@ export function skillDisclosureContract() {
 
     it("SKILL.md 含 PATH dsh 版本锚定用法", () => {
       expect(skillRaw.includes("PATH")).toBeTruthy();
-      expect(skillRaw.includes("0.2.2-rc.5")).toBeTruthy();
+      expect(skillRaw.includes(TARGET_DSH_VERSION)).toBeTruthy();
       expect(skillRaw.includes("--dsh")).toBeFalsy();
+    });
+
+    it("SKILL.md 含目标 DSH 0.3 的 Node 运行前提", () => {
+      expect(skillRaw.includes("^24.22.3 || >=26.13.1")).toBeTruthy();
+    });
+
+    it("SKILL.md 说明 0.3 客户端产物的反引号常量兼容", () => {
+      expect(skillRaw.includes("反引号")).toBeTruthy();
     });
 
     it("SKILL.md 声明非回环访问形态的边界与官方选项", () => {
