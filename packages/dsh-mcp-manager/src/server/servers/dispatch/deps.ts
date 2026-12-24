@@ -87,13 +87,14 @@ export interface DispatchCallInput {
   readonly callId: ToolExecutionInput["callId"];
   /** 根调用 id：有就透传——宿主按 `rootCallId ?? callId` 回填，不带会把子调用误标成新根。 */
   readonly rootCallId?: ToolExecutionInput["rootCallId"];
-  /** 模型步骤 admission；nested pipeline 与根调用共用同一 ResolvedToolSet。 */
-  readonly toolSet?: ToolExecutionInput["toolSet"];
+  /** 模型步骤 admission（0.3 ToolStep）；nested pipeline 与根调用共用同一步声明。 */
+  readonly toolStep?: ToolExecutionInput["toolStep"];
   /**
-   * 外层调用的 token，作为子调用的 `parent` 透传：PTC 模式下不带 parent 的原生名直呼会被
-   * 判 UNKNOWN_TOOL；同一 token 也是 guard 识别「这次调用出自我方转发」的凭据（裁定 R/Z）。
+   * 外层执行引用（0.3 ToolCallParent：{ token, host }），作为子调用的 `parent` 透传：
+   * PTC 模式下不带 parent 的直呼会被判 UNKNOWN_TOOL；其 token 也是 guard 识别
+   * 「这次调用出自我方转发」的凭据（裁定 R/Z）。
    */
-  readonly parent?: ToolExecutionToken;
+  readonly parent?: ToolExecutionInput["parent"];
   /** 中间层工作空间单元表（按引用递入，本域不复制也不持有）。 */
   readonly units: ReadonlyMap<string, ProjectUnit>;
   /**

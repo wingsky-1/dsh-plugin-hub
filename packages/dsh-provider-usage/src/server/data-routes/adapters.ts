@@ -253,21 +253,25 @@ export function createAdapterRoutes(
     {
       kind: "exact",
       path: routes.adapters,
+      auth: "anonymous",
       handler: (req, res) => handleAdapters(req, res, context),
     },
     {
       kind: "exact",
       path: routes.select,
+      auth: "anonymous",
       handler: (req, res) => handleSelect(req, res, context),
     },
     {
       kind: "exact",
       path: routes.inspect,
+      auth: "anonymous",
       handler: (req, res) => handleInspect(req, res, context),
     },
     {
       kind: "exact",
       path: routes.add,
+      auth: "anonymous",
       handler: (req, res) => handleAdd(req, res, context),
     },
   ];

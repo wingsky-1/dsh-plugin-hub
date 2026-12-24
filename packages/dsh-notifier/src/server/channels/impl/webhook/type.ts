@@ -29,6 +29,7 @@ export interface WebhookTarget {
 
 /** 模板渲染变量（`source` 恒空串，不在入参里）。 */
 export interface WebhookRenderVars {
+  /** 通知来源会话 ID（可选）；仅在模板显式写 `{{sessionId}}` 时进入出站 body，缺省渲染为空串。 */
   sessionId?: string;
   title: string;
   message: string;

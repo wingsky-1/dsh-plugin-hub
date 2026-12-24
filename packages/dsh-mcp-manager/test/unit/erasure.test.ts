@@ -55,6 +55,72 @@ const SDK_FIXTURE = [
   "}",
 ].join(NL);
 
+/**
+ * 0.3 `renderToolsSdk` 真实形状夹具：ToolArgsMap / ToolOutputMap 成员、裸 key 与
+ * `renderKey` 引号 key（含连字符）、跨多行对象类型、类型内字符串字面量中的括号/分号、
+ * JSDoc 行与嵌套属性（不得误擦）。
+ */
+const SDK_030_FIXTURE = [
+  "## Writing code for run_code",
+  'Call tools as `await tools.name(args)`; quoted access `tools["my-tool"](args)` keeps mcp__ prose visible.',
+  "",
+  "```ts",
+  "type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }",
+  "",
+  "declare class Image { private constructor(); readonly attachmentId: string; }",
+  "",
+  "interface ToolArgsMap {",
+  "  /** Clicks on the provided element */",
+  "  mcp__2P7Wojdly5Rc__click: {",
+  "    /** Element selector; semicolon and brace in doc: { ; } */",
+  "    selector: string & Record<string, JsonValue>;",
+  "    options?: {",
+  '      button?: "left" | "right";',
+  "      nested: { deep: number };",
+  "    } & Record<string, JsonValue>;",
+  "  };",
+  "  /** Hyphenated raw name renders as a JSON-quoted key */",
+  '  "mcp__2P7Wojdly5Rc__my-tool": Record<string, JsonValue>;',
+  "  /** Host tool with a multi-line parameter schema stays */",
+  "  ask_user_question: {",
+  "    questions: string[];",
+  "  } & Record<string, JsonValue>;",
+  '  mcp__2P7Wojdly5Rc__literal: "a;b{c}" | number;',
+  "  present: {",
+  "    files: string;",
+  "  };",
+  "}",
+  "interface ToolOutputMap {",
+  "  /**",
+  "   * Multi-line doc for the output block.",
+  "   */",
+  "  mcp__2P7Wojdly5Rc__click: {",
+  "    content: string;",
+  "    nested: {",
+  "      deep: number;",
+  "    };",
+  "  };",
+  '  "mcp__2P7Wojdly5Rc__my-tool": {',
+  '    content: Array<{ type: "text"; text: string }>;',
+  "  };",
+  "  present: {",
+  "    turn: number;",
+  "  };",
+  "}",
+  "type ToolName = keyof ToolOutputMap",
+  "```",
+].join(NL);
+
+/** 0.3 映射体内不得残留任何 mcp__ 成员声明（裸 key 或引号 key）。 */
+function leaked030Members(text: string): string[] {
+  return text.split(NL).filter((line) => {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("mcp__")) return trimmed.includes(":");
+    if (trimmed.startsWith('"mcp__')) return trimmed.includes(":");
+    return false;
+  });
+}
+
 /** 假组装口：捕获监听、摘除可观测。 */
 function makeAssemble(): {
   handlers: Array<(a: unknown, c: unknown, n: () => Promise<unknown>) => Promise<unknown>>;
@@ -108,8 +174,8 @@ describe("erasure 域：tools:sdk 段的 mcp__ 声明级擦除", () => {
     expect(result.text.split(NL).length, "只删声明相关行").toBe(SDK_FIXTURE.split(NL).length - 11);
   });
 
-  it("E3 未知形状宁漏不坏：未来渲染形状原样保留且计数为零", () => {
-    const future = ["interface ToolArgsMap {", "  mcp__zzz__tool: SomeFutureShape;", "}"].join(NL);
+  it("E3 畸形/未收口形状宁漏不坏：缺成员分号时原样保留且计数为零", () => {
+    const future = ["interface ToolArgsMap {", "  mcp__zzz__tool: SomeFutureShape", "}"].join(NL);
     const result = eraseMcpSdkDeclarations(future);
     expect(result.erased).toBe(0);
     expect(result.text).toBe(future);
@@ -127,8 +193,8 @@ describe("erasure 域：tools:sdk 段的 mcp__ 声明级擦除", () => {
     const assemble = makeAssemble();
     const logger = makeLogger();
     const dispose = startSdkErasure({ assemble: assemble.port, logger });
-    const other = { name: "plugin:x", text: "mcp__ prose stays" };
-    const sdk = { name: "tools:sdk", text: SDK_FIXTURE };
+    const other = { name: "plugin:x", order: 0, text: "mcp__ prose stays" };
+    const sdk = { name: "tools:sdk", order: 0, text: SDK_FIXTURE };
     const contexts = [{ name: "workspace", text: "cwd" }];
     const variables = { workspace: "/repo" };
     const downstream: PromptPresentation = {
@@ -180,5 +246,45 @@ describe("erasure 域：tools:sdk 段的 mcp__ 声明级擦除", () => {
     const bareOut = await assemble.handlers[0](bare, {}, async () => bare);
     expect(bareOut).toBe(bare);
     expect(logger.warns).toEqual([]);
+  });
+});
+
+describe("erasure 域：0.3 renderToolsSdk 形状", () => {
+  it("E8 0.3 渲染形状：裸 key/引号 key/多行类型/字符串字面量全擦，非 mcp 与散文保留", () => {
+    const result = eraseMcpSdkDeclarations(SDK_030_FIXTURE);
+    expect(result.erased, "5 个 mcp 成员（args 3 + output 2）").toBe(5);
+    expect(leaked030Members(result.text), "映射体内零 mcp 成员残留").toEqual([]);
+    expect(result.text).not.toContain("Clicks on the provided element");
+    expect(result.text).not.toContain("Hyphenated raw name");
+    expect(result.text).not.toContain("Multi-line doc for the output block");
+    expect(result.text).not.toContain("nested: {");
+    expect(result.text).not.toContain("deep: number");
+    expect(result.text).not.toContain("mcp__2P7Wojdly5Rc__my-tool");
+    expect(result.text).not.toContain("a;b{c}");
+    expect(result.text, "非 mcp 工具参数保留").toContain("ask_user_question");
+    expect(result.text, "非 mcp 工具输出保留").toContain("turn: number;");
+    expect(result.text, "非 mcp 嵌套类型行保留").toContain("questions: string[];");
+    expect(result.text, "映射外散文 mcp__ 保留").toContain('tools["my-tool"]');
+    expect(result.text, "接口骨架保留").toContain("interface ToolArgsMap {");
+    expect(result.text, "接口骨架保留").toContain("interface ToolOutputMap {");
+    expect(result.text, "映射外类型别名保留").toContain("type ToolName = keyof ToolOutputMap");
+    expect(leaked030Members(SDK_030_FIXTURE).length, "原始夹具确含待擦成员（防恒真）").toBe(5);
+  });
+
+  it("E9 0.3 无 mcp 时原样返回（同一文本、零计数）", () => {
+    const clean = [
+      "interface ToolArgsMap {",
+      "  /** Only host tools */",
+      "  read: {",
+      "    file_path: string;",
+      "  };",
+      "}",
+      "interface ToolOutputMap {",
+      "  read: { content: string };",
+      "}",
+    ].join(NL);
+    const result = eraseMcpSdkDeclarations(clean);
+    expect(result.erased).toBe(0);
+    expect(result.text).toBe(clean);
   });
 });

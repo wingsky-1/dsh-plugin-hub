@@ -58,7 +58,7 @@ describe("refreshStats 取数前 provider 复检外壳（issue #71 方案 A1）"
     });
 
     it("客户端持有 catalog 缓存实例", () => {
-      // #419：modelCatalog 兜底走缓存 loader（官方 catalog 同款），不再裸调跟随帧频率
+      // #419/0.3：remote.models.catalog 兜底走缓存 loader（官方 catalog 同款），不再裸调跟随帧频率
       expect(src.includes("makeCatalogCache()")).toBeTruthy();
     });
 

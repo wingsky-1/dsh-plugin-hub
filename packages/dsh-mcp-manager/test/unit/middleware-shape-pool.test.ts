@@ -67,7 +67,7 @@ function registerPoolForwardingCases() {
       "echo",
       {},
       undefined,
-      identity({ parent: token }),
+      identity({ parent: { token, host: undefined } }),
     );
     // 登记必须在派发**之前**（guard 读的同一份集合），否则自家转发的子调用会被判成模型直呼。
     expect(observed).toEqual([[token]]);
@@ -83,7 +83,13 @@ function registerPoolForwardingCases() {
     const mw = fixture.mw;
     const token = Symbol("outer-call");
     await expect(
-      mw.callTool(fullServerName(ROOT, "py"), "echo", {}, undefined, identity({ parent: token })),
+      mw.callTool(
+        fullServerName(ROOT, "py"),
+        "echo",
+        {},
+        undefined,
+        identity({ parent: { token, host: undefined } }),
+      ),
     ).rejects.toThrow(/调用失败/);
     expect(mw.forwarding.size).toBe(0);
   });
@@ -571,8 +577,9 @@ describe("#767 S1-4d：guard 判发起者", () => {
     // 转发身份是测试自造的 plain symbol（域内仅作 Set 身份键、不读 brand 面）。
     const token = Symbol("forwarded") as unknown as ToolExecutionToken;
     mw.forwarding.add(token);
+    const parent = { token, host: undefined };
     const decision = await guards.get("tools/pre-execute")(
-      { name: "mcp__my__t", parent: token, agent: { session: { header: { cwd: "/proj" } } } },
+      { name: "mcp__my__t", parent, agent: { session: { header: { cwd: "/proj" } } } },
       async () => ({ kind: "allow" }),
     );
     // 同一名字在计划外（下面那条用例）会被禁用表拒绝：能否放行完全取决于发起者身份。
@@ -586,7 +593,7 @@ describe("#767 S1-4d：guard 判发起者", () => {
     const decision = await guards.get("tools/pre-execute")(
       {
         name: "mcp__my__t",
-        parent: Symbol("not-registered"),
+        parent: { token: Symbol("not-registered"), host: undefined },
         agent: { session: { header: { cwd: "/proj" } } },
       },
       async () => ({ kind: "allow" }),
@@ -605,14 +612,22 @@ describe("#767 S1-4d：guard 判发起者", () => {
     mw.forwarding.add(token);
     const guard = guards.get("tools/pre-execute");
     const inFlight = await guard(
-      { name: "mcp__my__t", parent: token, agent: { session: { header: { cwd: "/proj" } } } },
+      {
+        name: "mcp__my__t",
+        parent: { token, host: undefined },
+        agent: { session: { header: { cwd: "/proj" } } },
+      },
       async () => ({ kind: "allow" }),
     );
     expect(inFlight.kind).toBe("allow");
     // dispatch 的 finally 摘除 token 后，同一个 token 不应再有放行权。
     mw.forwarding.delete(token);
     const replayed = await guard(
-      { name: "mcp__my__t", parent: token, agent: { session: { header: { cwd: "/proj" } } } },
+      {
+        name: "mcp__my__t",
+        parent: { token, host: undefined },
+        agent: { session: { header: { cwd: "/proj" } } },
+      },
       async () => ({ kind: "allow" }),
     );
     expect(replayed.kind).toBe("deny");

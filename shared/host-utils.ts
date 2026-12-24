@@ -25,8 +25,11 @@ export interface LoopbackOptions {
   remotePeerAdmission?: RemotePeerAdmissionSource;
 }
 
-/** 官方 `ctx.connection.requestRejection()` 的最小结果面。 */
-export type RemoteAdmissionRejection = 401 | 403 | undefined;
+/**
+ * 官方短请求 admission 的最小拒绝结果面：401 / 403 / 503；`undefined` 表示准入。
+ * 0.2 的 `requestRejection()` 只会给 401/403；0.3 的 `admit()` 在认证服务不可用时给 503。
+ */
+export type RemoteAdmissionRejection = 401 | 403 | 503 | undefined;
 
 /** 一次非回环请求的官方 admission；`undefined` 表示 Host/Origin 与凭据均已通过。 */
 export type RemoteAdmission = (request: IncomingMessage) => RemoteAdmissionRejection;
@@ -44,9 +47,9 @@ export interface RemotePeerScope {
   };
 }
 
-/** 官方 `connection.admit()` 的成功/拒绝结果。 */
+/** 官方 `connection.admit()` 的成功/拒绝结果（拒绝面与 0.3 `PeerAdmission` 对齐，含 503）。 */
 export type RemotePeerAdmissionResult =
-  { readonly peer: RemotePeerScope } | { readonly rejection: 401 | 403 };
+  { readonly peer: RemotePeerScope } | { readonly rejection: 401 | 403 | 503 };
 
 /** 一次非回环长连接请求的官方 admission。 */
 export type RemotePeerAdmission = (request: IncomingMessage) => RemotePeerAdmissionResult;
@@ -59,22 +62,6 @@ export interface ConnectionLookupContext {
   get(name: string, strict?: boolean): unknown;
 }
 
-/**
- * Loopback 围栏：请求必须来自回环地址 + 回环 Host，且满足跨站/来源约束，
- * 否则拒绝。默认拒绝一切 `sec-fetch-site: cross-site` 请求（DNS 重绑定 +
- * 跨站防御）；仅当 `options.allowCrossSiteNoCors` 为 true 时，**显式带
- * `sec-fetch-mode: no-cors` 的跨站子资源请求**放行（见 issue #549：
- * sandbox iframe 的 opaque origin 会使其相对路径子资源请求（css/js/img）
- * 一律呈 cross-site，serve 虚拟伺服需放行 no-cors 标签型加载，但 cors
- * fetch/XHR 与 navigate 仍拒绝）。
- *
- * 跨站放行是安全语义变更点，**只允许 serve 类资源伺服路由使用**；
- * 普通 /api 路由必须保持默认拒绝。
- *
- * @param request - Node http 请求对象。
- * @param options - 可选判定参数。
- * @returns 是否允许。
- */
 /**
  * 对端地址是否回环（IPv4 / IPv6 / IPv4-mapped 三种写法）。fail-closed：拿不到地址即拒绝。
  *
@@ -120,6 +107,22 @@ function crossSiteRequestAllowed(request: IncomingMessage, options: LoopbackOpti
   return options.allowCrossSiteNoCors === true && request.headers["sec-fetch-mode"] === "no-cors";
 }
 
+/**
+ * Loopback 围栏：请求必须来自回环地址 + 回环 Host，且满足跨站/来源约束，
+ * 否则拒绝。默认拒绝一切 `sec-fetch-site: cross-site` 请求（DNS 重绑定 +
+ * 跨站防御）；仅当 `options.allowCrossSiteNoCors` 为 true 时，**显式带
+ * `sec-fetch-mode: no-cors` 的跨站子资源请求**放行（见 issue #549：
+ * sandbox iframe 的 opaque origin 会使其相对路径子资源请求（css/js/img）
+ * 一律呈 cross-site，serve 虚拟伺服需放行 no-cors 标签型加载，但 cors
+ * fetch/XHR 与 navigate 仍拒绝）。
+ *
+ * 跨站放行是安全语义变更点，**只允许 serve 类资源伺服路由使用**；
+ * 普通 /api 路由必须保持默认拒绝。
+ *
+ * @param request - Node http 请求对象。
+ * @param options - 可选判定参数。
+ * @returns 是否允许。
+ */
 export function isLoopbackRequest(
   request: IncomingMessage,
   options: LoopbackOptions = {},
@@ -138,21 +141,25 @@ export function isLoopbackRequest(
 }
 
 /**
- * 从当前 Context 建立动态 admission 源。
+ * 把 DSH 0.3 `connection.admit()` 的结果折成短请求围栏判词。
  *
- * 闭包只保留 Context；每次请求重新 `get("connection", false)`，不缓存 connection 或方法。
+ * 成功面与长连接共用同一 `isRemotePeerScope` 校验（`{peer:{}}` 这种缺 `ctx.effect` 的
+ * 伪 Peer 必须 fail-closed）；`rejection` 仅透传 401/403/503，未知形状或值一律 403。
  */
-/** 把 DSH 0.3 connection.admit() 的结果折成围栏判词；未知形状一律 fail-closed 403。 */
 function admitRejectionOf(admission: unknown): RemoteAdmissionRejection {
   if (admission === null || typeof admission !== "object") return 403;
   if ("peer" in admission) {
-    const peer = admission.peer;
-    return peer !== null && typeof peer === "object" ? undefined : 403;
+    return isRemotePeerScope(admission.peer) ? undefined : 403;
   }
   const rejection = "rejection" in admission ? admission.rejection : undefined;
-  return rejection === 401 || rejection === 403 ? rejection : 403;
+  return rejection === 401 || rejection === 403 || rejection === 503 ? rejection : 403;
 }
 
+/**
+ * 从当前 Context 建立动态短请求 admission 源：0.2 优先官方 `requestRejection()`，
+ * 0.3 回退 `admit()`。闭包只保留 Context；每次请求重新 `get("connection", false)`，
+ * 不缓存 connection 或方法。两者皆缺时返回 `undefined`，由调用方 fail-closed。
+ */
 export function liveConnectionAdmission(ctx: ConnectionLookupContext): RemoteAdmissionSource {
   return () => {
     const connection = ctx.get("connection", false);
@@ -192,17 +199,20 @@ function currentRemoteSource<T>(source?: () => T | undefined): T | undefined {
   }
 }
 
-/** 官方短请求 admission 结果只接受 undefined / 401 / 403，其余一律收敛为 403。 */
+/** 官方短请求 admission 结果只接受 undefined / 401 / 403 / 503，其余一律收敛为 403。 */
 function normalizeRemoteRejection(value: unknown): RemoteAdmissionRejection {
   if (value === undefined) return undefined;
-  return value === 401 || value === 403 ? value : 403;
+  return value === 401 || value === 403 || value === 503 ? value : 403;
 }
 
-/** 官方长连接 admission 结果只接受有效 PeerScope 或 401/403，其余一律 fail-closed。 */
+/** 官方长连接 admission 结果只接受有效 PeerScope 或 401/403/503，其余一律 fail-closed。 */
 function normalizePeerAdmissionResult(value: unknown): RemotePeerAdmissionResult {
   if (value !== null && typeof value === "object") {
     if ("peer" in value && isRemotePeerScope(value.peer)) return { peer: value.peer };
-    if ("rejection" in value && (value.rejection === 401 || value.rejection === 403)) {
+    if (
+      "rejection" in value &&
+      (value.rejection === 401 || value.rejection === 403 || value.rejection === 503)
+    ) {
       return { rejection: value.rejection };
     }
   }
@@ -235,7 +245,7 @@ export function liveConnectionPeerAdmission(
 export function admitLongLivedRequest(
   request: IncomingMessage,
   options: LoopbackOptions = {},
-): { readonly peer?: RemotePeerScope } | { readonly rejection: 401 | 403 } {
+): { readonly peer?: RemotePeerScope } | { readonly rejection: 401 | 403 | 503 } {
   if (isLoopbackPeerAddress(request)) {
     return isLoopbackRequest(request, options) ? {} : { rejection: 403 };
   }
@@ -296,7 +306,7 @@ export function routeFenceRejection(
  * 路由认证 + 方法白名单低阶守卫。
  *
  * **对本守卫的执行顺序**：回环快路径；非回环走官方 connection admission，
- * 401/403 原样返回；认证通过后才检查方法，方法不在白名单 → 405。该顺序仅对
+ * 401/403/503 原样返回；认证通过后才检查方法，方法不在白名单 → 405。该顺序仅对
  * **套本守卫的端点**成立——个别端点（如
  * mcp-manager /config）是端点级方法分流先于 loopback 的刻意例外，不适用。
  *
@@ -316,7 +326,12 @@ export function guardLoopbackMethod(
   const rejection = routeFenceRejection(req, loopbackOptions);
   if (rejection !== undefined) {
     writeJson(res, rejection, {
-      error: rejection === 401 ? "unauthorized" : "forbidden: loopback-only",
+      error:
+        rejection === 401
+          ? "unauthorized"
+          : rejection === 503
+            ? "authentication unavailable"
+            : "forbidden: loopback-only",
     });
     return false;
   }

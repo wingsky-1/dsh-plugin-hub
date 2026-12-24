@@ -22,6 +22,7 @@ import {
   makeRes,
   pollUntil,
 } from "../../helpers.ts";
+import { liveConnectionAdmission } from "../../../../../shared/host-utils.js";
 import type { RemoteAdmissionSource } from "../../../../../shared/host-utils.js";
 
 /** 假请求：默认是合法回环请求，`body` 由 async 迭代器吐出（`readJsonBody` 走的就是这条路）。 */
@@ -173,8 +174,14 @@ describe("native LAN：非回环路径复用官方 connection admission", () => 
     expect(wrongMethod.rec.status).toBe(405);
   });
 
-  it("官方 401/403 原样返回，并保留结构化拒绝码", () => {
-    for (const status of [401, 403] as const) {
+  it("官方 401/403/503 原样返回，并保留结构化拒绝码与文案", () => {
+    const expected: Record<number, { code: string; error: string }> = {
+      401: { code: "UNAUTHORIZED", error: "unauthorized" },
+      403: { code: "FORBIDDEN_LOOPBACK", error: "forbidden: loopback-only" },
+      503: { code: "AUTH_UNAVAILABLE", error: "authentication unavailable" },
+    };
+    for (const status of [401, 403, 503] as const) {
+      // 端点只认 DELETE，请求用 GET：401/403/503 必须早于方法判定出现（不能返回 405）。
       const { route } = install(
         (_req, res) => sendJson(res, 200, { ok: true }),
         ["DELETE"],
@@ -186,8 +193,9 @@ describe("native LAN：非回环路径复用官方 connection admission", () => 
         res,
       );
       expect(rec.status).toBe(status);
-      expect(json()).toMatchObject({
-        code: status === 401 ? "UNAUTHORIZED" : "FORBIDDEN_LOOPBACK",
+      expect(json()).toEqual({
+        error: expected[status]!.error,
+        code: expected[status]!.code,
         status,
       });
     }
@@ -210,6 +218,61 @@ describe("native LAN：非回环路径复用官方 connection admission", () => 
       const { res, rec } = makeRes();
       route.handler(makeReq({ remoteAddress: "192.168.1.5", host: "192.168.1.5:3080" }), res);
       expect(rec.status).toBe(403);
+    }
+  });
+});
+
+describe("DSH 0.3 connection.admit 结果形状", () => {
+  it("503/401 透传，有效 peer 放行，{peer:{}} 与 {} 一律 fail-closed 403", () => {
+    const cases: Array<{
+      readonly label: string;
+      readonly admitted: unknown;
+      readonly status: number;
+      readonly code?: string;
+    }> = [
+      { label: "rejection 401", admitted: { rejection: 401 }, status: 401, code: "UNAUTHORIZED" },
+      {
+        label: "rejection 503",
+        admitted: { rejection: 503 },
+        status: 503,
+        code: "AUTH_UNAVAILABLE",
+      },
+      {
+        label: "有效 peer",
+        admitted: { peer: { ctx: { effect: () => () => {} } } },
+        status: 200,
+      },
+      {
+        label: "peer 缺 ctx.effect",
+        admitted: { peer: {} },
+        status: 403,
+        code: "FORBIDDEN_LOOPBACK",
+      },
+      { label: "空对象", admitted: {}, status: 403, code: "FORBIDDEN_LOOPBACK" },
+    ];
+    for (const item of cases) {
+      const connection = { admit: () => item.admitted };
+      const remoteAdmission = liveConnectionAdmission({
+        get: (name) => (name === "connection" ? connection : undefined),
+      });
+      let called = 0;
+      const { route } = install(
+        (_req, res) => {
+          called += 1;
+          sendJson(res, 200, { ok: true });
+        },
+        ["GET"],
+        remoteAdmission,
+      );
+      const { res, rec, json } = makeRes();
+      route.handler(makeReq({ remoteAddress: "192.168.1.5", host: "192.168.1.5:3080" }), res);
+      expect(rec.status, item.label).toBe(item.status);
+      if (item.code === undefined) {
+        expect(called, item.label).toBe(1);
+      } else {
+        expect(called, item.label).toBe(0);
+        expect(json(), item.label).toMatchObject({ code: item.code, status: item.status });
+      }
     }
   });
 });
@@ -286,6 +349,12 @@ describe("异常收口：端点失败必须变成一次响应，而不是挂住�
 });
 
 describe("注册与摘除", () => {
+  it("注册的宿主路由显式 auth=anonymous（DSH 0.3 WebServer 默认 required 会在 handler 前 503）", () => {
+    const { hub } = install((_req, res) => sendJson(res, 200, {}));
+    expect(hub.routes[0]!.kind).toBe("exact");
+    expect(hub.routes[0]!.auth).toBe("anonymous");
+  });
+
   it("摘除器与端点一一对应：宿主收回路由靠它，漏一个就是卸载后路由还在", () => {
     const hub = makeRegister();
     const disposers = registerEndpoints(

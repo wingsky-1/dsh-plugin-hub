@@ -26,6 +26,10 @@ function defaultTitle(locale: NotificationLocale): string {
 /** 未装配的告警文案：占位能力被真的读到，说明装配守卫有洞。 */
 const NOT_INSTALLED = "dsh-notifier: 对外服务面尚未装配";
 
+/** SDK 入参的会话 ID 长度上限：会话 ID 会作为模板变量进入 webhook，过长会绕过模板/响应体积的
+ * 既有上限，故在服务面边界收口。 */
+const SESSION_ID_MAX_CHARS = 256;
+
 /** 服务名：本插件对兄弟插件开放的 ABI 名。事实源在这里而不在组合根——组合根硬编码字面量，改名漏改时消费方
  * `ctx.get` 会拿到空，一个本包门禁照不到的失败。包入口的声明合并仍要写一遍字面量（TS 接口成员名不能是变量）。 */
 export const NOTIFIER_SERVICE = "wingsky.notifier" as const;
@@ -137,6 +141,10 @@ class HostedService implements NotifierService {
     if (request.sessionId !== undefined) {
       if (typeof request.sessionId !== "string")
         throw new Error("dsh-notifier: sessionId must be a string");
+      if (request.sessionId.length > SESSION_ID_MAX_CHARS)
+        throw new Error(
+          `dsh-notifier: sessionId must be at most ${SESSION_ID_MAX_CHARS} characters`,
+        );
       submit.sessionId = request.sessionId;
     }
     const severity = request.severity;

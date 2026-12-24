@@ -169,6 +169,18 @@ describe("send：本域只做形状收窄，不判该不该发", () => {
     expect(pipeline.submitted).toEqual([{ kind: "done", title: "DSH 通知", body: "正文" }]);
   });
 
+  it("sessionId 原样透传给管线；未给 sessionId 时不夹带该键", async () => {
+    const { service, pipeline } = assemble();
+    await service.send({ kind: "done", body: "正文", sessionId: "session-origin" });
+    expect(pipeline.submitted).toEqual([
+      { kind: "done", title: "DSH 通知", body: "正文", sessionId: "session-origin" },
+    ]);
+    expect("sessionId" in pipeline.submitted[0]!).toBe(true);
+
+    await service.send({ kind: "done", body: "正文" });
+    expect("sessionId" in pipeline.submitted[1]!).toBe(false);
+  });
+
   it("形状守卫：非法种类与非字符串正文一律 reject（调用方应在调用点 catch）", async () => {
     const { service, pipeline } = assemble();
     await expect(
@@ -181,7 +193,20 @@ describe("send：本域只做形状收窄，不判该不该发", () => {
     await expect(service.send(untyped<SendInput>({ kind: "done", body: 42 }))).rejects.toThrow(
       /正文/u,
     );
+    // sessionId 非字符串与超长都在服务面边界拒绝，不让畸形值流进模板/投递载荷。
+    await expect(
+      service.send(untyped<SendInput>({ kind: "done", body: "正文", sessionId: 42 })),
+    ).rejects.toThrow(/sessionId/u);
+    await expect(
+      service.send(untyped<SendInput>({ kind: "done", body: "正文", sessionId: "s".repeat(257) })),
+    ).rejects.toThrow(/sessionId/u);
     expect(pipeline.submitted).toEqual([]);
+
+    // 上界本身是允许的（边界等号）：只拒绝「超过 256」而不是「达到 256」。
+    await service.send(
+      untyped<SendInput>({ kind: "done", body: "正文", sessionId: "s".repeat(256) }),
+    );
+    expect(pipeline.submitted).toHaveLength(1);
   });
 });
 

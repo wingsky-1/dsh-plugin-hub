@@ -293,6 +293,11 @@ admission gate.
 | `/api/dsh-mcp/tool-disable` | Per-tool disable toggle (PATCH; loopback or successful official identity admission) |
 | `/api/dsh-mcp/*` | Server management / connection control / tool listing / SSE events, etc. |
 
+> Starting in DSH 0.3, WebServer routes default to `auth: "required"`. Every `/api/dsh-mcp/*`
+> route here explicitly declares `auth: "anonymous"` and keeps this package's own fence
+> (`routeFenceRejection` / `guardLoopbackMethod`) plus the official connection Host/Origin source
+> checks; admission is not delegated to the WebServer trailing peer argument.
+
 ## Runtime registration (registerServer.toolDefinitions)
 
 Other plugins can register MCP servers at runtime via `ctx.wsMcpManager.registerServer`
@@ -320,9 +325,11 @@ itself; official `mcp__*` names stay model-visible.
   obeying a prompt, nor on declaration-surface masking (which necessarily leaks during connection
   flips). The single allow-path is the host-issued **in-flight** token: inside
   `ws_mcp_call`, the plugin loads the public `ToolExecutionPipeline` through the host loader
-  and runs the exact registered dependency with `agent` / `toolSet` / `rootCallId` /
-  `signal` and the outer `parent` token. The source resolves only when the target
-  root/server/tool policy, outer admission and parent liveness all still hold. It is
+  and runs the exact registered dependency with `agent` / `toolStep` / `rootCallId` /
+  `signal` and the outer `parent` (`{ token, host }`). The source proves outer admission
+  with the caller's `exec.definition` plus `ToolStep.declares` and resolves the inner target
+  from this package's ledger/fixture lookup by live definition identity (never relying on
+  `ctx.tools.getAll`, which only lists `run_code` under a PTC root). The token is
   deregistered on settlement; replaying the same token, or a removed/replaced dependency
   definition, is denied. The denial text points at `ws_mcp_call` and says not to retry the
   same call.
@@ -360,11 +367,34 @@ await ctx.wsMcpManager.registerServer({
   secrets themselves**); on-disk 0600 permissions + same-directory temporary-file atomic replacement.
   On Windows, `EPERM` / `EBUSY` replacement errors receive bounded asynchronous retries; an external
   change detected during the wait aborts the save and preserves the external contents.
-- All `/api/dsh-mcp/*` routes retain the loopback fast path. A non-loopback short request
-  must pass official `requestRejection` checks for Host/Origin, cross-site, cookie/API peer;
-  errors, 401/403 or unknown results fail closed, and only an admitted request reaches the
-  405 method check. A non-loopback SSE stream also retains the admitted PeerScope from
-  `connection.admit`; peer release stops broadcasts, removes it and closes the response
+- Every `/api/dsh-mcp/*` route explicitly declares `auth: "anonymous"` (DSH 0.3 WebServer
+  defaults to `required`) and keeps the loopback fast path. A non-loopback short request must
+  pass official `connection.admit` (0.3) Host/Origin, cross-site, and cookie/API peer checks:
+  401 stays `unauthorized`, 403 `forbidden: loopback-only`, 503 `authentication unavailable`;
+  errors, unknown results, or a pseudo Peer missing `ctx.effect` fail closed. Only an admitted
+  request reaches the 405 method check. A non-loopback SSE stream also retains the admitted
+  PeerScope from `connection.admit`; peer release stops broadcasts, removes it and closes the
+  response
+- **Tool registration and visibility ledger**: 0.3 removed
+  `ToolsService.schemas()/executable()/definitions()`, and under a PTC root
+  `ctx.tools.get/getAll` only returns `run_code`. This package therefore records registrations
+  through an isolated `tools` facade: `mcp__<id>__*` registered by official `McpClientHost`
+  instances and the middleware tools share one live ledger read by catalog projection,
+  six-state projection and model-visibility hiding (no host enumeration)
+- **Tool loading mode**: DSH 0.3 `toolLoading` accepts only `eager` here (the default, passed
+  explicitly to the official config). `on-demand`, which produces `mcp__<id>__load_tools`, is
+  rejected during config normalization instead of silently degraded; prefix matching and
+  hiding/erasure still handle `mcp__<id>__*` including `load_tools`
+- **Connection status source (0.3)**: subscribe through the connection-status handle returned
+  by `McpClientHost.mount()` (`current` / `onChange`). `waiting-authorization` (`reason` is
+  `missing`/`expired`/`binding`/`rejected`/`scope` plus `lastError`), `waiting-credentials` and
+  `failed` map to the local failed state; `connected` reads `toolCount`/`connectedAt`;
+  `reconnecting` reads `attempt`/`maxAttempts`/`nextRetryAtMs`/`lastError`; `closed` maps to
+  stopped; error text is redacted before it enters status fields
+- **PTC `tools:sdk` erasure backstop**: assembly-side declaration erasure covers 0.3
+  `renderToolsSdk` `ToolArgsMap` / `ToolOutputMap` members, bare keys and `renderKey`
+  double-quoted/escaped keys, multi-line object/union types, and attached JSDoc; legacy
+  `unknown;` / block shapes remain compatible
 - **stdio subprocess environment sanitization (official dsh-mcp-client semantics)**: sanitization
   applies to the **inherited parent environment** only — credential-shaped names (`KEY` /
   `PASSWORD` / `SECRET` / `TOKEN`) and every `DSH_*` variable are stripped from the parent
@@ -540,7 +570,24 @@ pnpm --filter @wingsky-1/dsh-mcp-manager test
   explicitly has no workspace, i.e. `cwd:""`, pins `@global` instead of falling back to
   someone else's projectRoot); the client recovery throttle covers resume keyed by cwd, so
   recoveries for different cwds never swallow each other.
-- Requires Node ≥ 20
+- Requires Node `^24.22.3 || >=26.13.1` (the DSH 0.3 runtime prerequisite; see package.json engines)
+
+## Version support (0.3.0-rc.5 only)
+
+This package targets DSH **0.3.0-rc.5** only (`engines.dsh` in `package.json`:
+`>=0.3.0-rc.5 <0.4.0-0`, official types pinned in the repository catalog); alpha or earlier
+release candidates are not promised. The official MCP client is created/mounted through
+`McpClientHost` from `@deepseek-ai/dsh-mcp-client` and yields the connection-status handle
+(the old root export `connectionStatusOf` is gone). This package does not call the removed
+`ToolsService.schemas()/executable()/definitions()`, `ToolRunContext.toolSet`,
+`ToolExecutionSource.reject(name, nested)` or `connection.requestRejection()`. Confirm these
+contracts before moving the host version.
+
+The DSH 0.3 shipped web profile includes the official `@deepseek-ai/dsh-mcp-manager`, which
+registers `mcpManager` and `mcpClientHost`. This package creates its own `McpClientHost` and
+facades inside isolated `tools` / `attachments` / `mcpClientHost` scopes and reads/writes only
+its own `mcp.json` and tool ledger; it neither reuses nor overrides the official manager's
+services or instances, so both can coexist in one Host.
 
 ## Type dependencies
 

@@ -42,7 +42,8 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.5 <0.4.0-0"
   },
   "license": "MIT",
   "repository": {
@@ -62,7 +63,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-skill-filesystem": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.5"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-skill-filesystem": {

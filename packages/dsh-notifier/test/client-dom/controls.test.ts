@@ -20,6 +20,8 @@ import {
   switchToggle,
   textInput,
 } from "../../src/client/settings/parts/controls.tsx";
+import { webhookCard } from "../../src/client/settings/channels/webhook-card.tsx";
+import type { SettingsChannelView } from "../../src/client/settings/types.ts";
 
 function inputOf(node: React.ReactNode): HTMLInputElement | null {
   const result = render(React.createElement(() => node));
@@ -204,5 +206,66 @@ describe("numInput 数字输入", () => {
     expect(input).not.toBeNull();
     fireEvent.change(input!, { target: { value: "42" } });
     expect(received).toEqual([42]);
+  });
+});
+
+describe("webhookCard 模板占位符 chips", () => {
+  function fakeT(key: string): string {
+    return "[" + key + "]";
+  }
+
+  it("{{sessionId}} 在 chips 里，点击后插入模板（README 声明支持的占位符 UI 必须可点）", () => {
+    const patches: Array<{ idx: number; part: Record<string, unknown> }> = [];
+    const ch: SettingsChannelView = {
+      type: "webhook",
+      id: "wh-session",
+      name: "Hook",
+      enabled: true,
+      template: "",
+    };
+    const result = render(
+      React.createElement(() =>
+        webhookCard(
+          ch,
+          0,
+          null,
+          () => {},
+          {},
+          () => {},
+          {},
+          () => {},
+          (idx, part) => {
+            patches.push({ idx, part });
+          },
+          () => {},
+          () => {},
+          {},
+          fakeT,
+          null,
+        ),
+      ),
+    );
+    const chips = Array.from(result.container.querySelectorAll(".dn-tpl-chip")).map(
+      (node) => node.textContent,
+    );
+    expect(chips).toContain("{{sessionId}}");
+    // 其余既有占位符不得被漏掉或改名：逐个照契约定住。
+    for (const token of [
+      "{{title}}",
+      "{{message}}",
+      "{{kind}}",
+      "{{severity}}",
+      "{{priority}}",
+      "{{source}}",
+    ]) {
+      expect(chips).toContain(token);
+    }
+
+    const sessionChip = Array.from(result.container.querySelectorAll(".dn-tpl-chip")).find(
+      (node) => node.textContent === "{{sessionId}}",
+    );
+    expect(sessionChip).toBeDefined();
+    fireEvent.click(sessionChip!);
+    expect(patches).toEqual([{ idx: 0, part: { template: "{{sessionId}}" } }]);
   });
 });

@@ -70,7 +70,7 @@ function registerImageAdmissionSwapCases() {
         models: () => IMAGE_MODEL,
       },
     });
-    const exec = makeExec();
+    const exec = makeExec({ definition: fixture.call });
     // exec 桩只实现 finalize/execute 触达的 ToolExecution 面：execute 要的后两键按接缝收窄。
     const returned = await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
     // render 兜底保持现状（无 exec 的既有投影 + 图片占位串）。
@@ -109,7 +109,7 @@ function registerImageAdmissionIdentityCases() {
         models: () => IMAGE_MODEL,
       },
     });
-    const exec = makeExec();
+    const exec = makeExec({ definition: fixture.call });
     // exec 桩只实现 finalize/execute 触达的 ToolExecution 面：execute 要的后两键按接缝收窄。
     const returned = await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
     // render 入参是 JSON 值面：本文件传入的字面量恒为 JSON，此处收窄不断言。
@@ -141,7 +141,7 @@ function registerImageAdmissionIdentityCases() {
         models: () => IMAGE_MODEL,
       },
     });
-    const exec = makeExec();
+    const exec = makeExec({ definition: fixture.call });
     // exec 桩只实现 finalize/execute 触达的 ToolExecution 面：execute 要的后两键按接缝收窄。
     const returned = await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
     // render 入参是 JSON 值面：本文件传入的字面量恒为 JSON，此处收窄不断言。
@@ -180,8 +180,8 @@ function registerImageAdmissionIdentityCases() {
         models: () => IMAGE_MODEL,
       },
     });
-    const e1 = makeExec({ callId: "c1" });
-    const e2 = makeExec({ callId: "c2" });
+    const e1 = makeExec({ callId: "c1", definition: fixture.call });
+    const e2 = makeExec({ callId: "c2", definition: fixture.call });
     const v1 = await fixture.call.execute(callArgs, e1 as unknown as ToolRunContext);
     const v2 = await fixture.call.execute(callArgs, e2 as unknown as ToolRunContext);
     const swap = (exec: Readonly<ToolExecution>, val: unknown) =>
@@ -194,32 +194,28 @@ function registerImageAdmissionIdentityCases() {
 }
 
 function registerImageAdmissionForwardCases() {
-  it("B16：远端转发保留 agent/toolSet，parent = 外层 token，signal 照传", async () => {
+  it("B16：远端转发保留 agent/toolStep，parent = { token, host }，signal 照传", async () => {
     const fixture = await callFixture({
       value: { content: [{ type: "text", text: "hi" }] },
       faces: undefined,
     });
-    const toolSet = {
-      dispose() {},
-      view() {
-        return new Map([["ws_mcp_call", { name: "ws_mcp_call" } as ToolDefinition]]);
-      },
-    };
-    const exec = makeExec({ toolSet });
+    const toolStep = { agent: ROUTE_AGENT, declares: () => true };
+    const exec = makeExec({ definition: fixture.call, toolStep });
     await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
     // 发送记录的形状由公开 pipeline 契约约定；此处核对中间层没有丢掉外层身份。
     const sent = fixture.tools.executed[0] as {
       name: unknown;
       agent: unknown;
-      toolSet: unknown;
+      toolStep: unknown;
       parent: unknown;
       signal: unknown;
     };
     expect(sent.name).toBe("mcp__id-py__echo");
     expect(sent.agent).toBe(exec.agent);
-    expect(sent.toolSet).toBe(toolSet);
-    expect(sent.parent).toBe("tok-1");
+    expect(sent.toolStep).toBe(toolStep);
+    expect(sent.parent).toEqual({ token: "tok-1", host: undefined });
     expect(sent.signal).toBe(exec.signal);
+    expect("toolSet" in (sent as object)).toBe(false);
   });
 }
 const PNG = "iVBORw0KGgo=";
@@ -245,7 +241,6 @@ async function callFixture({ value, faces }: { value: unknown; faces?: ImageAdmi
     schemas: [{ name: "mcp__id-py__echo" }],
     execute: async () => ({ isError: false, content: [], value }),
   });
-  tools.register({ name: "ws_mcp_call" });
   tools.register({ name: "mcp__id-py__echo" });
   const mw = trackMw(new McpMiddleware(host as unknown as MiddlewareHost));
   const unit = makeUnit();
@@ -257,7 +252,7 @@ async function callFixture({ value, faces }: { value: unknown; faces?: ImageAdmi
     tools: {
       register: (def: ToolDefinition) => {
         registered.push(def);
-        return () => {};
+        return tools.register(def as never);
       },
       schemas: () => tools.schemas(),
     },

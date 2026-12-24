@@ -20,6 +20,8 @@ export const REFUSAL_CODES = {
   FORBIDDEN_LOOPBACK: "FORBIDDEN_LOOPBACK",
   /** 非回环调用未通过官方 connection 的 cookie / API peer 认证。 */
   UNAUTHORIZED: "UNAUTHORIZED",
+  /** 官方认证服务暂时不可用（DSH 0.3 的 503）：既非来源非法也非未认证。 */
+  AUTH_UNAVAILABLE: "AUTH_UNAVAILABLE",
   /** 方法不在端点的方法表里：方法围栏拒绝。 */
   METHOD_NOT_ALLOWED: "METHOD_NOT_ALLOWED",
 } as const;

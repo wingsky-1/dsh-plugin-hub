@@ -203,10 +203,7 @@ describe("middleware 与 dispatch 同一秘密源", () => {
     const idle = stdioServer("idle-srv", SECRET_MW_IDLE, { enabled: true });
     const fullSet = [connected, disabled, idle];
     const tools = fakeToolsService({
-      schemas: [
-        { name: "ws_mcp_call" },
-        { name: runtimeApi.publicToolName("id-connected-7708", "someTool") },
-      ],
+      schemas: [{ name: runtimeApi.publicToolName("id-connected-7708", "someTool") }],
       execute: async () => {
         throw new Error(`remote boom ${SECRET_MW_DISABLED} ${SECRET_MW_IDLE}`);
       },
@@ -283,7 +280,11 @@ describe("middleware 与 dispatch 同一秘密源", () => {
     try {
       await mw.callTool(fullServerName(root, "connected-srv"), "someTool", {}, undefined, {
         callId: "call-7708" as unknown as ToolExecutionInput["callId"],
-        parent: Symbol("outer-call") as unknown as ToolExecutionInput["parent"],
+        parent: {
+          token: Symbol("outer-call"),
+          host: undefined,
+        } as unknown as ToolExecutionInput["parent"],
+        parentDefinition: { name: "ws_mcp_call" } as never,
       });
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);

@@ -24,7 +24,7 @@
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import type { IncomingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect } from "vitest";
@@ -174,6 +174,8 @@ function seedSeqAnchor(): void {
 interface Mounted {
   readonly root: Context;
   readonly port: number;
+  /** `observeAuthorize` 打开时收到的 `webserver/authorize` policy 序列（验证 0.3 route auth）。 */
+  readonly policies: string[];
   unmount(): Promise<void>;
 }
 
@@ -181,14 +183,41 @@ interface Mounted {
 let live: Mounted | null = null;
 
 /**
+ * 测试用 connection 服务桩（不引官方运行时值）：只实现插件组合根读取的 `admit`。
+ * 生产由 `@deepseek-ai/dsh-client-connection` 提供；这里用测试侧 stub 精确控制
+ * 401/403/503、有效 PeerScope 与畸形结果。
+ */
+export interface ConnectionStub {
+  admit(request: IncomingMessage): unknown;
+}
+
+export interface MountOptions {
+  /** 预置 connection 服务（不传 = 模拟 connection 未安装/已卸载）。 */
+  readonly connection?: ConnectionStub;
+  /** 挂 `webserver/authorize` 观察者：返回 allow 并记录 policy（0.3 WebServer 的入口授权）。 */
+  readonly observeAuthorize?: boolean;
+}
+
+/**
  * 按宿主的真实挂载顺序装配：先起真实 WebServer 服务与 settings 服务，再 `ctx.plugin(本体)`。
  *
  * `settings` 是本插件的**显式依赖**（组合根的 `inject`），宿主保证它在装配前就绪；本层用不到存量
  * 命名空间，所以给一个没有命名空间的假服务。
  */
-export async function mount(): Promise<Mounted> {
+export async function mount(options: MountOptions = {}): Promise<Mounted> {
   const root = new Context();
+  const policies: string[] = [];
+  if (options.observeAuthorize === true) {
+    // DSH 0.3 WebServer 对 matched route 先跑 webserver/authorize，policy 来自 route.auth
+    // （缺省 required）。这里模拟 connection 的 anonymous 放行分支并记录 policy；
+    // 若路由没有显式 anonymous，required 且无 peer 会被 WebServer 自己拒成 503。
+    root.on("webserver/authorize", (_request, policy) => {
+      policies.push(policy);
+      return { kind: "allow" as const };
+    });
+  }
   root.provide("settings", { describe: () => [] });
+  if (options.connection !== undefined) root.provide("connection", options.connection);
   const webServer: Fiber = await root.plugin(WebServer, { host: "127.0.0.1", port: 0 });
   // 组合根的 `inject = ["webServer", "settings"]` 由 cordis 兜住，`await()` 返回时 7 条路由已经挂上。
   const plugin: Fiber = await root.plugin(notifier);
@@ -203,6 +232,7 @@ export async function mount(): Promise<Mounted> {
   const mounted: Mounted = {
     root,
     port,
+    policies,
     unmount: async () => {
       live = null;
       await plugin.dispose();
@@ -226,11 +256,20 @@ interface HttpResponse {
   readonly body: string;
 }
 
-/** 真实 loopback 请求。`headers` 可覆盖 Host —— 回环围栏的那条判据正是拿它当诱饵。 */
+/**
+ * 真实 loopback 请求。`headers` 可覆盖 Host —— 回环围栏的那条判据正是拿它当诱饵。
+ * `localAddress` 让连接从另一个回环地址（如 127.0.0.2）发起：对端看到的不是
+ * 127.0.0.1 时才会走非回环 admission 分支（仍不离开本机回环网段）。
+ */
 export function send(
   port: number,
   path: string,
-  options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  options: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    localAddress?: string;
+  } = {},
 ): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -239,6 +278,7 @@ export function send(
         port,
         path,
         method: options.method ?? "GET",
+        localAddress: options.localAddress,
         headers: { host: `127.0.0.1:${port}`, ...options.headers },
       },
       (res) => {
@@ -284,18 +324,26 @@ interface SseConnection {
   readonly raw: () => string;
   /** 按线协议 type 取帧；默认 notify（hello / ping 不是通知帧，断言不该把它们数进去）。 */
   readonly frames: (type?: string) => SseFrame[];
+  /** 服务端关闭/响应已结束（Peer 释放后必须很快变为 true）。 */
+  readonly closed: () => boolean;
   close(): void;
 }
 
 /** 真实 SSE 客户端：拿到真实响应流，累积原文，随时可解析出已到达的帧。 */
-export function openSse(port: number, path: string): Promise<SseConnection> {
+export function openSse(
+  port: number,
+  path: string,
+  options: { localAddress?: string } = {},
+): Promise<SseConnection> {
   return new Promise((resolve, reject) => {
     let raw = "";
+    let closed = false;
     const req = request(
       {
         host: "127.0.0.1",
         port,
         path,
+        localAddress: options.localAddress,
         headers: { host: `127.0.0.1:${port}`, accept: "text/event-stream" },
       },
       (res) => {
@@ -307,10 +355,23 @@ export function openSse(port: number, path: string): Promise<SseConnection> {
         res.on("data", (chunk: string) => {
           raw += chunk;
         });
+        res.on("close", () => {
+          closed = true;
+        });
+        res.on("aborted", () => {
+          closed = true;
+        });
+        res.on("end", () => {
+          closed = true;
+        });
         resolve({
           raw: () => raw,
           frames: (type = "notify") => framesOf(raw, type),
-          close: () => req.destroy(),
+          closed: () => closed,
+          close: () => {
+            closed = true;
+            req.destroy();
+          },
         });
       },
     );
@@ -337,6 +398,7 @@ function framesOf(raw: string, type = "notify"): SseFrame[] {
 /** 历史行：只取本文件当判据的字段（整体比较会把域内文案变化变成假红）。 */
 export interface HistoryLine {
   kind?: string;
+  title?: string;
   ts?: number;
   channels?: ReadonlyArray<{
     channelId: string;

@@ -309,6 +309,11 @@ describe("路径表：对客户端的完整承诺", () => {
     expect([...new Set(hub.routes.map((route) => route.kind))]).toEqual(["exact"]);
   });
 
+  it("8 条路由全部显式 auth=anonymous（0.3 WebServer 默认 required 会在插件围栏之前 503）", () => {
+    const { hub } = assemble();
+    expect(hub.routes.map((route) => route.auth)).toEqual(PATHS.map(() => "anonymous"));
+  });
+
   it.each(METHOD_TABLE)("%s 的方法表由 405 的 allow 头逐条列出", async (path, methods) => {
     const { hub } = assemble();
     const { rec, json } = await request(hub.routes, path, makeReq({ method: "PATCH", url: path }));

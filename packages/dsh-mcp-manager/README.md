@@ -238,6 +238,10 @@ call 放行 `@global` root（全局配置跨工作空间共享，语义成立）
 | `/api/dsh-mcp/tool-disable` | 工具级禁用开关（PATCH；loopback 直接访问或官方身份准入通过） |
 | `/api/dsh-mcp/*` | 服务器管理 / 连接控制 / 工具清单 / SSE 事件等 |
 
+> DSH 0.3 起 WebServer 路由默认 `auth: "required"`。本包全部 `/api/dsh-mcp/*` 路由显式
+> 声明 `auth: "anonymous"`，围栏仍由本包自持（`routeFenceRejection` / `guardLoopbackMethod`），
+> 并保留官方 connection 的 Host/Origin 源检查；不把准入外包给 WebServer 第三参 peer。
+
 ## 运行时注入（registerServer.toolDefinitions）
 
 其他插件可经 `ctx.wsMcpManager.registerServer` 运行时注册 MCP 服务器（内存态不落盘，
@@ -282,10 +286,27 @@ await ctx.wsMcpManager.registerServer({
 
 - 服务器配置：`<DSH_HOME>/@wingsky-1/dsh-mcp-manager/mcp.json`（仅存 `${ENV}` 引用，**不落盘密钥本身**）；
   落盘 0600 权限 + 同目录临时文件原子替换；Windows 上替换遇到 `EPERM` / `EBUSY` 时会有界异步重试，重试期间检测到外部修改则中止以保留外部内容
-- 所有 `/api/dsh-mcp/*` 路由保留 loopback 快路径；非回环短请求必须通过官方
-  `requestRejection` 的 Host/Origin、跨站、cookie/API peer 校验，异常、401/403 或未知结果
-  fail-closed，通过后才判方法错 405。非回环 SSE 还须经 `connection.admit` 保留 admitted
-  PeerScope；Peer 释放时停止广播、从连接表移除并关闭响应
+- 所有 `/api/dsh-mcp/*` 路由显式 `auth: "anonymous"`（0.3 WebServer 默认 `required`）并保留
+  loopback 快路径；非回环短请求必须通过官方 `connection.admit`（0.3）的 Host/Origin、跨站、
+  cookie/API peer 校验：401 原样 `unauthorized`、403 `forbidden: loopback-only`、503 文案
+  `authentication unavailable`；异常、未知结果或缺 `ctx.effect` 的伪 Peer 一律 fail-closed，
+  通过后才判方法错 405。非回环 SSE 还须经 `connection.admit` 保留 admitted PeerScope；Peer
+  释放时停止广播、从连接表移除并关闭响应
+- **工具注册与可见性账本**：0.3 移除了 `ToolsService.schemas()/executable()/definitions()`
+  且在 PTC root 下 `ctx.tools.get/getAll` 只返回 `run_code`，故由本包在隔离 `tools` facade
+  上记账：官方 `McpClientHost` 挂载实例注册的 `mcp__<id>__*` 与中间层工具进入同一自有账本，
+  目录投影、六态投影与模型可见面隐藏读取同一活视图（不依赖宿主枚举）
+- **工具装载模式**：0.3 的 `toolLoading` 仅接受 `eager`（默认；显式传给官方配置）。会生成
+  `mcp__<id>__load_tools` 的 `on-demand` 在配置归一化时明确拒绝（不静默降级）；前缀判定与
+  隐藏/擦除逻辑仍按 `mcp__<id>__*` 兼容 `load_tools`
+- **连接状态来源（0.3）**：经 `McpClientHost.mount()` 返回的连接状态句柄（`current` /
+  `onChange`）订阅；`waiting-authorization`（`reason` 为 `missing`/`expired`/`binding`/
+  `rejected`/`scope` + `lastError`）、`waiting-credentials`、`failed` 映射为本地失败态，
+  `connected` 读取 `toolCount`/`connectedAt`，`reconnecting` 读取 `attempt`/`maxAttempts`/
+  `nextRetryAtMs`/`lastError`，`closed` 映射 stopped；错误文本先脱敏再落状态字段
+- **PTC `tools:sdk` 擦除兜底**：装配侧对 0.3 `renderToolsSdk` 的 `ToolArgsMap` /
+  `ToolOutputMap` 做声明级擦除，覆盖裸 key 与 `renderKey` 双引号/转义 key、多行对象/联合
+  类型与附着 JSDoc；同时兼容旧 `unknown;` / 对象块形状
 - **stdio 子进程环境净化（官方 dsh-mcp-client 口径）**：净化只作用于**继承的父环境**——
   凭据词根（`KEY` / `PASSWORD` / `SECRET` / `TOKEN`）与全部 `DSH_*` 变量从父环境摘掉，
   避免把宿主机密隐式透传给 MCP 子进程；**用户在配置里显式声明的 `env` 原样传给子进程**
@@ -329,9 +350,10 @@ await ctx.wsMcpManager.registerServer({
   **默认拒绝**一切非我方转发的 `mcp__` 直呼——不再依赖模型遵守提示词，也不依赖声明面遮蔽
   （连接翻转期遮蔽必有泄漏窗口）。唯一放行位是宿主赋予的**飞行中** token：本包
   `ws_mcp_call` 内经宿主 loader 取得公开 `ToolExecutionPipeline`，以精确注册名、
-  `agent` / `toolSet` / `rootCallId` / `signal` 与外层 `parent` token 执行受控子调用；
-  source 仅在目标 root/server/tool 策略、外层准入与 parent 活性同时成立时解析该依赖。
-  结算即摘除，同一 token 重放或依赖定义被移除/替换后都会拒绝。拒绝文案指路
+  `agent` / `toolStep` / `rootCallId` / `signal` 与外层 `parent`（`{ token, host }`）执行
+  受控子调用；source 用外层 `exec.definition` 与 `ToolStep.declares` 证明外层准入，内层
+  目标从自有注册账本/夹具查表核对活定义 identity（PTC root 下不依赖 `ctx.tools.getAll`）。
+  结算即摘除 token，同一 token 重放或依赖定义被移除/替换后都会拒绝。拒绝文案指路
   `ws_mcp_call` 并写明不要重试本次调用。
 - **工具级禁用（三入口一致）**：`ws_mcp_call`（callTool 查禁用表）、
   pre-execute guard（`mcp__` 前缀直呼工具）、插件侧声明的纪律裸名工具
@@ -407,7 +429,21 @@ pnpm --filter @wingsky-1/dsh-mcp-manager test
   cwd，服务端在本次调用中解析并固定 root（旧无 body 请求回落既有绑定，新请求明确无工作区
   即 `cwd:""` 固定 `@global`，不回落到别人的 projectRoot）；客户端恢复节流按 cwd 分键覆盖
   resume，不同 cwd 的恢复不互吞。
-- 依赖 Node ≥ 20
+- 依赖 Node `^24.22.3 || >=26.13.1`（DSH 0.3 运行前提，见 package.json engines）
+
+## 版本适配（唯一目标 0.3.0-rc.5）
+
+本包只适配 DSH **0.3.0-rc.5**（`package.json` 的 `engines.dsh`: `>=0.3.0-rc.5 <0.4.0-0`，
+官方类型层锁在仓库 catalog）；不承诺 alpha 或更早 rc。官方 MCP 客户端经
+`@deepseek-ai/dsh-mcp-client` 的 `McpClientHost` 创建/挂载实例并取得连接状态句柄（旧的根
+导出 `connectionStatusOf` 已移除）；不调用已移除的 `ToolsService.schemas()/executable()/
+definitions()`、`ToolRunContext.toolSet`、`ToolExecutionSource.reject(name, nested)` 与
+`connection.requestRejection()`。改宿主版本前先确认这些契约仍成立。
+
+DSH 0.3 的官方 web profile 自带官方 `@deepseek-ai/dsh-mcp-manager`（注册 `mcpManager` 与
+`mcpClientHost`）。本包在独立 `isolate` 作用域（`tools` / `attachments` / `mcpClientHost`）
+创建自己的 `McpClientHost` 与门面，只读写自有 `mcp.json` / 自有工具账本，不复用、不覆盖官方
+管理器的服务或实例；两者可在同一宿主共存。
 
 ## 类型依赖
 

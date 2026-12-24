@@ -170,6 +170,15 @@ export function normalizeDescription(value: unknown): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
+/** 工具装载模式归一：只接受 eager（默认不落键）；on-demand 明确拒绝，不静默降级。 */
+function normalizeToolLoadingPatch(value: unknown): Pick<ServerConfig, "toolLoading"> {
+  if (value === undefined) return {};
+  if (value === "eager") return { toolLoading: "eager" };
+  throw new Error(
+    'toolLoading must be "eager": on-demand loading is not supported by dsh-mcp-manager',
+  );
+}
+
 /** 校验并规范化一条服务器配置。 */
 export function normalizeServer(input: unknown): ServerConfig {
   if (typeof input !== "object" || input === null)
@@ -195,6 +204,7 @@ export function normalizeServer(input: unknown): ServerConfig {
     reconnect: normalizeReconnect(src.reconnect),
     // 能力目录的自定义描述（用户手写；MCP 协议无服务器级自描述，完整保留不截断）。
     description: normalizeDescription(src.description),
+    ...normalizeToolLoadingPatch(src.toolLoading),
   };
   applyTransportFields(server, src, transport);
   return server;

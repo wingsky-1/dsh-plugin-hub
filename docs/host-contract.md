@@ -74,7 +74,7 @@ rc 升级流程引用：升级 dsh rc 时按本清单逐条核对上游变更（
 | dsh-mcp-manager | agent/created | packages/dsh-mcp-manager/src/server/shared/compose.ts（能力面转发） |
 | dsh-mcp-manager | agent/disposed | packages/dsh-mcp-manager/src/server/shared/compose.ts（能力面转发） |
 | dsh-mcp-manager | tools/change | packages/dsh-mcp-manager/src/server/shared/compose.ts（能力面转发） |
-| dsh-provider-usage | session/event | packages/dsh-provider-usage/src/apply/apply.ts（唯一目标 runtime `0.2.2-rc.5` 的结算事实源） |
+| dsh-provider-usage | session/event | packages/dsh-provider-usage/src/apply/apply.ts（唯一目标 runtime `0.3.0-rc.5` 的结算事实源） |
 | dsh-provider-usage | session/flush | packages/dsh-provider-usage/src/apply/apply.ts |
 | dsh-provider-usage | session/disposed | packages/dsh-provider-usage/src/apply/apply.ts |
 | dsh-provider-usage | internal/service | packages/dsh-provider-usage/src/apply/apply.ts |
@@ -96,7 +96,7 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 | dsh-notifier | 宿主 | webServer， settings（经 `SETTINGS_SERVICE` 常量，`src/index.ts:35`） | cordis， dsh-agent， dsh-host-webserver， dsh-session， dsh-session-title， dsh-settings， dsh-user-approval， dsh-user-questions， dsh-client-ui-slots， dsh-client-locale， dsh-client-ui-renderer | | packages/dsh-notifier/src/index.ts:44 |
 | dsh-notifier | 客户端 | slots， locale | （同上） | | packages/dsh-notifier/src/client/index.tsx:1849 |
 | dsh-provider-usage | 宿主 | webServer， llm， sessions（`src/apply/index.ts:115`） | cordis， dsh-host-webserver， dsh-llm， dsh-session， dsh-client-ui-slots， dsh-api-session-controller， dsh-client-ui-session | | packages/dsh-provider-usage/src/apply/index.ts:115 |
-| dsh-provider-usage | 客户端 | locale， sessions， remote， remote.session， slots | （同上） | | packages/dsh-provider-usage/src/client/index.tsx:828 |
+| dsh-provider-usage | 客户端 | locale， sessions， remote， remote.models， slots | （同上） | | packages/dsh-provider-usage/src/client/index.tsx:828 |
 | dsh-verify-isolated | 宿主 | （无服务访问） | dsh-skill-filesystem | | packages/dsh-verify-isolated/src 下无 `export const inject` |
 | dsh-verify-isolated | 客户端 | （无客户端面） | （同上） | | （同上） |
 | dsh-plugins-all | 宿主 | （不适用，聚合包） | （无 peer） | | 无 `src/` |
@@ -120,8 +120,10 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 <a id="hc-t5"></a>
 ## 表 5 路由与方法白名单
 
-形态为路由（本仓暴露面）、官方身份准入与方法白名单。loopback 走快路径；非回环短请求由
-`ctx.connection.requestRejection` 返回 401/403/undefined，异常 fail-closed，认证通过后才判
+形态为路由（本仓暴露面）、官方身份准入与方法白名单。DSH 0.3 `WebRoute.auth` 默认 `required`；
+插件路由显式声明 `auth: "anonymous"` 保留插件自有围栏（0.3 connection 对 anonymous 路由仍做
+Host/Origin 源检查）。loopback 走快路径；非回环短请求实时读取 `ctx.connection`：0.2 优先
+`requestRejection()`，0.3 回退 `admit()`，401/403/503/未知结果/异常/伪 Peer fail-closed，认证通过后才判
 方法错 405。非回环 SSE 另经 `ctx.connection.admit` 保留 admitted PeerScope，并绑定释放
 生命周期；释放后不得继续广播或写入。
 路由出来自派生输出 `result.routes.paths`（35 条）；方法白名单为各路由处理函数处的字面量（mcp-manager 以 `src/shared/routes.ts` 的 `ROUTE_FENCE` 为准）。
@@ -177,9 +179,9 @@ provider-usage 经 `ctx.webServer.register`（`src/apply/apply.ts`）；notifier
 | 常量 / 锚 | 值 | 形态 | 出处与断言 |
 | --- | --- | --- | --- |
 | MCP_SECTION_ORDER | 160 | 常量 | `packages/dsh-mcp-manager/src/index.ts:562`；语义“紧随部署 persona 之后、计划策略之前（0 小于 160 小于 500）”，`sectionCall=true`（843 行经 `ctx.systemPrompt` 调用），`orderRangeOk=true`；区间由 smoke 锁定 |
-| SESSION 结算口径 | 唯一目标 runtime `0.2.2-rc.5` 的事实源为 `ctx.on("session/event")`；`assistant/chunk` 未登记，`assistant/message`（内嵌 stream）+ `assistant/attempt` 为结算信号 | 版本锚 | 派生自目标 catalog 与当前 collector；`SESSION_FORMAT_VERSION` 无代码符号锚（仅存档文档提及 0→3），`collectorMentionsChunkRemoval=false` |
+| SESSION 结算口径 | 唯一目标 runtime `0.3.0-rc.5` 的事实源为 `ctx.on("session/event")`；`assistant/chunk` 未登记，`assistant/message`（内嵌 stream）+ `assistant/attempt` 为结算信号 | 版本锚 | 派生自目标 catalog 与当前 collector；`SESSION_FORMAT_VERSION` 无代码符号锚（仅存档文档提及 0→3），`collectorMentionsChunkRemoval=false` |
 | 当前会话判据 | `retainedBy.mainView > 0`（rc.2 起会话列表快照**无** `current` 字段） | 常量（#1028） | 官方自用判据：写入方是 `dsh-client-ui-workspace` 的 `retain(target,{source:"mainView"})`，读取方遍布 `dsh-client-ui-session` / `ui-workspace` / `ui-layout` 等官方包；本仓经 `packages/dsh-mcp-manager/src/client/core/current-session.ts` 单一接缝消费，并以官方类型锚定：`SessionSummary.retainedBy.mainView` 走类型化访问（上游改名即 TS2339 判红，见该文件的副作用式类型导入）。**非承诺公开 API**：`mainView` 由 `dsh-client-ui-session` 声明合并注入 `SessionReferenceSourceMap`，退路＝跟随官方演进，必要时向上游提 issue 索取「当前会话」面 |
-| catalog 锁版 | `dsh-*` 23 个均为 `0.2.2-rc.5`，`@deepseek-ai/cordis` 独立为 `4.1.0` | 版本锚 | [pnpm-workspace.yaml](../pnpm-workspace.yaml) 字面量派生（派生输出 `result.catalog`，24 项）；唯一目标 runtime 之外的版本不在支持范围 |
+| catalog 锁版 | `dsh-*` 23 个均为 `0.3.0-rc.5`，`@deepseek-ai/cordis` 独立为 `4.2.1` | 版本锚 | [pnpm-workspace.yaml](../pnpm-workspace.yaml) 字面量派生（派生输出 `result.catalog`，24 项）；唯一目标 runtime 之外的版本不在支持范围 |
 | 官方地址复刻 | （无现存复刻：全包 `dsh-resource://` / `fileAddressFor` 0 命中，已随 dsh-web-file-preview 退役消除） | 常量 | 全仓 grep 观察值 |
 | DOM 锚（11 条） | `details.dm-float-tools`；`[data-conversation-scroll]`；`[data-pane="conversation"]`；`.pI_x6G_centerCol`；`[data-shell-overlay]`；`[data-composer-seat]`；`.${PILL_PREFIX}label`；`.${PILL_PREFIX}dot` | 版本锚（宿主 DOM 私有约定，无版本锚） | 派生输出 `result.domAnchors`：前 6 条出自 `packages/dsh-mcp-manager/src/client/float/float.ts`，后 5 条出自 `packages/dsh-provider-usage/src/client/index.tsx`（`[data-composer-seat]` 等 3 条两端共用）；宿主改壳即静默漂移 |
 
@@ -198,7 +200,7 @@ provider-usage 经 `ctx.webServer.register`（`src/apply/apply.ts`）；notifier
 | 8 | 缺口 G3（slot 协议） | `plugins.row.config` 的 canonical row id / bundle key 与 `settings.section` 的 label thunk 语义由当前实现和客户端产物断言；其它 runtime 不在本清单支持范围 |
 | 9 | 缺口 G4（DOM 锚） | 11 条选择器均为宿主 DOM 私有约定，无版本锚；派生只能列出当前在用 |
 | 10 | 缺口 G5（类型版本锚） | **已落地部分**：settings / llm / sessions / webServer / agents / configForms / slots / locale 八条服务面已按表 8 锚到官方 catalog 类型（settings 经 shared 的 `HostSettings*` 锚、notifier / provider-usage 消费；llm / agents 由 provider-usage / mcp-manager 锚定）；**仍缺**：credentials / attachments / loader / sessionProjections 无对应官方 catalog 类型包（表 8 豁免），且锚只覆盖本仓实际消费的最小面——未消费的方法/字段上游改名仍不可见。历史破坏点（`Session.fromRestore` 第 5 参、`EpochHeader.system` 删除）仍只活在存档文档里 |
-| 11 | 验证状态 | 目标 catalog 为 `0.2.2-rc.5` / Cordis `4.1.0`。verify-isolated 工具测试 385/385 通过；2026-11-18 本地全仓 `gate:pr` 41/41 通过（`aggregate:check` 与 `verify:npmlayout` 同步 exit 0）。真实独立 browser smoke 曾运行，但进程以操作者中断的 exit 130 结束，不形成 terminal PASS，固定树 QA 仍须重跑；native LAN Peer 生命周期和逐插件隔离宿主验收仍为 `NOT-RUN`。旧 DSH 证据不构成当前 rc.5 通过依据。 |
+| 11 | 验证状态 | 目标 catalog 为 `0.3.0-rc.5` / Cordis `4.2.1`。本地 `pnpm gate:pr` exit 0；包测试 mcp-manager 2000、notifier 1745（另 1 个平台用例显式 skip）、provider-usage 3802、verify-isolated 401。真实 DSH `0.3.0-rc.5`（Node `24.24.0`）隔离宿主冒烟通过：临时 `DSH_HOME`、独立 profile 与端口；notifier / provider-usage / mcp-manager 路由 200 与 SSE 开流；设置页 Notification center / Usage statistics tab、浮窗与 `{{sessionId}}` chip、趋势/报告/历史面板渲染；真实 WebServer console 无 error/exception（空白会话仅有预期 mcp-manager warning）；MCP 管理器经内部 `McpClientHost` 挂载真实 stdio MCP 服务器为 `connected` 且发现 1 个工具；`verify-isolated --probe-provider-usage` exit 0（无凭据 skip）。未验证：真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异（由 PR CI / 夜间班次判定）。旧 `0.2.2-rc.5` 证据不构成当前基线通过依据。 |
 
 <a id="hc-t8"></a>
 ## 表 8 宿主服务面类型锚与豁免

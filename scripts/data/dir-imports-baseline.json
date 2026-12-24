@@ -7,9 +7,9 @@
       "scannedSrcFiles": 107,
       "allSrcTsFiles": 122,
       "interfaceFacades": 18,
-      "leafValueEdges": 19,
-      "fileValueEdges": 158,
-      "crossModuleRefs": 194,
+      "leafValueEdges": 20,
+      "fileValueEdges": 159,
+      "crossModuleRefs": 195,
       "quality": {
         "leafModuleCycles": [],
         "fileCycles": [],
@@ -30,7 +30,7 @@
       "interfaceFacades": 10,
       "leafValueEdges": 13,
       "fileValueEdges": 158,
-      "crossModuleRefs": 132,
+      "crossModuleRefs": 131,
       "quality": {
         "leafModuleCycles": [],
         "fileCycles": [],
@@ -51,7 +51,7 @@
       "interfaceFacades": 15,
       "leafValueEdges": 19,
       "fileValueEdges": 168,
-      "crossModuleRefs": 170,
+      "crossModuleRefs": 172,
       "quality": {
         "leafModuleCycles": [],
         "fileCycles": [],

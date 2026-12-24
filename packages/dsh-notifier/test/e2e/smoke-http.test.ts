@@ -497,3 +497,191 @@ describe("真实 SSE 面", () => {
     }
   });
 });
+
+/**
+ * DSH 0.3 WebServer 的入口授权适配回归：route auth 显式为 anonymous 后，
+ * WebServer 的 authorize 才按 anonymous 放行到 handler；非回环请求由插件自己的
+ * connection admission 围栏判 401/403/503，认证通过后才轮到方法 405。
+ * 连接从 127.0.0.2 发起（仍是本机回环网段，但不在 shared 的 loopback 白名单里）。
+ */
+const AUTH_REJECTED_CASES: Array<{
+  readonly admitted: unknown;
+  readonly status: number;
+  readonly code: string;
+  readonly error: string;
+}> = [
+  { admitted: { rejection: 401 }, status: 401, code: "UNAUTHORIZED", error: "unauthorized" },
+  {
+    admitted: { rejection: 403 },
+    status: 403,
+    code: "FORBIDDEN_LOOPBACK",
+    error: "forbidden: loopback-only",
+  },
+  {
+    admitted: { rejection: 503 },
+    status: 503,
+    code: "AUTH_UNAVAILABLE",
+    error: "authentication unavailable",
+  },
+  {
+    admitted: { peer: {} },
+    status: 403,
+    code: "FORBIDDEN_LOOPBACK",
+    error: "forbidden: loopback-only",
+  },
+  { admitted: {}, status: 403, code: "FORBIDDEN_LOOPBACK", error: "forbidden: loopback-only" },
+];
+
+function registerHostThirtyAuthPolicy(): void {
+  const NON_LOOPBACK = { localAddress: "127.0.0.2" } as const;
+
+  it("真实 WebServer：注册路由 auth=anonymous 且 webserver/authorize 收到 policy=anonymous（loopback 仍 200）", async () => {
+    const { port, policies } = await mount({ observeAuthorize: true });
+    const res = await send(port, "/api/dsh-notifier/health");
+    expect(res.status).toBe(200);
+    expect(policies.length).toBeGreaterThan(0);
+    expect([...new Set(policies)]).toEqual(["anonymous"]);
+  });
+
+  it("非回环 401/403/503 与畸形 admit 形状先于方法判断；认证通过后错方法 405、正确请求 200", async () => {
+    let admitted: unknown = { rejection: 401 };
+    const { port } = await mount({ connection: { admit: () => admitted } });
+
+    for (const item of AUTH_REJECTED_CASES) {
+      admitted = item.admitted;
+      // DELETE 不在 /health 的方法表里：拒绝必须先于 405 出现。
+      const res = await send(port, "/api/dsh-notifier/health", {
+        ...NON_LOOPBACK,
+        method: "DELETE",
+      });
+      expect(res.status, JSON.stringify(item.admitted)).toBe(item.status);
+      expect(parseBody<{ error: string; code: string; status: number }>(res.body)).toEqual({
+        error: item.error,
+        code: item.code,
+        status: item.status,
+      });
+    }
+
+    // 有效 PeerScope 是 0.3 connection.admit 的认证通过面。
+    admitted = { peer: { ctx: { effect: () => () => {} } } };
+    const wrongMethod = await send(port, "/api/dsh-notifier/health", {
+      ...NON_LOOPBACK,
+      method: "DELETE",
+    });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.allow).toBe("GET");
+    expect(parseBody<{ code: string }>(wrongMethod.body).code).toBe("METHOD_NOT_ALLOWED");
+
+    const ok = await send(port, "/api/dsh-notifier/health", NON_LOOPBACK);
+    expect(ok.status).toBe(200);
+  });
+}
+
+function registerHostThirtyAuthSseLifecycle(): void {
+  const NON_LOOPBACK = { localAddress: "127.0.0.2" } as const;
+
+  it("非回环 SSE 经 connection.admit 取得 PeerScope 并绑定 lifecycle：Peer 释放后关流、出表、停止广播", async () => {
+    let peerCleanup: (() => void) | undefined;
+    let effectLabel = "";
+    const peer = {
+      ctx: {
+        effect(execute: () => () => void, label?: string) {
+          effectLabel = label ?? "";
+          peerCleanup = execute();
+          return () => {};
+        },
+      },
+    };
+    const { root, port } = await mount({ connection: { admit: () => ({ peer }) } });
+    const service = serviceOf(root);
+    const stream = await openSse(port, "/api/dsh-notifier/events", NON_LOOPBACK);
+    try {
+      await pollUntil(() => stream.raw().includes(": connected"), "非回环 SSE 开流锚点", 10_000);
+      expect(effectLabel).toContain("admitted Peer");
+      expect(peerCleanup).toBeDefined();
+
+      await service.send({ kind: "done", title: "释放前", body: "A" });
+      await pollUntil(
+        () => stream.frames().some((frame) => frame.title === "释放前"),
+        "释放前帧到达",
+        10_000,
+      );
+
+      const before = stream.frames().length;
+      peerCleanup!();
+      await pollUntil(() => stream.closed(), "Peer 释放后服务端关闭 SSE 响应", 10_000);
+
+      // 真实投递仍写历史（证明 send 已走完），但已释放的流收不到新帧，且句柄表已归零。
+      await service.send({ kind: "done", title: "释放后", body: "B" });
+      await pollUntil(
+        () => historyLines().some((line) => line.title === "释放后"),
+        "释放后的通知落史",
+        10_000,
+      );
+      const receipt = await send(port, "/api/dsh-notifier/test", { method: "POST", body: "{}" });
+      expect(receipt.status).toBe(200);
+      expect(parseBody<{ sseConnections: number }>(receipt.body).sseConnections).toBe(0);
+      expect(
+        stream
+          .frames()
+          .slice(before)
+          .map((frame) => frame.title),
+      ).toEqual([]);
+    } finally {
+      stream.close();
+    }
+  });
+}
+
+function registerHostThirtyAuthSseRefusal(): void {
+  const NON_LOOPBACK = { localAddress: "127.0.0.2" } as const;
+
+  it("非回环 SSE 拒绝面：401/403/503 与坏 peer 不开流；connection 缺失或动态卸载 fail-closed 403", async () => {
+    let admitted: unknown = { rejection: 503 };
+    const { port, unmount } = await mount({ connection: { admit: () => admitted } });
+
+    for (const item of AUTH_REJECTED_CASES) {
+      admitted = item.admitted;
+      const res = await send(port, "/api/dsh-notifier/events", NON_LOOPBACK);
+      expect(res.status, JSON.stringify(item.admitted)).toBe(item.status);
+      expect(parseBody<{ error: string; code: string; status: number }>(res.body)).toEqual({
+        error: item.error,
+        code: item.code,
+        status: item.status,
+      });
+    }
+    const count = await send(port, "/api/dsh-notifier/test", { method: "POST", body: "{}" });
+    expect(parseBody<{ sseConnections: number }>(count.body).sseConnections).toBe(0);
+    await unmount();
+
+    // `mount` 未传 connection 即「未提供」；再经 root.provide 动态提供并卸载，验证
+    // 每次请求都重新读取 ctx.connection，销毁后立即回到 fail-closed 403。
+    const bare = await mount({});
+    try {
+      const missing = await send(bare.port, "/api/dsh-notifier/health", NON_LOOPBACK);
+      expect(missing.status).toBe(403);
+      expect(parseBody<{ code: string }>(missing.body).code).toBe("FORBIDDEN_LOOPBACK");
+
+      const disposeConnection = bare.root.provide("connection", {
+        admit: () => ({ peer: { ctx: { effect: () => () => {} } } }),
+      });
+      const admittedAfterProvide = await send(bare.port, "/api/dsh-notifier/health", NON_LOOPBACK);
+      expect(admittedAfterProvide.status).toBe(200);
+
+      await disposeConnection();
+      const afterDispose = await send(bare.port, "/api/dsh-notifier/health", NON_LOOPBACK);
+      expect(afterDispose.status).toBe(403);
+
+      const loopback = await send(bare.port, "/api/dsh-notifier/health");
+      expect(loopback.status).toBe(200);
+    } finally {
+      await bare.unmount();
+    }
+  });
+}
+
+describe("DSH 0.3 认证围栏（真实 WebServer + connection.admit）", () => {
+  registerHostThirtyAuthPolicy();
+  registerHostThirtyAuthSseLifecycle();
+  registerHostThirtyAuthSseRefusal();
+});

@@ -44,6 +44,8 @@ interface OfficialConfigCommon {
   readonly startupTimeoutMs: number;
   /** 恒 false：首连失败不得卸载实例，理由见 officialMcpConfig 内注释。 */
   readonly failOnStartupError: false;
+  /** 0.3 工具装载模式：本包只支持 eager，显式钉住默认值（on-demand 在配置层拒绝）。 */
+  readonly toolLoading: "eager" | "on-demand";
 }
 
 /**
@@ -103,6 +105,8 @@ function officialConfigCommon(
     startupTimeoutMs,
     // 缺失时给 {}：官方 resolveReconnectPolicy 先补默认值再判关系，本块不重抄一份默认值表。
     reconnect: server.reconnect ?? {},
+    // 0.3 新增字段：显式 eager（on-demand 会在 normalizeServer 被拒绝），不依赖官方默认。
+    toolLoading: server.toolLoading ?? "eager",
   };
 }
 
@@ -221,5 +225,7 @@ export async function mountServer(input: MountServerInput): Promise<MountServerR
  */
 function hasRegisteredTools(tools: ToolsRegistryPort, id: string): boolean {
   const prefix = `mcp__${id}__`;
-  return tools.schemas().some((schema) => schema.name.startsWith(prefix));
+  return tools
+    .registered()
+    .some((schema) => typeof schema.name === "string" && schema.name.startsWith(prefix));
 }

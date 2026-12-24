@@ -101,13 +101,27 @@ export interface LoggerPort {
 export type RegisterPort = Pick<Context["webServer"], "register">;
 
 /**
- * 宿主工具注册表（`ctx.tools`）：只取注册与**注册面查询**两样。
- *
- * `schemas` 是旧宿主/夹具上六态投影能观测「已连上」的输入面（设计 §3.1 输入面 B）；
- * rc.3 起另有内部状态句柄，但目录与可见面仍以工具注册面为正向证据。两样都是活能力
- * （每次调用现读宿主注册表），不是装配期快照——注册表会随服务器连接与断开变化。
+ * 注册面的一条只读投影。0.3 移除了 `ToolsService.schemas()` / `getAll()` 枚举可见工具
+ * 的能力（PTC root 下 `getAll()` 只返回 `run_code`），因此注册面由本包自有账本提供：
+ * 官方实例经装载门面的 `tools` facade 注册时记账，本包中间层工具也记入同一账本。
  */
-export type ToolsPort = Pick<Context["tools"], "register" | "schemas">;
+export interface RegisteredToolView {
+  readonly name?: unknown;
+  readonly description?: unknown;
+  readonly parameters?: unknown;
+}
+
+/**
+ * 宿主工具注册表（`ctx.tools`）：只取注册与**自有注册账本查询**两样。
+ *
+ * `registered` 不是宿主 `ToolsService` 的成员（0.3 已无 `schemas`），而是本包在组合根
+ * 维护的注册面投影：它同时覆盖官方实例经 facade 注册的 `mcp__<id>__*` 与中间层工具。
+ * 活账本随注册/注销实时变化，满足六态投影与可见性隐藏对「注册面变化」的观测需求。
+ */
+export interface ToolsPort {
+  register(definition: ToolDefinition): () => void;
+  registered(): readonly RegisteredToolView[];
+}
 
 /** 宿主提示词组装口（`ctx.systemPrompt`）：只取分节一样。 */
 export type PromptPort = Pick<Context["systemPrompt"], "section">;
@@ -187,30 +201,62 @@ export interface LogsPort {
 }
 
 /**
- * 官方插件的模块面：官方 MCP 客户端的**命名空间**形态（`name` / `inject` / `apply` /
- * `Config`，无 `default`）。成员全可选是因为这里只描述「我方见到的那份包长什么样」，
- * 不重复官方自己的必填约束——自持声明的价值在于形状只有这一处，不作为校验面。
+ * 官方 MCP 客户端 0.3 的 `McpClientHost` 最小面（宿主/装载模块导出的类，经 `new` 消费）。
+ * 管理器只经它 mount 服务器实例并拿 0.3 连接状态句柄；`validate` / `probe` /
+ * `authorization` 不被本包当前功能面消费，保留在守卫能力面之外。
+ */
+export interface OfficialMcpServerInstance {
+  readonly ready: Promise<McpConnectionStatusHandle>;
+  dispose(): Promise<McpCloseResult | undefined>;
+}
+
+export interface OfficialMcpClientHost {
+  mount(config: unknown): OfficialMcpServerInstance;
+}
+
+/**
+ * 官方插件的模块面：官方 MCP 客户端 0.3 的**命名空间**形态（`name` / `inject` / `apply` /
+ * `Config` / `McpClientHost`，无 `default`）。`McpClientHost` 是 0.3 管理器的唯一合法
+ * 装载口（根导出的 `connectionStatusOf` 已移除）；`mount` 缺该类时 fail-closed。
  */
 export interface OfficialPluginModule {
   readonly name?: string;
   readonly inject?: readonly string[];
   readonly apply?: (ctx: unknown, config: unknown) => unknown;
   readonly Config?: unknown;
-  /**
-   * 官方 rc.3 起的连接状态读口：按官方实例自己的 Fiber 取稳定状态单元。
-   * 旧版本没有该导出时保持 undefined，生命周期退回既有的注册面投影。
-   */
-  readonly connectionStatusOf?: (fiber: unknown) => McpConnectionStatusHandle | undefined;
+  readonly McpClientHost?: new (ctx: unknown) => OfficialMcpClientHost;
 }
 
-/** 官方连接状态的最小投影（本包只读 state / connectedAt / lastError / reason）。 */
-export interface McpConnectionStatus {
-  readonly state:
-    "closed" | "waiting-credentials" | "connecting" | "connected" | "reconnecting" | "failed";
-  readonly connectedAt?: number;
-  readonly lastError?: string;
-  readonly reason?: "gave-up" | "reconnect-disabled" | "unclosed-generation";
-}
+/** 官方 OAuth 授权等待原因（`waiting-authorization` 的诊断字段）。 */
+export type McpAuthorizationReason = "missing" | "expired" | "binding" | "rejected" | "scope";
+
+/** 官方连接状态的最小投影（覆盖 0.3 的全部状态变体与诊断字段）。 */
+export type McpConnectionStatus =
+  | { readonly state: "closed"; readonly result?: McpCloseResult }
+  | { readonly state: "waiting-credentials"; readonly lastError: string }
+  | {
+      readonly state: "waiting-authorization";
+      readonly reason: McpAuthorizationReason;
+      readonly lastError: string;
+    }
+  | { readonly state: "connecting"; readonly attempt?: number }
+  | {
+      readonly state: "connected";
+      readonly toolCount: number;
+      readonly connectedAt: number;
+    }
+  | {
+      readonly state: "reconnecting";
+      readonly attempt: number;
+      readonly maxAttempts: number;
+      readonly nextRetryAtMs: number;
+      readonly lastError: string;
+    }
+  | {
+      readonly state: "failed";
+      readonly reason: "gave-up" | "reconnect-disabled" | "unclosed-generation";
+      readonly lastError?: string;
+    };
 
 /** 官方一次代际清理的结算（transport 关闭与本地清理分开报告）。 */
 export interface McpCloseResult {
@@ -238,10 +284,10 @@ export interface MountedPlugin {
    */
   readonly ready: Promise<void>;
   /**
-   * 官方插件实例自己的 Fiber / 句柄（内部嫁接 connectionStatusOf 用）。
-   * 对外服务面不暴露；旧 loader 夹具没有该字段时按「无状态面」降级。
+   * 0.3 的官方连接状态句柄（由 `McpClientHost.mount()` 的实例 `ready` 交付）。
+   * 旧 loader 夹具没有该面时保持 undefined，生命周期退回注册面投影。
    */
-  readonly statusFiber?: unknown;
+  readonly connectionStatus?: McpConnectionStatusHandle;
   /** 是否已 dispose：晚到的 ready 结算据此判断还能不能改状态（对齐现有代际守卫语义）。 */
   readonly disposed: boolean;
   /** 释放：官方 `apply` 里注册的 effect 会断开连接、注销工具、释放 serverName 预留。 */

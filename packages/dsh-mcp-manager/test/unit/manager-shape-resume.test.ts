@@ -11,7 +11,6 @@ import { pollUntil } from "../helpers.ts";
 import type { FakeToolEntry } from "../helpers.ts";
 
 import {
-  OFFICIAL_MODULE,
   loaderScript,
   managerFixture,
   McpStore,
@@ -250,7 +249,8 @@ function registerOfficialStatusBridge() {
         };
       },
     };
-    modules[specifier] = { ...OFFICIAL_MODULE, connectionStatusOf: () => status };
+    const previousStatus = loaderScript.connectionStatus;
+    loaderScript.connectionStatus = () => status;
     try {
       fixture.store.upsert(normalizeServer(quietServer("gs")));
       await fixture.manager.initMiddleware();
@@ -263,7 +263,7 @@ function registerOfficialStatusBridge() {
       const off = fixture.manager.onStatus(() => {
         broadcasts += 1;
       });
-      current = { state: "connected", connectedAt: 12345 };
+      current = { state: "connected", connectedAt: 12345, toolCount: 1 };
       listener?.(current);
       expect(entry.status).toBe("connected");
       expect(entry.everConnected).toBe(true);
@@ -271,7 +271,7 @@ function registerOfficialStatusBridge() {
       expect(fixture.manager.middleware!.statusOf("@global", "gs")).toBe("connected");
       await pollUntil("官方状态广播", () => broadcasts > 0);
 
-      current = { state: "failed", lastError: "boom" };
+      current = { state: "failed", reason: "gave-up", lastError: "boom" };
       listener?.(current);
       expect(entry.status).toBe("failed");
       expect(entry.error).toContain("boom");
@@ -282,6 +282,69 @@ function registerOfficialStatusBridge() {
       off();
     } finally {
       modules[specifier] = original;
+      loaderScript.connectionStatus = previousStatus;
+    }
+  });
+
+  it("0.3 状态变体：waiting-authorization/waiting-credentials/reconnecting/connected 字段逐一映射并脱敏", async () => {
+    const fixture = managerFixture("dsh-mcp-mgr2status2-");
+    let current: McpConnectionStatus = {
+      state: "waiting-authorization",
+      reason: "missing",
+      lastError: "no saved grant",
+    };
+    let listener: ((status: McpConnectionStatus) => void) | undefined;
+    const status = {
+      current: () => current,
+      closure: () => ({ closeConfirmed: true }),
+      onChange: (callback: (next: McpConnectionStatus) => void) => {
+        listener = callback;
+        return () => {
+          listener = undefined;
+        };
+      },
+    };
+    const previousStatus = loaderScript.connectionStatus;
+    loaderScript.connectionStatus = () => status;
+    try {
+      fixture.store.upsert(
+        normalizeServer(quietServer("gs2", { env: { TOKEN: "STATUS-SECRET-XYZ" } })),
+      );
+      await fixture.manager.initMiddleware();
+      const unit = await connectGlobal(fixture.manager, "gs2");
+      const entry = unit.connections.get("gs2")!;
+      expect(entry.connectionStatus).toBe(status);
+      expect(entry.status).toBe("failed");
+      expect(entry.error).toContain("missing");
+      expect(entry.error).toContain("no saved grant");
+
+      current = { state: "waiting-credentials", lastError: "missing STATUS-SECRET-XYZ" };
+      listener?.(current);
+      expect(entry.status).toBe("failed");
+      expect(entry.error).toContain("missing");
+      expect(entry.error).not.toContain("STATUS-SECRET-XYZ");
+      expect(entry.error).toContain("[REDACTED]");
+
+      current = {
+        state: "reconnecting",
+        attempt: 2,
+        maxAttempts: 10,
+        nextRetryAtMs: Date.now() + 1000,
+        lastError: "lost connection",
+      };
+      listener?.(current);
+      expect(entry.status).toBe("reconnecting");
+      expect(entry.error).toBe("lost connection");
+
+      current = { state: "connected", toolCount: 3, connectedAt: 999 };
+      listener?.(current);
+      expect(entry.status).toBe("connected");
+      expect(entry.everConnected).toBe(true);
+      expect(entry.connectedAt).toBe(999);
+
+      fixture.manager.middleware!.releaseConnection("@global", "gs2");
+    } finally {
+      loaderScript.connectionStatus = previousStatus;
     }
   });
 }

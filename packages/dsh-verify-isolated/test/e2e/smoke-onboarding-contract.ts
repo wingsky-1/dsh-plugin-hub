@@ -15,12 +15,16 @@ import {
 export function overlayProbeContract() {
   describe("10d. 弹窗探针表达式", () => {
     let skipButtonTexts;
+    let closeLabels;
+    let dialogMarkers;
     let authMarker;
     let probes;
 
     beforeAll(async () => {
       const ob = await import(pathToFileURL(join(SCRIPTS_DIR, "lib", "onboarding.mjs")).href);
       skipButtonTexts = [...ob.SKIP_BUTTON_TEXTS];
+      closeLabels = [...ob.ONBOARDING_CLOSE_LABELS];
+      dialogMarkers = [...ob.ONBOARDING_DIALOG_MARKERS];
       authMarker = ob.AUTH_REQUIRED_MARKER;
       probes = {
         auto: ob.buildOverlayProbeExpression(),
@@ -30,6 +34,14 @@ export function overlayProbeContract() {
 
     it("跳过按钮文案含 en + zh（locale 变化不失效）", () => {
       expect(skipButtonTexts).toEqual(["Continue", "Configure later", "继续", "稍后配置"]);
+    });
+
+    it("DSH 0.3 Get started 弹窗可按 Close 关闭（aria-label 与标记文案限定）", () => {
+      expect(closeLabels).toEqual(["Close", "关闭"]);
+      expect(dialogMarkers).toContain("Get started");
+      expect(probes.auto.includes("closeLabels")).toBeTruthy();
+      expect(probes.manual.includes("closeLabels")).toBeTruthy();
+      expect(probes.auto.includes('getAttribute("aria-label")')).toBeTruthy();
     });
 
     it("默认探针允许点击", () => {
@@ -56,9 +68,13 @@ export function overlayProbeContract() {
       ).toBeTruthy();
     });
 
-    it.each(probeCases)("$title：探针以应用根 inert 为阻断判据", ({ key }) => {
-      expect(probes[key].includes("root.inert !== true")).toBeTruthy();
-    });
+    it.each(probeCases)(
+      "$title：探针以应用根 inert 或 0.3 onboarding 标记为阻断判据",
+      ({ key }) => {
+        expect(probes[key].includes("root.inert === true")).toBeTruthy();
+        expect(probes[key].includes("markerDialog")).toBeTruthy();
+      },
+    );
 
     it.each(probeCases)("$title：探针携带鉴权拒绝文案判据", ({ key }) => {
       expect(probes[key].includes(authMarker)).toBeTruthy();

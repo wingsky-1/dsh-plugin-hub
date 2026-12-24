@@ -241,6 +241,15 @@ describe("agent 生命周期与错误", () => {
     );
     expect("severity" in request).toBe(false);
   });
+
+  it("畸形错误载荷缺 agent 仍产出错误通知，只是不带 sessionId（不因上下文缺失丢掉失败）", () => {
+    const request = requestOf(
+      translateAgentError({ turn: 1, step: 2, error: "连接超时" } as unknown as AgentErrorPayload),
+    );
+    expect(request.kind).toBe("error");
+    expect(request.body).toBe("任务执行出错\n第 1 轮第 2 步：连接超时");
+    expect("sessionId" in request).toBe(false);
+  });
 });
 
 describe("文案表：本域翻得出来的种类恰好六个", () => {

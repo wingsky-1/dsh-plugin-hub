@@ -16,7 +16,9 @@
    不可配置；报告零独立凭据，产物落盘 0600＋basename 化。
 3. **先转义后清洗**：XSS 防护为转义＋清洗双层，清洗失败即 fail-closed，不得降级放行。
 4. **新路由先登记**：新增路由先在 `src/apply/apply.ts` 的 `ROUTES` 单点登记，
-   全部 loopback 围栏。
+   `WebRoute` 显式 `auth: "anonymous"`（DSH 0.3 WebServer 默认 required），
+   handler 内保留插件自有 loopback 围栏与官方 connection admission 重复准入
+   （401/403/503 原样透出，认证通过后 405）。
 5. **路径走接缝**：用户形态路径不直接展开，一律走路径解析与 `dsh-home` 接缝；
    状态文件原子写＋取证备份。
 6. **改默认偏移先联动**：悬浮框默认偏移依赖他包浮窗位置，改动前先联动评估。
