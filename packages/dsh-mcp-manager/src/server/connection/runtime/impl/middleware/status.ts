@@ -1,8 +1,8 @@
 /**
  * dsh-mcp-manager — 官方连接状态与本地六态的桥接（内部嫁接）。
  *
- * 官方 rc.3 的 `connectionStatusOf` / `onChange` 是连接事实的第一手来源；本模块只做
- * 状态映射与条目回写，不持有池、不装配路由，也不进入包的公开导出面。
+ * 0.3 的 `McpClientHost.mount()` 交付的连接状态句柄（current/onChange）是连接事实的
+ * 第一手来源；本模块只做状态映射与条目回写，不持有池、不装配路由，也不进入包的公开导出面。
  */
 import { SERVER_STATES, type ServerState } from "../../../../../shared/interface.ts";
 import type { McpConnectionStatus } from "../../../../shared/interface.ts";
@@ -20,6 +20,7 @@ export function officialServerState(status: McpConnectionStatus): ServerState {
     case "reconnecting":
       return SERVER_STATES.reconnecting;
     case "waiting-credentials":
+    case "waiting-authorization":
     case "failed":
       return SERVER_STATES.failed;
     case "closed":
@@ -35,11 +36,13 @@ export function observeOfficialStatus(
 ): void {
   entry.status = officialServerState(status);
   const lastError =
-    status.state === "waiting-credentials" ||
-    status.state === "reconnecting" ||
-    status.state === "failed"
-      ? status.lastError
-      : undefined;
+    status.state === "waiting-authorization"
+      ? `${status.reason}: ${status.lastError}`
+      : status.state === "waiting-credentials" ||
+          status.state === "reconnecting" ||
+          status.state === "failed"
+        ? status.lastError
+        : undefined;
   if (lastError !== undefined) entry.error = redact(lastError);
   if (status.state === "connected") {
     entry.everConnected = true;

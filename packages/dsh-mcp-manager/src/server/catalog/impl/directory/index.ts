@@ -6,7 +6,7 @@
  * 分居两域会造出两个事实源。搬完后连接层只剩调用点，目录的写与读都经本块的实例。
  *
  * **宿主能力走入参契约而不是端口**（同 `CatalogViewHost` 的口径）：注册面视图、落盘路径与告警
- * 出口都由连接层在调用点构造递入——它们是连接的宿主面事实（`host.ctx.tools.schemas()` /
+ * 出口都由连接层在调用点构造递入——它们是连接的宿主面事实（本包自有注册账本 /
  * `host.catalogCachePath(root)` / `host.logger.warn`），本域只按值使用，不持有、不推导。
  *
  * 状态收进类实例字段而不是模块级 let：`gate:module-state` 明禁模块级可变状态（I9）。形态照
@@ -30,7 +30,7 @@ function shortCircuitsFresh(invalidated: boolean, entry: CatalogServer | undefin
   return !invalidated && isCatalogFresh(entry);
 }
 
-/** 注册面视图：宿主 `ctx.tools.schemas()` 的返回形状（每次投影现取）。 */
+/** 注册面视图：本包自有注册账本的投影形状（每次投影现取）。 */
 export type SchemaView = ReadonlyArray<{
   name?: unknown;
   description?: unknown;

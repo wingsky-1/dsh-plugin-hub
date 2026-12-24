@@ -15,6 +15,8 @@ export interface ServerConfig {
   /** 由 normalizeServer 补齐；导入/持久化数据可能缺省。 */
   enabled?: boolean;
   toolCallTimeoutMs?: number;
+  /** 0.3 工具装载模式：本包只支持并显式传入 eager；on-demand 在配置层拒绝。 */
+  toolLoading?: "eager" | "on-demand";
   /** 重连策略（透传，形状由 transport/supervisor 消费）。 */
   reconnect?: Record<string, unknown>;
   /** 能力目录的自定义描述（用户手写）。 */

@@ -151,14 +151,17 @@ describe("apply raw route 官方 admission 接线", () => {
       string,
       (req: IncomingMessage, res: ReturnType<typeof fakeRes>) => unknown
     >();
+    const routes = new Map<string, { path: string; auth?: unknown }>();
     const ctx = baseCtx({
       get: (name: string) => (name === "connection" ? connection : undefined),
       webServer: {
         register: (route: {
           path: string;
+          auth?: unknown;
           handler: (req: IncomingMessage, res: ReturnType<typeof fakeRes>) => unknown;
         }) => {
           handlers.set(route.path, route.handler);
+          routes.set(route.path, route);
           return () => {};
         },
       },
@@ -169,6 +172,7 @@ describe("apply raw route 官方 admission 接线", () => {
     });
     return {
       handler: (path: string) => handlers.get(path)!,
+      routes: () => [...routes.values()],
       setConnection: (next: unknown) => {
         connection = next;
       },
@@ -190,6 +194,46 @@ describe("apply raw route 官方 admission 接线", () => {
     await handler("/api/dsh-mcp/config")(remoteReq("GET", "/api/dsh-mcp/config"), second);
     expect(second.state.status).toBe(200);
     expect(admitted).toHaveBeenCalledTimes(1);
+  });
+
+  it("0.3 仅提供 connection.admit()：放行/503/伪 Peer fail-closed 与全部路由 auth anonymous", async () => {
+    const { handler, routes, setConnection } = await appliedRoutes();
+    const allRoutes = routes();
+    expect(allRoutes).toHaveLength(11);
+    for (const route of allRoutes) {
+      expect(route.auth, `${route.path} auth`).toBe("anonymous");
+    }
+
+    // 0.3 connection 只有 admit()：合法 Peer 放行非回环短请求。
+    setConnection({
+      admit: () => ({
+        peer: { ctx: { effect: () => () => {} } },
+      }),
+    });
+    const admitted = fakeRes();
+    await handler("/api/dsh-mcp/config")(remoteReq("GET", "/api/dsh-mcp/config"), admitted);
+    expect(admitted.state.status).toBe(200);
+
+    // 认证服务不可用 → 503 + authentication unavailable（不是 403/405）。
+    setConnection({ admit: () => ({ rejection: 503 }) });
+    const unavailable = fakeRes();
+    await handler("/api/dsh-mcp/config")(remoteReq("GET", "/api/dsh-mcp/config"), unavailable);
+    expect(unavailable.state.status).toBe(503);
+    expect(JSON.parse(unavailable.state.body).error).toBe("authentication unavailable");
+
+    // 缺 ctx.effect 的伪 Peer 必须 fail-closed 403。
+    setConnection({ admit: () => ({ peer: {} }) });
+    const pseudo = fakeRes();
+    await handler("/api/dsh-mcp/config")(remoteReq("GET", "/api/dsh-mcp/config"), pseudo);
+    expect(pseudo.state.status).toBe(403);
+    expect(JSON.parse(pseudo.state.body).error).toBe("forbidden: loopback-only");
+
+    // SSE 长连接：admit 503 同样 503 + authentication unavailable。
+    setConnection({ admit: () => ({ rejection: 503 }) });
+    const sseUnavailable = fakeRes();
+    await handler("/api/dsh-mcp/events")(remoteReq("GET", "/api/dsh-mcp/events"), sseUnavailable);
+    expect(sseUnavailable.state.status).toBe(503);
+    expect(JSON.parse(sseUnavailable.state.body).error).toBe("authentication unavailable");
   });
 
   it("SSE 组合根接官方 admit，Peer cleanup 关闭响应", async () => {

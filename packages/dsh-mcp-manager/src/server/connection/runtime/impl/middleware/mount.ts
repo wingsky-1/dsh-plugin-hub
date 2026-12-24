@@ -7,7 +7,7 @@
  */
 import type { ServerConfig } from "../../../../config/interface.ts";
 import type { SchemaView } from "../../../../catalog/interface.ts";
-import type { McpConnectionStatus } from "../../../../shared/interface.ts";
+import type { McpConnectionStatus, MountedPlugin } from "../../../../shared/interface.ts";
 import type { MiddlewareHost } from "../../deps.ts";
 import { runtimePorts } from "../service/index.ts";
 import { observeOfficialStatus } from "./status.ts";
@@ -150,17 +150,33 @@ export async function mountRemoteServer(
     faces.host.emitStatus();
   }
   // outcome.kind === "discarded"：本次结算作废，状态由拆除路径负责，这里不动。
-  const status = mounted.entry.module.connectionStatusOf?.(mounted.entry.handle.statusFiber);
-  if (status === undefined) return;
-  newEntry.connectionStatus = status;
-  const publish = (next: McpConnectionStatus): void => {
-    if (!ownsMount(unit, serverName, newEntry)) return;
-    observeOfficialStatus(newEntry, next, (error) => faces.redact(error));
-    faces.host.emitStatus();
+  const attachStatus = (status: NonNullable<MountedPlugin["connectionStatus"]>): void => {
+    if (newEntry.connectionStatus === status) return;
+    newEntry.statusUnsubscribe?.();
+    newEntry.connectionStatus = status;
+    const publish = (next: McpConnectionStatus): void => {
+      if (!ownsMount(unit, serverName, newEntry)) return;
+      observeOfficialStatus(newEntry, next, (error) => faces.redact(error));
+      faces.host.emitStatus();
+    };
+    newEntry.statusUnsubscribe = status.onChange(publish);
+    // 订阅后再读当前值，避免「读值 → 订阅」之间的翻转丢失。
+    publish(status.current());
   };
-  newEntry.statusUnsubscribe = status.onChange(publish);
-  // 订阅后再读当前值，避免「读值 → 订阅」之间的翻转丢失。
-  publish(status.current());
+  const status = mounted.entry.handle.connectionStatus;
+  if (status !== undefined) {
+    attachStatus(status);
+    return;
+  }
+  // 等待窗口超时但官方实例仍在装载：句柄 ready 后补挂状态订阅（代际守卫仍生效）。
+  void mounted.entry.handle.ready.then(
+    () => {
+      if (!ownsMount(unit, serverName, newEntry)) return;
+      const late = mounted.entry.handle.connectionStatus;
+      if (late !== undefined) attachStatus(late);
+    },
+    () => {},
+  );
 }
 
 /**

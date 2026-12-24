@@ -192,13 +192,19 @@ export function makeEventsRouteWithAccess(
   return {
     kind: "exact",
     path: ROUTES.events,
+    auth: "anonymous",
     handler: (req, res) => {
       const admission = admitLongLivedRequest(req, {
         remotePeerAdmission: options?.remotePeerAdmission,
       });
       if ("rejection" in admission) {
         writeJson(res, admission.rejection, {
-          error: admission.rejection === 401 ? "unauthorized" : "forbidden: loopback-only",
+          error:
+            admission.rejection === 401
+              ? "unauthorized"
+              : admission.rejection === 503
+                ? "authentication unavailable"
+                : "forbidden: loopback-only",
         });
         return;
       }
@@ -267,6 +273,7 @@ export function makeHealthRouteWithAccess(
   return {
     kind: "exact",
     path: ROUTES.health,
+    auth: "anonymous",
     handler: (req, res) => {
       if (
         !guardLoopbackMethod(req, res, ["GET"], {

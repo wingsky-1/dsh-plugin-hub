@@ -45,7 +45,7 @@ function install(loader: LoaderPort): void {
     // 这四样是惰性假件：真装载链的字段映射、注册面探测与官方日志收集归 unit-lifecycle-mount。
     workspace: { idFor: () => "srv" },
     config: { expandServerEnv: (server) => server },
-    tools: { schemas: () => [] },
+    tools: { registered: () => [] },
     logs: { capture: () => () => {} },
   });
 }

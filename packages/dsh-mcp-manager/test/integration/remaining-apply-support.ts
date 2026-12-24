@@ -90,7 +90,29 @@ export function fakePluginBridge(
       onOfficial(module, config as { serverName: string });
       loading = module.apply?.(ctx, config);
     } else {
-      loading = module.apply?.({ ...ctx, plugin: bridge, provide: () => () => {} }, config);
+      const provided = new Map<string, unknown>();
+      const child: Record<string, unknown> = {
+        ...ctx,
+        plugin: bridge,
+        isolate: () => child,
+        provide(name: string, value: unknown) {
+          provided.set(name, value);
+          child[name] = value;
+          return () => {
+            if (provided.get(name) === value) {
+              provided.delete(name);
+              delete child[name];
+            }
+          };
+        },
+        get(name: string, strict?: boolean) {
+          if (provided.has(name)) return provided.get(name);
+          return typeof ctx.get === "function"
+            ? (ctx.get as (n: string, s?: boolean) => unknown)(name, strict)
+            : undefined;
+        },
+      };
+      loading = module.apply?.(child, config);
     }
     const fiber: FakePluginFiber = {
       async await() {

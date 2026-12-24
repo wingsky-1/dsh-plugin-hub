@@ -40,7 +40,7 @@ export interface StartAgentVisibilityArgs {
   readonly events: VisibilityEventsPort;
   /** 注册名中段是否属于本插件装载的官方实例；官方 mcp__ 名恒为 false。 */
   readonly isOwnedServerId: (id: string) => boolean;
-  /** 活注册面上的全部注册名（组合根现读 `faces.tools.schemas()`，本域不缓存）。 */
+  /** 活注册面上的全部注册名（组合根现读 `faces.tools.registered()` 自有账本，本域不缓存）。 */
   readonly registeredNames: () => readonly string[];
   readonly logger: LoggerPort;
 }
