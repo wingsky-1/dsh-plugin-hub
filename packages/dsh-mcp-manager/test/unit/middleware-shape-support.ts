@@ -44,6 +44,7 @@ import type {
   ToolExecutionResult,
   ToolExecutionToken,
   ToolRunContext,
+  ToolStep,
 } from "@deepseek-ai/dsh-tools";
 import type { ScheduledToolDispatch, ToolExecutionSource } from "@deepseek-ai/dsh-tools/pipeline";
 import type { ServerConfig } from "../../src/server/config/interface.ts";
@@ -92,7 +93,7 @@ export interface MiddlewareShapeSupport {
     agent?: unknown;
     callId: ToolExecutionInput["callId"];
     rootCallId?: ToolExecutionInput["rootCallId"];
-    parent?: ToolExecutionToken;
+    parent?: ToolExecutionInput["parent"];
   };
   trackMw(mw: McpMiddlewareType): McpMiddlewareType;
   seedRoot(root: string, entries: SeedCatalogMap): void;
@@ -542,7 +543,7 @@ export function createForwardingFixture(support: MiddlewareShapeSupport) {
       declares(definition: unknown) {
         return toolStepState.admitted && definition === outerDefinition;
       },
-    };
+    } as unknown as ToolStep;
     const deferredContexts: unknown[] = [];
     let concluded = 0;
     const runContext = {

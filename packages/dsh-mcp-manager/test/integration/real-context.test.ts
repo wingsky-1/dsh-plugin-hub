@@ -27,7 +27,11 @@ import {
   OFFICIAL_MCP_CLIENT_SPECIFIER,
   safeDisposeAll,
 } from "../../src/server/shared/interface.ts";
-import type { DomainSpec, HostFaces } from "../../src/server/shared/interface.ts";
+import type {
+  DomainSpec,
+  HostFaces,
+  OfficialPluginModule,
+} from "../../src/server/shared/interface.ts";
 import { fakeLoaderPort, pollUntil, tempDshHome } from "../helpers.ts";
 
 // ---------------------------------------------------------------- 编译期锁
@@ -504,7 +508,9 @@ describe("组合根：LoaderPort 的 mount（0.3 McpClientHost）", () => {
         }
       },
     };
-    const handle = faces.loader.mount(module, { serverName: "itest" });
+    const handle = faces.loader.mount(module as unknown as OfficialPluginModule, {
+      serverName: "itest",
+    });
     void handle.ready.then(() => {
       order.push("ready");
     });
@@ -554,7 +560,9 @@ describe("组合根：LoaderPort 的 mount（0.3 McpClientHost）", () => {
         }
       },
     };
-    const handle = faces.loader.mount(module, { serverName: "idseed" });
+    const handle = faces.loader.mount(module as unknown as OfficialPluginModule, {
+      serverName: "idseed",
+    });
     await handle.ready;
     expect(faces.tools.registered()).toEqual([
       { name: "mcp__idseed__ping", description: "ping", parameters: { type: "object" } },
@@ -599,7 +607,12 @@ describe("组合根：LoaderPort 的 mount 失败面与回收", () => {
       },
     });
 
-    const first = faces.loader.mount(module("itest:first", "first"), { serverName: "first" });
+    const first = faces.loader.mount(
+      module("itest:first", "first") as unknown as OfficialPluginModule,
+      {
+        serverName: "first",
+      },
+    );
     await first.ready;
     expect(first.disposed).toBe(false);
     await first.dispose();
@@ -607,7 +620,10 @@ describe("组合根：LoaderPort 的 mount 失败面与回收", () => {
     expect(released).toEqual(["first"]);
 
     // 这一笔刻意不走确定性链：只有 bindHost 里挂的兜底 effect 能回收它。
-    const second = faces.loader.mount(module("itest:second", "second"), { serverName: "second" });
+    const second = faces.loader.mount(
+      module("itest:second", "second") as unknown as OfficialPluginModule,
+      { serverName: "second" },
+    );
     await second.ready;
     await fiber.dispose();
     expect(second.disposed).toBe(true);

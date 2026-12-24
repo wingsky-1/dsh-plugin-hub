@@ -24,7 +24,7 @@ import {
 const fixture = unitShapeRoutesFixture();
 const setup = () => unitShapeSetupRoutes(fixture);
 
-function remoteAdmission(rejection: 401 | 403 | undefined = undefined) {
+function remoteAdmission(rejection: 401 | 403 | 503 | undefined = undefined) {
   return vi.fn(() => rejection);
 }
 

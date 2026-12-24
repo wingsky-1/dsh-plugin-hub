@@ -512,7 +512,7 @@ async function mountCapturingFacade(document: {
           };
         }
       },
-    },
+    } as unknown as OfficialPluginModule,
     { serverName: "itest" },
   );
   return {

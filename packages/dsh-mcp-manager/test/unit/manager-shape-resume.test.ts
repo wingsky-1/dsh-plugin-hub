@@ -271,7 +271,7 @@ function registerOfficialStatusBridge() {
       expect(fixture.manager.middleware!.statusOf("@global", "gs")).toBe("connected");
       await pollUntil("官方状态广播", () => broadcasts > 0);
 
-      current = { state: "failed", lastError: "boom" };
+      current = { state: "failed", reason: "gave-up", lastError: "boom" };
       listener?.(current);
       expect(entry.status).toBe("failed");
       expect(entry.error).toContain("boom");

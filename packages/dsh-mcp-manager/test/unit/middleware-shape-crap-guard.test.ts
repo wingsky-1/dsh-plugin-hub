@@ -231,7 +231,9 @@ function registerNestedPipelineCases() {
       },
     ]);
     expect(fixture.toolStep.declares(fixture.call)).toBe(true);
-    expect(fixture.toolStep.declares({ name: "mcp__id-py__echo" })).toBe(false);
+    expect(
+      fixture.toolStep.declares({ name: "mcp__id-py__echo" } as unknown as ToolDefinition),
+    ).toBe(false);
     expect(fixture.pipeline.stages).toEqual(["prepare", "dispatch", "complete"]);
     expect(out.content).toEqual([{ type: "text", text: "pipeline-result" }]);
     expect(fixture.mw.forwarding.has(fixture.TOKEN)).toBe(false);
