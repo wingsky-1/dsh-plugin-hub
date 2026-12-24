@@ -276,6 +276,30 @@ export const checks = [
 5. 收紧是常态：提高下限与任何 policy 改动同属受保护路径，和其它红线一样走 `approved` 标签（改动极小、可一眼读完）；降低下限由单调比较器直接判红，绕过需改受保护比较器且 diff 可见。
 6. 唯一受控例外是仓库红线流程本身：改 `.github/**`、`.dsh/skills/**`、`ci/**`、已发布导出面基线（`packages/*/export-surface.json`）等受保护路径须带维护者 `approved` 标签——这是审批规则，不是放行某条判据失败的通道。
 
+### 6.1 现有豁免的处置
+
+维护者补充约束：**项目不再进行大规模迭代**。因此处置优先级是：先删掉已经没有价值的规则/门禁，能用
+实测下限直接清零的不做代码重构，不新设「豁免台账」；不得不遗留的事实只允许以**质量报告**或
+**公开声明的测量面定义**存在，不能以「失败也放行」的开关存在。切换时按下面清单一次性处理：
+
+| 现状 | 规模 / 实测（2026-12-24） | 新体系承载 | 处置 |
+| --- | --- | --- | --- |
+| coverage `pending-project` | 4 项，覆盖 26 个客户端文件 | 全部文件纳入测量面；每质量单元下限 = 首次零豁免全量实测值 | 直接清零，不改产品代码；下限诚实下降，之后只升 |
+| ESLint shape 抑制（`max-lines` 49 / `max-lines-per-function` 56 / `maxDepth` 9） | 114/116 条，涉及 74 文件 | 这三条 shape 规则不再作为硬门禁；保留复杂度 10/15（当前 0 违规）与 0 warning | 直接清零：删 shape 规则（或只进报告），不保留 74 文件抑制 |
+| ESLint `no-unused-vars` 抑制 | 2 条，位于 `tools/lint/fixtures/lint-probe-fixture.ts` | 不在 lint 门禁保留抑制文件；夹具按结构类别处理或修掉 | 小整改（夹具，不是产品债），切换时一并清 |
+| CRAP 观察期 | `strict: false`，116 热点，`reviewBy 2026-11-08` 已过期 | CRAP 不作为门禁，也不进默认质量流程；从门禁体系退役（需要时本地临时跑） | 直接清零：删脚本与 `strict`/观察期开关，不再保留豁免 |
+| dir-imports 基线 + provider `--soft` | 三个包 quality 证据集合全为空；provider-usage 硬模式实测 exit 0 | 全包硬规则，无基线、无 `--soft` | 直接清零，无需改代码 |
+| export-faces 分类与 legacy | legacy 1 条（provider-usage 的 `HotReloadableAdapter`）；faces 58/4/40；alias 0 | 保留导出面快照 diff 作为 ABI 契约（基线迁 `packages/<pkg>/export-surface.json`）；不做分类门禁 | 直接清零：去掉 faces 分类门禁与 alias；若仍要分类，只做一次归面裁决，不设白名单 |
+| `gate-exemptions.json` / `export-entry-alias.json` | 0 条 | 删除台账与豁免通道 | 直接清零 |
+| release observe 前置 `skip_observe_check` | override 逃生口 | release 调用 quality 实测后发布，无 override | 直接清零 |
+| 变异下限与测量面 | 3 包 `threshold=60`，实测约 71–92；`dsh-verify-isolated` 整包未进变异面；4 个字面量算子整类排除；3 个 `.mjs` 适配器不参与变异 | 所有运行时源码单元（含 `shared`、`dsh-verify-isolated`）以首次全量实测值为下限；算子/文件排除作为公开的测量面定义写进 `policy.json` | 无需改代码；遗留项是公开的测量面定义，不是文件级豁免 |
+| `forbid-module-state-src` 扫描面 | 只扫 `dsh-mcp-manager`、`dsh-notifier`；扩到全部包实测 provider-usage 有 18 处模块级 `let`（16 处在 `src/client/index.tsx`，2 处在 `src/server/execute/runner.ts`） | **唯一真正的 scope 缺口**：规则定为全包只扫宿主端源码（`src/server/**` 与包入口宿主代码），入口状态收进缓存对象；client 遗留状态不设白名单，只作为质量报告计数 | 需一次小整改（`runner.ts` 2 个计数 `let` 收进缓存对象）；`client/index.tsx` 的 16 处遗留不做大重构，明确不在该规则范围内 |
+| 元治理登记表（threshold-registry、gate-wiring-exceptions、scope/face registry、collect-exemptions、散文段数校验等） | 多份数据/断言 | 单份 `policy.json` + 小比较器 + manifest/plan；无登记表与元门禁 | 直接删除 |
+
+结论：真正需要产品代码动作的只有 module-state 扩面后 `runner.ts` 的 2 个计数 `let`（以及 lint 夹具
+2 条抑制）；其余豁免全部通过「纳入测量面并把下限设为实测值」「删掉规则/门禁」「删除台账或
+override」清零。不需要任何大规模重构，也不引入新的豁免登记表。
+
 ## 7. 维护规则
 
 - 加/删门禁：改 `ci/manifest.mjs` 一行 + plan 测试一例；不需要改 workflow YAML。
@@ -300,7 +324,7 @@ export const checks = [
 已定决策（维护者已认可方向，本设计按以下默认值定稿）：
 
 - 两条道按时间分：PR 必过快线 + 质量棘轮/发布门；变异与覆盖率不进 PR。
-- 零豁免：单份 `ci/policy.json`、每个质量单元一个下限、无 per-file/pending/legacy/soft/override。
+- 零豁免：单份 `ci/policy.json`、每个质量单元一个下限、无 per-file/pending/legacy/soft/override；现有豁免按 §6.1 的一次性处置清单清零，不新设豁免台账。
 - 单份 manifest、单执行器；manifest 只含 PR/main 必过检查，质量测量项固定写在 `ci/quality.mjs`、阈值只在 policy；本地与 CI 同源；workflow 只做骨架。
 - 取消增量变异基线/孤立分支/overlay 与每日报告 issue；质量流程全量测量，可被发布复用。
 - 质量下限首次由实测值起步；只升不降；单靠一个小比较器守护；保护性规则见 §5.6 比较器表。
@@ -327,5 +351,6 @@ export const checks = [
 - `approved` 按 PR 级行为验证：新 push 后已有 `approved` 仍放行受保护路径；不带 `approved` 的受保护路径改动判红；补标签后触发重新评估并转绿。
 - 质量流程由夜间定时、手动 dispatch、release 调用三种入口都能跑，且 release 复用与独立运行同一套测量与判分。
 - 旧门禁体系按切换清单删除且无悬空引用；workflow 总行数与文件数在骨架量级；无新登记表/镜像断言测试。
+- 旧豁免按 §6.1 清零：仓库内不存在 coverage pending 名单、lint 抑制文件、CRAP `strict` 开关、dir-imports soft/基线、export-faces legacy、release `skip_observe_check`、空台账；module-state 扫描面与 2 处 `runner.ts` 计数整改落地。
 - 质量流程在干净面上产出报告；人为把某包下限抬高到实测之上时判红并留一条 issue；release dry-run 在该情形下不发布。
 - `docs/ci.md` 能让一个新人只读一页就说出四个时刻、三条命令、红与故障的区别。
