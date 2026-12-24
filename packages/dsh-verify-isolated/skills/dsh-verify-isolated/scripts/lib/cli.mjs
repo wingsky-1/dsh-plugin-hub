@@ -25,7 +25,7 @@ export function createUsage(targetDshVersion) {
   --                   之后为要挂载的本地插件路径（相对路径基于 cwd 绝对化；npm 包名 / git URL 原样透传）
   --help               显示本帮助
 
-环境要求：PATH 中存在 dsh 且 \`dsh --version\` 为 ${targetDshVersion}（找不到、读取失败或其它版本均拒绝）；Node >= 22（同 browser-driver）。
+环境要求：PATH 中存在 dsh 且 \`dsh --version\` 为 ${targetDshVersion}（找不到、读取失败或其它版本均拒绝）；Node ^24.22.3 || >=26.13.1（目标 DSH 0.3 运行前提，同 package.json engines；脚本与 browser-driver 自身仅用 Node >= 22 内置能力）。
 退出码：0 正常 / 1 启动或就绪失败（含 --probe-provider-usage 判失败）/ 2 参数错误 / 130 SIGINT / 143 SIGTERM。
 
 访问 URL：dsh web 的 GUI 带鉴权，裸端口只得到 401 文本页。脚本启动后打印带令牌的
