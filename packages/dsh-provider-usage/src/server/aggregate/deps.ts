@@ -2,7 +2,7 @@
  * dsh-provider-usage — server/aggregate 域依赖声明（#768 D8 注入面）。
  *
  * 本文件是纯类型面（无 import、无运行时代码）：转译后无可杀止变异体，
- * 变异面按 type-only 口径排除（见 mutation-topology.json）；
+ * 变异面按 type-only 口径排除（见 ci/policy.json 的 quality.mutation.exclude）；
  * 窄面形状（运行时零出口 + 可装配性）由
  * test/integration/aggregate/composition-root.test.ts 锁定。
  *

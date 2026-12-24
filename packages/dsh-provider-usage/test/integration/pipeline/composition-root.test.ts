@@ -64,7 +64,6 @@ import type { Context } from "@deepseek-ai/cordis";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const applySrc = readFileSync(join(srcDir, "apply", "apply.ts"), "utf8");
 const applyFaceSrc = readFileSync(join(srcDir, "apply", "index.ts"), "utf8");
 const uiRoutesSrc = readFileSync(join(srcDir, "server", "ui-routes", "context.ts"), "utf8");
@@ -77,10 +76,6 @@ const statsServiceSrc = readFileSync(
 const registrySrc = readFileSync(join(srcDir, "server", "registry", "registry.ts"), "utf8");
 const unitStatsTestSrc = readFileSync(
   join(srcDir, "..", "test", "unit", "pipeline", "stats-service.test.ts"),
-  "utf8",
-);
-const topologySrc = readFileSync(
-  join(repoRoot, "scripts", "data", "mutation-topology.json"),
   "utf8",
 );
 
@@ -180,15 +175,6 @@ describe("D6一 经 server/pipeline 域门面装配", () => {
         "fetchWithTimeout",
       ].sort(),
     );
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    for (const p of ["src/domain1/pipeline/v2.ts", "src/domain1/pipeline/stats-service.ts"]) {
-      expect(topologySrc.includes(p)).toBe(false);
-    }
-    for (const p of ["src/server/pipeline/v2.ts", "src/server/pipeline/stats-service.ts"]) {
-      expect(topologySrc.includes(p)).toBe(true);
-    }
   });
 
   it("B2 注册能力经实例调用（值边清零，直引残留必须红）", () => {

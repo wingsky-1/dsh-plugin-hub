@@ -58,7 +58,7 @@ const JS_SOURCES = ["**/*.js", "**/*.mjs", "**/*.cjs"];
 // 构建产物按**具体位置**排除（`packages/*/lib/**`）而不是写成 `**/lib/**`：后者会把
 // `scripts/lib/**`（15 文件 / 2600 余行门禁共享实现，是源码不是产物）一并吞掉，且吞得
 // 无声——那些文件不受复杂度门禁、不受 no-var、不受任何规则约束，命中数为 0 看起来像
-// 「很干净」。判据见 scripts/test/lint-toolchain.test.ts 的面完整性一测。
+// 「很干净」。lint 工具链的隔离由 tools/lint 包结构与评审把关。
 const IGNORES = [
   "**/node_modules/**",
   "packages/*/lib/**",
@@ -68,7 +68,7 @@ const IGNORES = [
   "**/*.d.mts",
   "**/*.d.cts",
   // shared/ 的 JS 是 **tsc 原地 emit 的构建产物**，与 .ts 源码同目录（#1028 起 shared 已
-  // TS 化，版本库里只允许有 .ts 源码，冻结守卫见 scripts/test/shared-ts-shape.test.ts）。
+  // TS 化，版本库里只允许有 .ts 源码）。
   // 忽略理由与上面 `packages/*/lib/**` 同源——重复检查一份 emit 产物，而不是消化源码存量：
   // 不加这三条时，`pnpm build` 之后 shared/*.js 会重新进入 lint 面并按形状规则判红
   // （实测 sse-hub.js 的 134 行），而同一份逻辑的 .ts 源码仍会被正常检查。
@@ -97,7 +97,7 @@ const complexityRules = {
  *
  * 存量实测 **0 命中**：量的是「全仓任一可 lint 文件」的**更宽面**（`lintFiles(["."])`，
  * 1013 个文件），比 `pnpm lint` 默认面的 941 个多出根级配置、各包随包的 skills 目录、
- * `vitest.stryker.d` 等约 72 个（默认面清单见 bin/lint.mjs 的 DEFAULT_PATTERNS）。方向保守：
+ * 旧派生配置目录等约 72 个（默认面清单见 bin/lint.mjs 的 DEFAULT_PATTERNS）。方向保守：
  * 更宽面 0 命中蕴含默认面 0 命中。据此按 #764 A5「只收实测零误报的 correctness 规则」零成本准入
  * （官方基线抑制机制已随 lint 工具链清理摘除）。
  *

@@ -3,7 +3,7 @@
  *
  * 白盒直连 src（经 server/data-routes 门面活装配 + 实现直引同一性）；无落盘
  * （围栏与桩内短路，mkdtemp 仅探针自证可用；路径禁令：本文件无家目录调用，
- * 走 dshHome 接缝检查由 gate:homedir 门禁覆盖）。离线：桩 StatsService/ctx
+ * 走 dshHome 接缝检查由 source-rules 的 no-direct-home 规则覆盖）。离线：桩 StatsService/ctx
  * 全内存，不起端口、不触 DSH_HOME、不读真实凭据。
  * 四维度 + 一验收：
  * - D10一 经 server/data-routes 域门面装配：六 handler + 两 create 只经

@@ -157,9 +157,8 @@ export interface ConsumerDeps {
 1. **先接缝，再抽函数**。热点常常不是「写得太绕」而是「不可达」：平台分支只有本机那条能跑到、
    失败路径没有注入面。这时给块加一个端口（`impl/<块>/deps.ts`）把进程事实收进去，让几条分支
    都可达——覆盖率与 CRAP 会一起降下来。只为数字拆函数，是把成本推给下一个读者。
-2. **口径分清**：`pnpm crap` 的阈值（`scripts/data/gauntlet.config.json`，覆盖满时 CRAP ≡ 圈复杂度）
-   与 `tools/lint` 的 ESLint `complexity` 棘轮值是**两件事**——后者是「只拦新增劣化」的全仓上限，
-   不是你的目标。验收必须用与门禁同源的规则量，并且**在 HEAD 版上把改前读数复现一遍**，
+2. **口径分清**：复杂度验收以 `tools/lint` 的 ESLint `complexity` 规则与 `ci/policy.json` 的
+   `quality.global.complexity` 阈值为准（`pnpm lint`）；旧的 CRAP 检查已退役。验收必须用与门禁同源的规则量，并且**在 HEAD 版上把改前读数复现一遍**，
    否则「从 23 降到 13」只是自述：
 
    ```sh

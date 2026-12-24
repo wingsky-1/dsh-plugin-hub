@@ -207,8 +207,8 @@ connection admission 已认证的请求才进入 405 方法判定。
 - 客户端集：[test/smoke-lib.ts](../../test/smoke-lib.ts) 的
   `assertClientProductContract` 与 `assertClientSourceContract`（复用
   `client-contract-lib.ts`，与门禁同源）对 `lib/client.js` 产物做执行断言；
-  [scripts/gate/verify-npm-layout.ts](../../scripts/gate/verify-npm-layout.ts)
-  对解包产物做同源断言（含带客户端面的包宿主入口须含 `ROUTES` 或路由字样）。
+  [ci/checks/package-artifacts.mjs](../../ci/checks/package-artifacts.mjs)
+  对导出目标与必交付产物做同源检查（客户端面断言仍由包测试与 smoke 覆盖）。
 
 ## 7. GUI 子集与 #769 边界（本片除外）
 
@@ -224,7 +224,7 @@ connection admission 已认证的请求才进入 405 方法判定。
 
 ## 8. 判据与门禁归属
 
-路由围栏无集中式判据矩阵（`pnpm contract` 的 config-matrix 段只覆盖配置面，
+路由围栏无集中式判据矩阵（旧 contract 的 config-matrix 段已随新 CI 退役，
 路由围栏不在其内）。现行判据分散在各包测试与产物门禁中：
 
 - H1：loopback Host/Origin/cross-site 非法，或非 loopback 官方 admission 返回
@@ -236,11 +236,10 @@ connection admission 已认证的请求才进入 405 方法判定。
 - C2：客户端 `load` 标识须等于完整包名；
 - C3：注入型客户端取值键须在宿主 `ROUTES` 内，镜像型客户端字面量须与宿主路径
   一致；一致性只靠各包 smoke 兜底，无统一集中门禁。
-- 执行点是各包 `vitest`（`e2e` 与 `unit` 项目）与 `verify-npm-layout`；本片
-  （纯文档新增）的归属是 `pnpm docs:check`，对应 [docs/GATE.md](../GATE.md)
-  改动类型矩阵中改文档的行。
-- 门禁语义的唯一出处是门禁代码与源码本身（`verify-npm-layout.ts`、
-  `client-contract-lib.ts`、`bundle-host.ts`、`host-utils.js`）；
+- 执行点是各包 `vitest`（`e2e` 与 `unit` 项目）与 `ci/checks/package-artifacts.mjs`；本片
+  （纯文档新增）由 `pnpm docs:check` 校验；CI 说明见 [docs/ci.md](../ci.md)。
+- 门禁语义的唯一出处是门禁代码与源码本身（`ci/checks/package-artifacts.mjs`、
+  `scripts/lib/client-contract-lib.ts`、`scripts/build/bundle-host.ts`、`shared/host-utils.ts`）；
   本文档是现状记录，语义分歧以它们为准。
 
 ## 9. 已知风险与缺口
@@ -274,7 +273,7 @@ connection admission 已认证的请求才进入 405 方法判定。
   搜 `guardLoopbackMethod` 覆盖各包 `src`、搜 `__DSH_ROUTES__` 覆盖各包 `src`
   与共享层及构建链、搜 `isLoopbackRequest` 覆盖各包 `src`。
 - 门禁语义的唯一出处是门禁代码与数据文件本身
-  （[scripts/gate/verify-npm-layout.ts](../../scripts/gate/verify-npm-layout.ts)、
+  （[ci/checks/package-artifacts.mjs](../../ci/checks/package-artifacts.mjs)、
   [scripts/lib/client-contract-lib.ts](../../scripts/lib/client-contract-lib.ts)、
   [scripts/build/bundle-host.ts](../../scripts/build/bundle-host.ts)、
   [shared/host-utils.js](../../shared/host-utils.ts)）；本文档是现状记录，

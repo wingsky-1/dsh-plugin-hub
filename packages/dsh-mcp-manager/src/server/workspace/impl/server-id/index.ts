@@ -16,7 +16,7 @@
  * 不落盘、不进任何持久化键——正因如此，id 可以随时重生成而不牵动用户配置与 last-good 缓存。
  *
  * 生成器经工厂入参注入：测试要能造确定性 id，也要能造出可控的冲突序列。映射与已占用面都是**实例
- * 字段**——模块级可变计数器被 gate:module-state 明禁，且模块级表会让同进程的两次装配共享状态。
+ * 字段**——模块级可变计数器被 no-host-module-state 规则明禁，且模块级表会让同进程的两次装配共享状态。
  */
 import { randomBytes } from "node:crypto";
 import { SERVER_NAME_PATTERN } from "../../../shared/interface.ts";

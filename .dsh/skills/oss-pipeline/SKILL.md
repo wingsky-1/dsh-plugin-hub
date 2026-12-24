@@ -10,16 +10,15 @@ description: >
 
 # oss-pipeline — loop engine 主循环
 
-> 本仓完成定义以根 [AGENTS.md 门禁矩阵](../../../AGENTS.md) 为**单一事实源**：本地按**改动归属层**跑
-> `pnpm gate:pr` 全绿（改构建链 / 包结构 / 发版面时按该矩阵升级为 `pnpm gate:full`）
-> + **有命中变异切片时** PR 上 `mutation-gate` / `mutation-verdict` 达标（`hasMutations=false` 时该段为
-> skipped 属正常）+ issue 验收标准全部满足。
-> 分支保护的 required check 只有 `Build / Contract / Smoke / Pack` 一个，但它是**聚合闸**
-> （`ci.yml` 的 needs 已并入 build-test / coverage / mutation-gate / mutation-verdict，并有 fail-closed 断言）
+> 本仓完成定义以根 [AGENTS.md 门禁](../../../AGENTS.md) 与 [docs/ci.md](../../../docs/ci.md) 为**单一事实源**：
+> 开 PR 前本地跑 `pnpm check:pr` 全绿（以 `origin/main` 为基模拟 CI PR 计划），收尾/发版前跑
+> `pnpm check:all`；PR 必过快线不跑覆盖率/变异（质量流程独立棘轮，不堵 PR），
+> 另需 issue 验收标准全部满足。
+> 分支保护的 required check 是聚合闸 `CI Gate`（`ci.yml` 的 gate job，needs: plan / package / static）
 > ——它绿只说明这条链没红，**不等于完成定义满足**。
-> CI 落点三维度与旧称映射见 [references/gate-reading.md](references/gate-reading.md)；完成定义不读作「CI 已验全仓 test」（见根 AGENTS.md 门禁矩阵）。
+> CI 落点与不同时刻见 [references/gate-reading.md](references/gate-reading.md)。
 > 前置条件（维护者一次性配置）：zone 系与 loop 系 label 已建、分支保护对 main 至少要求聚合闸
-> `Build / Contract / Smoke / Pack`；该闸未配齐前 `--auto` 只受 CI 状态约束，**此时「CI 绿」更不足以判定完成**。
+> `CI Gate`；该闸未配齐前 `--auto` 只受 CI 状态约束，**此时「CI 绿」更不足以判定完成**。
 
 ## 核心思想（loop engine 六原则）
 
@@ -118,11 +117,11 @@ CI 日志 / diff / 测试全文只在 subagent 上下文出现，禁止进入主
 
 **准入四条件**（全部满足）：① issue 带 zone/auto；② 认领前主控预估 diff <30 行
 （仅作路由参考）；③ 改动仅限 docs/、test/ 与 scripts/ 中低风险子目录，
-**显式排除 scripts/build、scripts/release、scripts/gate**（排除清单随红线清单演进
+**显式排除 scripts/build、scripts/release、ci/**（排除清单随红线清单演进
 同步维护）及一切包 src 运行时代码；④ issue 已存在可断言的验收标准清单，无则仍须
 委派 spec-writer 补写（可为单条目精简版）。
 
-**压缩流程**：原子认领① → 实现+自断言 → 主控独立复核全部验收条目 → 本地 `pnpm gate:pr`（按归属层）全绿 →
+**压缩流程**：原子认领① → 实现+自断言 → 主控独立复核全部验收条目 → 本地 `pnpm check:pr` 全绿 →
 merge --auto --squash → 清理。保留 loop/building 单标签便于在途识别。
 
 **边界处置**：实现后以实测 diff 为准——≥30 行或触及排除范围即退出快速道转完整
@@ -133,7 +132,7 @@ merge --auto --squash → 清理。保留 loop/building 单标签便于在途识
 
 **中断恢复**：快速道任务中途挂掉即弃置重做，不续跑（体量小，重做成本低于视图重建）。
 
-**不可压缩项**：原子认领读回、写后读回、关闭语义三态、本地门禁按归属层全绿（`gate:pr`，发版面 `gate:full`）。
+**不可压缩项**：原子认领读回、写后读回、关闭语义三态、本地门禁全绿（`check:pr`；发版前 `check:all`）。
 
 ## 实施段状态机
 
@@ -179,7 +178,7 @@ merge --auto --squash → 清理。保留 loop/building 单标签便于在途识
 ⑥ **收敛环（分类计圈）**：入环先打 `loop/review`、查合并状态
    `gh pr view --json mergeStateStatus`：
    - `CONFLICTING`/`DIRTY` → 立即转冲突处理：rebase origin/main → 解决冲突 →
-     本地按归属层重跑门禁（`pnpm gate:pr`，发版面 `gate:full`）→ `push --force-with-lease`；GitHub 报 CONFLICTING 但本地
+     本地重跑门禁（`pnpm check:pr`；发版前 `pnpm check:all`）→ `push --force-with-lease`；GitHub 报 CONFLICTING 但本地
      `git merge-tree` 无冲突 → 空提交触发远端重算；
    - `BEHIND` → 先 update-branch 再等新 CI；
    - `CLEAN` 才挂后台 job `gh pr checks --watch`；checks 缺失先复核 mergeState，
@@ -262,7 +261,7 @@ merge --auto --squash → 清理。保留 loop/building 单标签便于在途识
 
 ## 铁律
 
-1. 完成定义 = 文件开头定义框（`pnpm gate:pr` 全绿 + PR 变异切片达标）+ issue 验收标准全部满足（judge 逐条断言通过；
+1. 完成定义 = 文件开头定义框（`pnpm check:pr` 全绿）+ issue 验收标准全部满足（judge 逐条断言通过；
    [量级] 条目按 agents/spec-writer.md「条目分级」的漂移留痕规则视为满足），无例外
 2. 交接凭据 = 工具输出指标 + artifact 链接，不接受自然语言自评
 3. 第 0 圈计划门未获「按此执行」前，禁止任何远端写操作；
@@ -281,5 +280,5 @@ merge --auto --squash → 清理。保留 loop/building 单标签便于在途识
 
 定义：release 分支 rebase 完成至推 tag 之间为 main 冻结期——冻结窗口内禁止任何
 新 PR 合入 main。操作指引：冻结开始前已合入 main 但尚未进入 release 分支的改动，
-统一改基到 tag 之后（`git rebase --onto <tag> <旧基>`）并重跑 `pnpm gate:full`（发版面按 AGENTS.md 归属层走全仓口径）后再走
+统一改基到 tag 之后（`git rebase --onto <tag> <旧基>`）并重跑 `pnpm check:all`（发版前全仓口径）后再走
 merge 流程，保证 main 与发布物内容一致。

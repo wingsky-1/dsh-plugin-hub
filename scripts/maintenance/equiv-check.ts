@@ -29,11 +29,10 @@
  *
  * **具体披露（本仓自带的示例表）**：仓内 #839 那份差异登记表共 281 条，其中 **68 条（24.2%）
  * 是负向 delta**——同一记号的计数**下降**，成因是去重收敛与消息参数化，如
- * `scripts/gate/local-gate.mjs` 的 `str:"--filter"` 7→4、
+ * 旧门禁脚本的 `str:"--filter"` 7→4、
  * `scripts/lib/config-matrix-lib.ts` 的 `num:12` 2→1。§4.1 对「结构回声」给的是计数 **+N**
  * 的字面定义，**这 68 条按该定义不属该类**——该表因此构成对 §4.1 允许类别的一次**放宽**。
- * 本工具不校验此类，**该放宽是否可接受由评审环节判断，不由工具判断**。逐条清单见
- * `scripts/test/equiv-check.test.ts` 的 `PR839_REGISTRY`，其文件头有同样披露与计数。
+ * 本工具不校验此类，**该放宽是否可接受由评审环节判断，不由工具判断**。
  *
  * **看不见的三类改法**（均经实测，不是推演）：
  *   a 控制流：分支顺序对调、条件取反、状态少复位一次——只要没有增删上述记号，一律报 0
@@ -51,7 +50,7 @@
  *   node scripts/maintenance/equiv-check.ts --base <ref> --head <ref> [选项]
  *   node scripts/maintenance/equiv-check.ts --base origin/main --head HEAD
  *   node scripts/maintenance/equiv-check.ts --base 8447025d --head df68b9b1 --json
- *   node scripts/maintenance/equiv-check.ts --base A --head B --path scripts/gate/local-gate.mjs
+ *   node scripts/maintenance/equiv-check.ts --base A --head B --path scripts/maintenance/equiv-check.ts
  *
  * 退出码：0 = 比对完成且无未登记差异；1 = 存在未登记差异（判红可信）；
  *         2 = 环境或输入错误（ref 不存在、文件读不到、解析失败、登记表本身坏了）。

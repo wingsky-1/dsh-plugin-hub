@@ -6,8 +6,7 @@
  * 无 destroyed / writableEnded 回读，helpers 的有；fakeCtx 的 effect 记录 label），故不并入
  * helpers——helpers 由中央单一登记人维护，本模块只服务 e2e smoke 拆分会出的各文件。
  *
- * 归属：support（mutation-topology 的 supportFiles 语义），**不入任何测试层、不计 --min、
- * 不进变异面**。hook 一律由消费文件自行注册（catalogTempDirs 的回收由各文件的 afterAll 将
+ * 归属：support 文件，**不入任何测试层、不计 --min、不进变异面**。hook 一律由消费文件自行注册（catalogTempDirs 的回收由各文件的 afterAll 将
  * 该文件自己的账本传给 releaseCatalogTempDirs()），本模块顶层不注册 hook。
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";

@@ -26,7 +26,7 @@
 // 官方类型在编译期擦除，产物不解析该包。#1028 起 shared/ 全量 TS 化（此前是
 // js + d.ts 双写，由 tsc rootDir 硬约束逼出），版本库里只允许 .ts 源码，
 // .js / .d.ts 是 tsc 原地 emit 的构建产物（已 gitignore，形状由
-// scripts/test/shared-ts-shape.test.ts 冻结守卫）。
+// 版本库只允许 .ts 源码）。
 
 import type {
   SettingsDescriptor,

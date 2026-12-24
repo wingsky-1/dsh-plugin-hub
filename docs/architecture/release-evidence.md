@@ -15,7 +15,8 @@
 >
 > 语义分歧以门禁代码与源码为准，本文档只是规格记录。
 >
-> 快速上手见各包 README；门禁分层与归属见 [docs/GATE.md](../GATE.md)；
+> 快速上手见各包 README；门禁与 CI 说明见 [docs/ci.md](../ci.md)；本页是旧发布证据设计记录，
+> 其中旧 observe 前置与基线陈旧脚本已随 CI 重建退役，当前发布门先调用 Quality 流程。
 > 架构总览见同目录 [README.md](README.md)。本文只记录发布证据束的模式与判定，
 > 不重复采集实现与包内配置的内容（配置面见 [pkg-config-behavior.md](pkg-config-behavior.md)）。
 
@@ -137,16 +138,14 @@ SHA256SUMS 类取校验和行原文（各 E 项的具体形态见第 3 节）。
 | E7、E8 | W1.3：collect-tgz-evidence.mjs（SHA_FILENAME、LOG_FILENAME）加 Collect release evidence 步骤；包集合与 Publish to npm 步骤同源（publish-if-missing.ts，见 [publish-if-missing.ts](../../scripts/release/publish-if-missing.ts)） | 发布产物的哈希存证面 |
 | 无 E 项对应 | W1.6：Aggregate check 加 Docs check（聚合一致性加文档门） | 只属 G 面，不产出证据文件 |
 | G5 | release.yml 的 Require release notes 步骤（人工 notes 路径约定 docs/release-notes 下按 tag 命名） | 发布门，见第 6 节 |
-| 台账位置 | [gate-wiring-exceptions.json](../../scripts/data/gate-wiring-exceptions.json)：stepEnvs（observe-precheck 落盘旗逐字登记）、priorRunSteps（G5 步骤摘要）、jobFaces（两 job 摘要） | S2 的接线登记面；#902 同批次的 gauntlet 正式锚回填不属证据束，不在本片对应面内 |
+| 台账位置 | 旧接线台账（已随新 CI 删除）：stepEnvs、priorRunSteps、jobFaces | S2 的历史接线登记面；#902 同批次的正式锚回填不属证据束，不在本片对应面内 |
 
 符号出处说明（分歧时以代码为准）：
 
-- 本分支现存、可相对链接的事实源：[release.yml](../../.github/workflows/release.yml)、
-  [observe-precheck.mjs](../../scripts/release/observe-precheck.mjs)、
+- 可相对链接的事实源：[release.yml](../../.github/workflows/release.yml)、
   [verify-version.ts](../../scripts/release/verify-version.ts)、
-  [baseline-staleness.mjs](../../scripts/release/baseline-staleness.mjs)、
-  [接线台账](../../scripts/data/gate-wiring-exceptions.json)、
-  [scripts README](../../scripts/README.md)。
+  [collect-tgz-evidence.mjs](../../scripts/release/collect-tgz-evidence.mjs)、
+  [scripts README](../../scripts/README.md)；旧 observe 前置与基线陈旧脚本（已删除）仅作历史符号名引用。
 - #902 新增、不在本分支基线内的符号只作符号名引用：collect-tgz-evidence.mjs
   （SHA_FILENAME、LOG_FILENAME、renderShaLines、listPublishSet、parseArgs）、
   pack-check.ts 与 verify-npm-layout.ts 的 --log-file 落盘面、

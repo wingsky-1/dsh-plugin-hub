@@ -6,7 +6,7 @@
  * 新增公共符号时两处同步加名（漂移即门禁红）。
  *
  * 导出面收窄（#875 M2b 批次 2）：本入口从 64 条收到 41 条，撤出 23 条能力内部
- * 形状。判据与逐条证据见 scripts/data/dsh-provider-usage-export-faces.json 的
+ * 形状。导出面基线见 packages/dsh-provider-usage/export-surface.json 与
  * 规则段（(b)/(d) 三支）；撤出前已穷举包外消费方——全仓无任何代码 import 本包
  * （dsh-mcp-manager 的 FloatBreakpoint/ViewportPoint/RectLike 是它自己
  * src/shared/placement-math.ts:60/71/101 的独立副本，sseData 取自仓级

@@ -1,11 +1,8 @@
 /**
  * dsh-mcp-manager — unit：McpStatsCollector 全形态 + 配置域接线。
  *
- * 本文件原为 node:test 零执行孤儿（call-stats.test.ts 不在 smoke import、
- * 不在任何 stryker testFiles、不在 mutation-topology.json——B2 未被发现的直接
- * 原因之一）。issue #664 阶段 1 改造为与其余 unit 一致的形态，并登记进
- * mutation-topology testFiles（#690 S2 起 smoke import 聚合已移除，单份断言服务
- * 包内 runner 与 stryker vitest-runner）。
+ * 本文件原为 node:test 零执行孤儿；issue #664 阶段 1 改造为与其余 unit 一致的形态，
+ * 现由包内 vitest runner 与质量变异分片收集（分片由 ci/quality.mjs 从源码目录派生）。
  *
  * 覆盖：
  * - 默认关闭：完全无 I/O、零写盘、快照零服务器

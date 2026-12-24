@@ -6,9 +6,8 @@
  * ——给 `NotifierService` 加一个方法、改一个字段类型，快照不会红。类型体因此由本文件的锚兜住：
  * 逐个 `Equal` / `Same<T, 独立字面量>`，成员增删与类型漂移即 tsc 红。本文件的编译期锚共 **6 条**。
  *
- * 判据在编译期：本文件由 `test/tsconfig.json`（noEmit）经
- * `scripts/test/service-contract-wiring.test.ts` 的真实 `tsc -p` 编译；Node 直跑（type stripping）
- * 会擦掉类型断言，故下面的运行时断言只是「用例没被绕开」的护栏，不构成判据。
+ * 判据在编译期：本文件由 `test/tsconfig.json`（noEmit）经包测试/typecheck 的
+ * 真实 `tsc -p` 编译；Node 直跑（type stripping）会擦掉类型断言，故下面的运行时断言只是「用例没被绕开」的护栏，不构成判据。
  *
  * 写死期望值的纪律：期望值必须是**独立字面量**。用 `T["m"]` 自引用、或 import 包内未导出的类型当
  * 期望值，会让锚与被测类型同步漂移、退化成恒真。

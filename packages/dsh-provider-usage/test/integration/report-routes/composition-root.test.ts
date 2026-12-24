@@ -3,7 +3,7 @@
  *
  * 白盒直连 src（经 server/report-routes 门面活装配 + 实现直引同一性）；落盘一律进
  * mkdtemp 隔离目录（产物零污染；路径禁令：本文件无家目录调用，走 dshHome 接缝检查由
- * gate:homedir 门禁覆盖）。离线：桩队列/配置服务/ctx 全内存，不起端口、不触 DSH_HOME、
+ * source-rules 的 no-direct-home 规则覆盖）。离线：桩队列/配置服务/ctx 全内存，不起端口、不触 DSH_HOME、
  * 不读真实凭据。
  * 四维度 + 一验收：
  * - D11一 经 server/report-routes 域门面装配：六 handler + create + 三白名单只经

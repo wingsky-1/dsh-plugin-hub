@@ -9,7 +9,7 @@
  * 客户端渲染面），表间没有任何程序化同一性保证——新增配置键漏改一表即不一致。
  * 本模块从**源码 AST** 提取各表键集并做一致性断言（不 import 包 src、不依赖 lib/
  * 产物）。lan-proxy 的 L1/L2 矩阵随该包 #1159 退役删包一并移除（见
- * config-matrix-gate.ts 文件头）。
+ * 旧配置矩阵门禁已随新 CI 退役，本文件仅保留 parseTs 供维护工具复用）。
  *
  * 提取管线（P1-1 裁决，弃纯正则）：
  *   1. esbuild.transformSync(src, { loader: 'ts' })（仓库既有 devDep）——TS →

@@ -75,7 +75,7 @@
 
       <g id="ta-gate">
         <rect x="40" y="440" width="340" height="92" rx="8" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1.6"/>
-        <text x="210" y="476" fill="#2d3142" font-size="20" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">gate:pr</text>
+        <text x="210" y="476" fill="#2d3142" font-size="20" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">check:pr</text>
         <text x="210" y="502" fill="#4f5d75" font-size="14" font-family="'Geist', sans-serif" text-anchor="middle">结构门禁 · 阈值以脚本为准</text>
       </g>
       <g id="ta-todo">

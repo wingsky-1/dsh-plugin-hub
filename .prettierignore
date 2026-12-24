@@ -2,7 +2,7 @@
 node_modules/
 # 只排构建产物本身，不要写成 `**/lib/`：那条会把同名源码目录一并吞掉
 # （scripts/lib/** 与 dsh-verify-isolated 的 skills/**/scripts/lib/** 都是手写源码，
-# 实测曾整目录逃出格式化面，导致同一目录里 gate 脚本被格式化、lib 却没被格式化）。
+# 实测曾整目录逃出格式化面，导致同一目录里脚本被格式化、lib 却没被格式化）。
 packages/*/lib/
 coverage/
 **/dist/
@@ -14,47 +14,23 @@ coverage/
 # 锁文件由 pnpm 写入，格式化它会与 pnpm 的写入格式互相打架
 pnpm-lock.yaml
 
-# stryker 派生配置：两份都入库，但形态由 scripts/gate/gen-stryker-conf.mjs 定义，
-# 且 pnpm stryker:check 对生成内容做逐字节比对——格式化它们会让该门禁恒红，
-# 而重新生成又会把 Prettier 的排版顶回去，两者只能有一个说了算，这里让给生成器。
-stryker.conf.d/
-vitest.stryker.d/
-
-# 导出面快照基线：同样是「脚本生成 + 门禁逐字节比对」的形态，同因同上。
-# scripts/gate/export-surface-snapshot.mjs 用 JSON.stringify(_, null, 2) 写出，
-# 不带 printWidth 概念，而 Prettier 会把偏长的单元素数组展开成多行——两者对同一份
-# 数据给出不同排版（#826 给 dsh-lan-proxy 冻结基线时命中：50 个符号里有单元素长声明块数组）。
-# 用 glob 而不是逐包一条：文件名已由 export-surface-snapshot.mjs 的
-# <pkg>-export-surface.json 约定固定，逐条列举只会随扩面腐烂（本仓已接入 3 个包）。
-# 让给生成器：格式化它只会让下一次 --snapshot 把排版顶回去。
-scripts/data/*-export-surface.json
-# 新 CI 导出面基线由 ci/checks/export-surface.mjs --snapshot 以 JSON.stringify(_, null, 2) + "\n" 写出，
-# 同属生成器 JSON 形态：格式化会与下一次 --snapshot 互相顶掉。
+# 导出面快照基线由 `node ci/checks/export-surface.mjs --snapshot` 以
+# JSON.stringify(_, null, 2) + "\n" 写出，不带 printWidth 概念；Prettier 会把偏长的
+# 单元素数组展开成多行，与下一次 --snapshot 互相顶掉。让给生成器。
 packages/*/export-surface.json
 
-# ── 文档面：不格式化（#733 计划项 3.5，维护者裁决）────────────────────────────
+# ── 文档面：不格式化 ─────────────────────────────────────────────────────────
 # 理由：Prettier 会按 printWidth 重排散文换行，docs/ 与各 README 是手写排版；
-# 格式化它们产生数百行纯排版 diff（实测 49 + 3 个文件），没有判定价值却会掩盖真实改动。
+# 格式化它们产生数百行纯排版 diff，没有判定价值却会掩盖真实改动。
 docs/
 *.md
 .dsh/
-# .github/ 下是 workflow 与 PR 模板：workflow 的形态被 scripts/test/workflow-assert.test.ts
-# 按**文本**断言（步骤名 / run 命令 / 12 空格缩进定位），格式化会把这些断言变成形态判据，
-# 与 #733 原则 ③（判据与形态解耦）相抵；要格式化得先把那些断言改成语义断言。
+# .github/ 下是 workflow 与 PR 模板：workflow 是手写骨架 + PR 模板排版，
+# 格式化只会制造纯排版 diff。
 .github/
 
-# ── 生成器写的机器数据：形态归生成器（同 stryker 派生配置的理由）──────────────
-# 下面这些文件由 --write-baseline / --snapshot / mutation-ledger 以 `JSON.stringify(v, null, 2)`
-# 写回，判据读的是解析后的结构，不依赖排版；格式化它们只会让下一次重生成与 Prettier 打架。
-# 导出面基线不在此列：由上面的 scripts/data/*-export-surface.json 一条 glob 覆盖。
-scripts/data/dir-imports-baseline.json
-scripts/data/mutation-segment-ledger.json
-# 存量抑制基线由 ESLint CLI（--suppress-all / --prune-suppressions）以
-# json-stable-stringify 写回：实测与 Prettier 只差一个结尾换行，但每次 prune 都会把换行顶掉，
-# 于是 format:check 在每次收缩基线后恒红——与上面三个数据文件同型，形态归生成器。
-eslint-suppressions.json
-# 聚合 patch 由 scripts/gate/aggregate.ts 生成，且 `--check` 对生成内容做**逐字节**比对
-# （aggregate.ts:102 `readFileSync(PATCH_PATH)`）——格式化它 = 该门禁恒红。
-# 各独立包的 cordis.patch.yml 是手写的，仍在格式化面内（它们的内容会被逐字拼进聚合文件，
-# 故重新生成聚合 patch 是格式化后的必要动作）。
+# ── 生成器写的机器数据：形态归生成器 ──────────────────────────────────────
+# 聚合 patch 由 ci/checks/aggregate.mjs 生成，且 `--check` 对生成内容做**逐字节**比对
+# ——格式化它 = 该门禁恒红。各独立包的 cordis.patch.yml 是手写的，仍在格式化面内
+# （它们的内容会被逐字拼进聚合文件，故重新生成聚合 patch 是格式化后的必要动作）。
 packages/dsh-plugins-all/cordis.patch.yml

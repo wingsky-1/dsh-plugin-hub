@@ -9,7 +9,7 @@
  * 出口都由连接层在调用点构造递入——它们是连接的宿主面事实（`host.ctx.tools.schemas()` /
  * `host.catalogCachePath(root)` / `host.logger.warn`），本域只按值使用，不持有、不推导。
  *
- * 状态收进类实例字段而不是模块级 let：`gate:module-state` 明禁模块级可变状态（I9）。形态照
+ * 状态收进类实例字段而不是模块级 let：source-rules 的 no-host-module-state 禁止宿主端模块级可变状态。形态照
  * `catalog/impl/service` 的 CatalogPorts。
  */
 import { randomBytes } from "node:crypto";

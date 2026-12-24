@@ -4,8 +4,8 @@
  * 守的事实（每条一句话）：把 tStatus 的已知/未知两支对调（`!== undefined` 改成
  * `=== undefined`）、或把未知状态的回落值从原始 key 改成空串，必须红。
  *
- * 为什么单列一个文件：本条对应 coverage.config.json 里 i18n.ts 那一条 pending-project
- * 豁免，删除条件是「水位达标 + 进入 mutation-topology 某段 mutate」。判据与被测文件
+ * 为什么单列一个文件：本条对应 i18n.ts 的直接判据（纳入 `ci/policy.json` 的覆盖率与质量
+ * 测量面）。判据与被测文件
  * 一一对应、逐条独立可回退（不要把别的文件的断言混进来，否则回退本条会牵连它们）。
  *
  * 假件说明（testing SKILL §3）：locale 是手写活绑定假件，只覆盖本文件断言用到的那几个

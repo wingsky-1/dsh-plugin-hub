@@ -3,13 +3,13 @@
  *
  * 白盒直连 src（经 server/ui-routes 门面活装配 + 实现直引同一性）；落盘一律进
  * mkdtemp 隔离目录（产物零污染；路径禁令：本文件无家目录调用，走 dshHome 接缝检查由
- * gate:homedir 门禁覆盖）。离线：桩服务/趋势/ctx 全内存，不起端口、不触 DSH_HOME、
+ * ci/checks/source-rules.mjs 的 no-direct-home 规则覆盖）。离线：桩服务/趋势/ctx 全内存，不起端口、不触 DSH_HOME、
  * 不读真实凭据。
  * 四维度：
  * - D12一 经 server/ui-routes 域门面装配：一域四块（health/trend/ui-config/events）
  *   + 跨块装配形状（context）只经 server/ui-routes/interface.ts，不走旧
  *   domain2/routes 入口；apply/apply.ts 的路由消费收口新门面；旧 domain2 面已删除
- *   （#768 D13 删空锚点：dir-imports 基线 + gate-exemptions 台账 +
+ *   （#768 D13 删空锚点：旧目录导入基线/豁免台账已随新 CI 删除，
  *   本文件 D12一存在性断言已同步更新）；门面禁整文件 re-export；
  *   创建面不进包导出面。
  * - D12二 广播窄面 + 实例经参数传递：context 广播字段为 deps.ts 窄口

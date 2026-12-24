@@ -198,7 +198,7 @@ provider-usage 经 `ctx.webServer.register`（`src/apply/apply.ts`）；notifier
 | 8 | 缺口 G3（slot 协议） | `plugins.row.config` 的 canonical row id / bundle key 与 `settings.section` 的 label thunk 语义由当前实现和客户端产物断言；其它 runtime 不在本清单支持范围 |
 | 9 | 缺口 G4（DOM 锚） | 11 条选择器均为宿主 DOM 私有约定，无版本锚；派生只能列出当前在用 |
 | 10 | 缺口 G5（类型版本锚） | **已落地部分**：settings / llm / sessions / webServer / agents / configForms / slots / locale 八条服务面已按表 8 锚到官方 catalog 类型（settings 经 shared 的 `HostSettings*` 锚、notifier / provider-usage 消费；llm / agents 由 provider-usage / mcp-manager 锚定）；**仍缺**：credentials / attachments / loader / sessionProjections 无对应官方 catalog 类型包（表 8 豁免），且锚只覆盖本仓实际消费的最小面——未消费的方法/字段上游改名仍不可见。历史破坏点（`Session.fromRestore` 第 5 参、`EpochHeader.system` 删除）仍只活在存档文档里 |
-| 11 | 验证状态 | 目标 catalog 为 `0.2.2-rc.5` / Cordis `4.1.0`。verify-isolated 工具测试 385/385 通过；2026-11-18 本地全仓 `gate:pr` 41/41 通过（`aggregate:check` 与 `verify:npmlayout` 同步 exit 0）。真实独立 browser smoke 曾运行，但进程以操作者中断的 exit 130 结束，不形成 terminal PASS，固定树 QA 仍须重跑；native LAN Peer 生命周期和逐插件隔离宿主验收仍为 `NOT-RUN`。旧 DSH 证据不构成当前 rc.5 通过依据。 |
+| 11 | 验证状态 | 目标 catalog 为 `0.2.2-rc.5` / Cordis `4.1.0`。verify-isolated 工具测试 385/385 通过；2026-11-18 旧门禁记录已随新 CI 归档（当前全仓入口 `pnpm check:all`）。真实独立 browser smoke 曾运行，但进程以操作者中断的 exit 130 结束，不形成 terminal PASS，固定树 QA 仍须重跑；native LAN Peer 生命周期和逐插件隔离宿主验收仍为 `NOT-RUN`。旧 DSH 证据不构成当前 rc.5 通过依据。 |
 
 <a id="hc-t8"></a>
 ## 表 8 宿主服务面类型锚与豁免

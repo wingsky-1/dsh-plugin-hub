@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * aggregate — dsh-plugins-all cordis.patch.yml generator/checker for the ci
- * ratchet local checks (adapted from scripts/gate/aggregate.ts).
+ * ratchet local checks.
  *
  * Semantics:
  *   - Aggregate cordis.patch.yml is the concatenation of each active child

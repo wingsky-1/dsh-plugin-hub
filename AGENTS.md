@@ -72,8 +72,8 @@ Git Worktrees 能力：`create_worktree` 新建或 `working_directory({ cd: ... 
   PR 关联（流程见 [CONTRIBUTING.md](CONTRIBUTING.md)、[ISSUE-WORKFLOW.md](docs/ISSUE-WORKFLOW.md)）。
   用户直接指派的任务直接做，按上「硬约束」约束，不强制补建 issue。
 - **红线须先评审**：公共 API 行为变更、新增第三方依赖、[`.github/`](.github/) 下 workflow 与分支保护、
-  发版、[`.dsh/skills/**`](.dsh/skills/) skill 规程变更、红线判据本体（[`scripts/gate/red-line-approval.mjs`](scripts/gate/red-line-approval.mjs) 单文件）
-  及**已发布导出面基线**（`scripts/data/*-export-surface.json`；#875：公共 API 行为变更红线的机器执法点，收窄已发布 ABI 须经此留 `approved`）——先在**原 issue 内**起草方案评论、打 `needs-proposal-review`，获维护者 `approved`
+  发版、[`.dsh/skills/**`](.dsh/skills/) skill 规程变更、红线判据本体（[`ci/policy-compare.mjs`](ci/policy-compare.mjs) 与 [`ci/policy.json`](ci/policy.json) 的 `protectedPaths`）
+  及**已发布导出面基线**（`packages/*/export-surface.json`；公共 API 行为变更红线的机器执法点，收窄已发布 ABI 须经此留 `approved`）——先在**原 issue 内**起草方案评论、打 `needs-proposal-review`，获维护者 `approved`
   后再动手（不单开决策 issue；用户直接指派且本 PR 正文含完整提案时，PR 正文即提案载体，仍须 `approved` 标签）。待评审期间（`needs-proposal-review` 未摘除前）分支仅做只读检查与验证，不提交实现改动。
 - **分支 + PR + squash merge**，CI 全绿后合并；提交信息用 Conventional Commits
   （`type(scope): subject`；type 见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
@@ -81,26 +81,26 @@ Git Worktrees 能力：`create_worktree` 新建或 `working_directory({ cd: ... 
   [agents/_protocol.md](agents/_protocol.md) 的凭据规范（结论 + 改动文件绝对路径 +
   实际命令与 exit code）；遇阻塞停下并在返回值写明原因，由主控决定升级。
 
-## 门禁（分层：快线 / 最小集 / 收尾全量）
+## 门禁
 
-首次贡献先读 CONTRIBUTING 开发流程 + DEVELOPMENT §0，需要才看 [docs/GATE.md](docs/GATE.md) §2 归属矩阵中属于你的那一行。
+一页说明见 [docs/ci.md](docs/ci.md)（四个时刻、命令、清单与策略、退出码三态与质量报告）。
+首次贡献先读 CONTRIBUTING 开发流程 + DEVELOPMENT §0。
 
-| 层       | 命令                                      | 何时用                   |
-| -------- | ----------------------------------------- | ------------------------ |
-| 快线     | `pnpm gate:changed`                       | 迭代反复跑：diff 命中包切片 |
-| 最小集   | `pnpm gate:pr`                            | 开 PR 前本地最后一遍       |
-| 收尾     | `pnpm gate:full`                          | 动构建链/包结构/发版前     |
-| 全量     | CI 夜间班次（[`observe.yml`](.github/workflows/observe.yml)）              | 本地不跑；需覆盖率加 `--with-coverage` |
+| 时机 | 命令 | 何时用 |
+| --- | --- | --- |
+| 本地迭代 | `pnpm check` | 工作树改动 → 受影响包与静态检查 |
+| PR 模拟 | `pnpm check:pr` | 开 PR 前以 `origin/main` 为基复现 CI 计划 |
+| 收尾全量 | `pnpm check:all` | 动构建链 / 包结构 / 发版前 |
+| 质量流程 | `pnpm quality` | 本地质量入口（全仓检查 + 契约 + 覆盖率采集；不属于 PR 必过） |
 | 提交钩子 | `lefthook`（`pre-commit` / `commit-msg`） | 只拦 staged lint 与提交信息 |
 
-改动类型 → 归属层矩阵、闸名单、数量与阈值见 [docs/GATE.md](docs/GATE.md) §2（唯一语义出处，本地不重述）。
-
-- 分层**不减少检查，只改变时机**；高风险改动打 `gate:full` 标签在 PR 上补跑。
-- **本地 `gate:*` 全绿不等于 CI 绿**——变异只在 PR/CI 上判分。
+- PR/main 必过检查的唯一清单是 [ci/manifest.mjs](ci/manifest.mjs)；计划与执行器在
+  [ci/plan.mjs](ci/plan.mjs)、[ci/runner.mjs](ci/runner.mjs)，本地与 CI 同源。
+- 阈值唯一事实源是 [ci/policy.json](ci/policy.json)（覆盖率/变异得分下限只许升；
+  受保护路径改动须 `approved` 标签）；没有豁免台账、per-file 豁免或 override 开关。
 - 结论里**逐条粘贴实际 exit code**；任一非 0 不得声称完成。
 - **退出码三态**：`0` = 通过；`1` = 判红可信；`2` = **门禁故障，不可信 ⇒ 禁止合并**，
   原 issue 开 P0 跟踪，**不允许以「环境抖动」结案**；同一判词 30 天内第二次即熔断（`blocked-human`）。
-- 散文段数 `verify:prose-counts`（#767 P6）：`gauntlet.config.json` 里 config/scope 类散文字段的段清单/段数必须与 `mutation-topology.json` 的 segments 事实源一致（集合比对，顺序无关）；失配判红（exit 1），形态未知或事实源缺失 fail-closed（exit 2，禁止合并）。本行不写段数——段数只活在拓扑里，散文只许复述。
 - 新增 `homedir()` / `process.env.HOME` / `untildify()` 调用**没有豁免通道**：
   一律改走 [`shared/dsh-home.js`](shared/dsh-home.ts) 的 `dshHome()` 接缝。
 
@@ -120,7 +120,7 @@ Git Worktrees 能力：`create_worktree` 新建或 `working_directory({ cd: ... 
   [`pnpm-workspace.yaml`](pnpm-workspace.yaml) 的 catalog（peer 与其锁步）；本机 `dsh` 版本可能更高，**不得**据此
   自行升级基线。面向用户的声明见根 README「版本适配（只适配 rc）」。
 - **发布物自包含**：第三方依赖一律构建期由 esbuild 内联，不以运行时 npm 依赖分发；内联
-  = 分发副本，故 license 由构建链归集到 `lib/THIRD-PARTY-LICENSES`，`pack:check` 断言覆盖。
+  = 分发副本，故 license 由构建链归集到 `lib/THIRD-PARTY-LICENSES`（`scripts/build/collect-licenses.ts`）。
 - **客户端是干净模块**：只 `export function apply(ctx)` + `export const inject`，样式独立
   `src/client/style.css`，路由使用 loopback 快路径与官方身份准入；非回环 SSE 还须绑定
   admitted Peer 生命周期，patch id 用 `dsh-<name>`；细则见
@@ -129,8 +129,8 @@ Git Worktrees 能力：`create_worktree` 新建或 `working_directory({ cd: ... 
 - **安全语义**：涉及密钥 / 凭据 / 远程执行 / 令牌的改动，同步更新包 README 的
   `## 安全模型` 与测试。
 - **布局**：`packages/dsh-<name>/` 功能包、[`packages/dsh-plugins-all/`](packages/dsh-plugins-all/) 聚合包（patch 由
-  [`scripts/gate/aggregate.ts`](scripts/gate/aggregate.ts) 生成）、[`shared/`](shared/) 宿主与客户端共享模块（清单见
-  [shared/README.md](shared/README.md)）、[`scripts/`](scripts/)（build / gate / lib / release / test /
+  [`ci/checks/aggregate.mjs`](ci/checks/aggregate.mjs) 生成）、[`shared/`](shared/) 宿主与客户端共享模块（清单见
+  [shared/README.md](shared/README.md)）、[`scripts/`](scripts/)（build / derive / lib / maintenance / release / test /
   data）、[`agents/`](agents/) 自治循环角色规程、[`.dsh/skills/`](.dsh/skills/) 项目级 skill、[`.dsh/@wingsky-1/dsh-mcp-manager/mcp.json`](.dsh/@wingsky-1/dsh-mcp-manager/mcp.json) 浏览器 MCP。
 - **non-goals**：不做与插件集无关的通用工具库；不发运行时依赖；内部 / 私有治理文档不入库；
   临时脚本与草稿不入库（用 `.maintenance-drafts/`，已在 [`.gitignore`](.gitignore)）。
@@ -142,7 +142,7 @@ Git Worktrees 能力：`create_worktree` 新建或 `working_directory({ cd: ... 
 | 发版、推 tag 时 | [`.dsh/skills/dsh-plugin-release/SKILL.md`](.dsh/skills/dsh-plugin-release/SKILL.md) |
 | 改宿主/客户端实现时 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
 | 证明重构没改行为时 | [DEVELOPMENT.md §4.1 验证三件套](docs/DEVELOPMENT.md#user-content-equivalence-refactor) |
-| 查门禁口径细节时 | [docs/GATE.md](docs/GATE.md) |
+| 查门禁口径细节时 | [docs/ci.md](docs/ci.md) |
 | 改/加/新建插件施工时 | [`.dsh/skills/dsh-plugin-hub-dev/SKILL.md`](.dsh/skills/dsh-plugin-hub-dev/SKILL.md) |
 | 新建插件选共享落点与登记契约面时 | 先读 [DEVELOPMENT §2.4](docs/DEVELOPMENT.md) 三档落点与 [docs/host-contract.md](docs/host-contract.md) 契约登记 |
 | 评审 PR 时 | [`.dsh/skills/dsh-plugin-hub-pr-review/SKILL.md`](.dsh/skills/dsh-plugin-hub-pr-review/SKILL.md) + [`.dsh/skills/dsh-plugin-hub-pr-review/references/pr-images.md`](.dsh/skills/dsh-plugin-hub-pr-review/references/pr-images.md) |

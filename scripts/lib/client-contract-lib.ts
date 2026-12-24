@@ -10,14 +10,14 @@
  *
  * 因此统一按「执行产物断言」实现：
  *   - makeBrowserSandbox()：完整浏览器全局 stub（唯一一份，超集）——历史教训：
- *     contract-check 与 pack-check 曾各自内嵌 makeSandbox（pack-check 版缺
+ *     旧 contract-check 与 pack-check 曾各自内嵌 makeSandbox（pack-check 版缺
  *     AudioContext / navigator.clipboard 等），未来 client 变化会误报；
  *   - executeClient(code)：vm 执行 → { calls, factories, error }；
  *   - materialize(factory)：factory(require) → module.exports 形态；
  *   - assertClientContract(pkgName, code)：完整契约断言（load id === 包名 +
  *     apply/inject 形态 + load 恰好一次）。
  *
- * 消费方：contract-check.ts（逐包断言）、pack-check.ts（tarball 内断言）。
+ * 消费方：测试/smoke 的客户端产物契约断言（旧集中门禁已随新 CI 退役）。
  *
  * ⚠️ 沙箱仅用于「可执行性隔离」：模拟浏览器执行本仓库自建构建产物（受信输入）。
  * node:vm 不是安全边界（沙箱可达宿主 Function），不得用于执行不可信/第三方代码。

@@ -9,12 +9,11 @@
   //    shared/*.js、shared/*.d.ts 成为构建产物（已 gitignore）。
   // 2. composite + project references。各包 tsconfig 加 references 指到这里，于是
   //    「改了 shared/*.ts 但没重建」会变成 TS6305 硬红，而不是悄悄用旧声明。
-  // 3. 说明符一个字不改。97 处 import、bundle-host 的内联与 d.ts X1 拷贝、
-  //    shared-dts-lib 的枚举、verify-shared-fanin、pack-check、rewrite-dts-paths
-  //    全部零改动——它们认的是「仓库根 shared/」这个位置，不是文件形态。
+  // 3. 说明符一个字不改。消费侧相对 import、bundle-host 的内联与 d.ts X1 拷贝、
+  //    rewrite-dts-paths 全部零改动——它们认的是「仓库根 shared/」这个位置，不是文件形态。
   //
-  // 配套不变量：shared/ 在版本库里**只允许有 .ts 源码**（含 README.md 与 test/），
-  // 手写 .js/.d.ts 对的回归由 scripts/test/shared-ts-shape.test.ts 冻结守卫判红。
+  // 配套不变量：shared/ 在版本库里**只允许有 .ts 源码**（含 README.md 与 test/）；
+  // 手写 .js/.d.ts 对不入库（.gitignore + 评审约定）。
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "composite": true,
@@ -25,8 +24,7 @@
     "sourceMap": false
   },
   // include 必须显式收 .tsx：shared/client/ui/index.tsx 是跨包客户端原语层（§2.4 档 C），
-  // 它的产物 client/ui/index.js 正是 verify-shared-fanin 枚举到的那个「模块」。
-  // 漏了这条 glob 时 tsc 不编它 → 产物不存在 → 扇入门禁枚举不到（fail-closed）。
+  // 漏了这条 glob 时 tsc 不编它 → 产物不存在 → 包构建与运行时导入缺件。
   "include": ["*.ts", "client/*.ts", "client/**/*.tsx"],
   "exclude": ["test"]
 }
