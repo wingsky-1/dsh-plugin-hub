@@ -18,7 +18,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from
 console.error("EVAL-ORDER-TAG: CONFIG");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { normalizeConfig, DEFAULT_CONFIG, Config } from "../../../src/shared/interface.ts";
 // 白盒直连深路径（#768 B波）：注册表/UI配置纯面经域门面，不走组合根转发。
 import {
@@ -82,6 +82,9 @@ describe("resolveAddAdapterFile 路径校验矩阵（#150 二阶段）", () => {
     // 测试文件独占进程，兄弟文件不再影响本文件的固化落点；而本块在此之前已把 HOME/DSH_HOME
     // 指向受控临时目录，故可直接在文件内断言——#712 的子进程过渡补丁已拆。
     tildeProbe = "dou-tilde-probe.mjs";
+  });
+
+  beforeEach(() => {
     tildeTarget = expandHomePath(`~/${tildeProbe}`);
     writeFileSync(tildeTarget, "export default {};", "utf8");
   });
@@ -300,7 +303,7 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const authDir = mkdtempSync(join(tmpdir(), "dou-auth-"));
       const authLocal = join(authDir, ".local", "share", "opencode");
       mkdirSync(authLocal, { recursive: true });
@@ -315,7 +318,7 @@ describe("resolveProviderConfig 全链", () => {
       resolved = await resolveProviderConfig("opencode-go");
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it("auth.json 的 opencode-go 密钥被读取", () => {
       expect(resolved.apiKey).toBe("sk-auth-json");
@@ -327,7 +330,7 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const authDir = mkdtempSync(join(tmpdir(), "dou-auth-legacy-"));
       const authLocal = join(authDir, ".local", "share", "opencode");
       mkdirSync(authLocal, { recursive: true });
@@ -342,7 +345,7 @@ describe("resolveProviderConfig 全链", () => {
       resolved = await resolveProviderConfig("opencode-go");
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it("auth.json 旧键名 opencode 兼容读取", () => {
       expect(resolved.apiKey).toBe("sk-auth-legacy");
@@ -354,7 +357,7 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       restore = isolateCredEnv();
       writeFileSync(
         join(process.env.DSH_HOME!, ".credentials.yaml"),
@@ -364,7 +367,7 @@ describe("resolveProviderConfig 全链", () => {
       resolved = await resolveProviderConfig("opencode-go");
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it(".credentials.yaml 的密钥被读取", () => {
       expect(resolved.apiKey).toBe("sk-from-yaml");
@@ -376,12 +379,12 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       restore = isolateCredEnv();
       resolved = await resolveProviderConfig("opencode-go", undefined, { apiKey: "sk-explicit" });
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it("显式 apiKey 优先", () => {
       expect(resolved.apiKey).toBe("sk-explicit");
@@ -393,7 +396,7 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const authDir = mkdtempSync(join(tmpdir(), "dou-auth-env-"));
       const authLocal = join(authDir, ".local", "share", "opencode");
       mkdirSync(authLocal, { recursive: true });
@@ -409,7 +412,7 @@ describe("resolveProviderConfig 全链", () => {
       resolved = await resolveProviderConfig("opencode-go");
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it("环境变量优先于 auth.json", () => {
       expect(resolved.apiKey).toBe("sk-from-env");
@@ -421,13 +424,13 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const noHome = mkdtempSync(join(tmpdir(), "dou-noauth-"));
       restore = isolateCredEnv(noHome);
       resolved = await resolveProviderConfig("opencode-go");
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it("无密钥来源返回 undefined", () => {
       expect(resolved.apiKey).toBe(undefined);
@@ -443,7 +446,7 @@ describe("resolveProviderConfig 全链", () => {
     let restore: () => void;
     let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const authDir = mkdtempSync(join(tmpdir(), "dou-auth-x-"));
       const authLocal = join(authDir, ".local", "share", "opencode");
       mkdirSync(authLocal, { recursive: true });
@@ -458,7 +461,7 @@ describe("resolveProviderConfig 全链", () => {
       resolved = await resolveProviderConfig("anthropic");
     });
 
-    afterAll(() => restore?.());
+    afterEach(() => restore?.());
 
     it("非 opencode-go provider 不读 auth.json", () => {
       expect(resolved.apiKey).toBe(undefined);
@@ -672,7 +675,7 @@ describe("readAdapterState 全分支（#150 二阶段）", () => {
   let topArray: Record<string, string | null>;
   let plainObject: Record<string, string | null>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-state-"));
     missingFile = await readAdapterState(root);
 
@@ -966,12 +969,17 @@ describe("UI 配置与面板锚点纯函数矩阵（#150 二阶段）", () => {
 // 填默认）；默认语义经无参调用锁定（data 可选），透传经全量输入锁定。删键/改默认即红。
 
 describe("Config schema 回归（空输入全量默认 + 显式透传）", () => {
-  const resolved = Config() as Record<string, unknown>;
-  const over = Config({
-    ...DEFAULT_CONFIG,
-    adapter: "x.mjs",
-    trendRetentionDays: 7,
-  }) as Record<string, unknown>;
+  let resolved: Record<string, unknown>;
+  let over: Record<string, unknown>;
+
+  beforeEach(() => {
+    resolved = Config() as Record<string, unknown>;
+    over = Config({
+      ...DEFAULT_CONFIG,
+      adapter: "x.mjs",
+      trendRetentionDays: 7,
+    }) as Record<string, unknown>;
+  });
 
   it("空输入解析出 11 键（键集锁定）", () => {
     expect(Object.keys(resolved).sort()).toEqual(

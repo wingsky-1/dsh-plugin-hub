@@ -10,7 +10,7 @@
  *
  * 纪律：零墙钟、零 I/O、零网络；入参全为显式构造。
  */
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   calibrateLastRun,
   schemaVersionOf,
@@ -50,7 +50,11 @@ import {
 import { LAST_RUN_SCHEMA, type LastRunRecord } from "../../../src/server/shared/interface.ts";
 import type { DueReport } from "../../../src/server/schedule/due.ts";
 
-const ZERO_TOKENS = emptyRetryAttemptTokens();
+let ZERO_TOKENS: ReturnType<typeof emptyRetryAttemptTokens>;
+
+beforeEach(() => {
+  ZERO_TOKENS = emptyRetryAttemptTokens();
+});
 
 /** 合法观测（override 只覆盖显式给的字段）。 */
 function obs(over: Partial<RetryAttemptObservation> = {}): RetryAttemptObservation {

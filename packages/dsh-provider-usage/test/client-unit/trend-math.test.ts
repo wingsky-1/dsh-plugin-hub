@@ -214,17 +214,18 @@ describe("niceTicks：按数据最大值动态推导步长与刻度序列（#503
 
   // 顶格必 ≥ 数据最大值
   for (const v of [7, 999, 123_456, 9_999_999]) {
-    const { ticks, top } = niceTicks(v);
-
-    it(`top ${top} >= maxV ${v}`, () => {
+    it(`top >= maxV ${v}`, () => {
+      const { top } = niceTicks(v);
       expect(top >= v).toBeTruthy();
     });
 
-    it(`niceTicks(${v})：末刻度=顶格（${top}）`, () => {
+    it(`niceTicks(${v})：末刻度=顶格`, () => {
+      const { ticks, top } = niceTicks(v);
       expect(ticks[ticks.length - 1]).toBe(top);
     });
 
     it(`niceTicks(${v})：首刻度=0`, () => {
+      const { ticks } = niceTicks(v);
       expect(ticks[0]).toBe(0);
     });
   }
@@ -233,7 +234,10 @@ describe("niceTicks：按数据最大值动态推导步长与刻度序列（#503
 describe("trendYTicks：Y 域口径 = 桶堆叠合计 point.total（#589，#571 遗留）", () => {
   // 多段桶：单段最大 600K、桶合计 1.1M（= 汇总卡「峰值」）——旧单段口径轴顶 600K，
   // 堆叠柱顶溢出绘图区；正确口径轴顶 1.25M ≥ 峰值
-  const a = trendYTicks([{ total: 1_100_000 }, { total: 600_000 }]);
+  let a: ReturnType<typeof trendYTicks>;
+  beforeEach(() => {
+    a = trendYTicks([{ total: 1_100_000 }, { total: 600_000 }]);
+  });
 
   it("桶合计 1.1M → 轴顶 1.25M", () => {
     expect(a.top).toBe(1_250_000);
@@ -262,9 +266,8 @@ describe("trendYTicks：Y 域口径 = 桶堆叠合计 point.total（#589，#571 
 
   // 顶格 ≥ 每桶合计（任意数据形状）
   for (const v of [792_000, 1_700_000, 12_300]) {
-    const { top } = trendYTicks([{ total: v }, { total: v / 2 }, { total: null }]);
-
-    it(`top ${top} >= 桶合计 ${v}`, () => {
+    it(`top >= 桶合计 ${v}`, () => {
+      const { top } = trendYTicks([{ total: v }, { total: v / 2 }, { total: null }]);
       expect(top >= v).toBeTruthy();
     });
   }
@@ -384,7 +387,10 @@ describe("A2 峰值桶图上标注（取代原「峰值桶」汇总卡）", () =
       mark: null,
     },
   ];
-  const ticks = niceTicks(100).ticks;
+  let ticks: number[];
+  beforeEach(() => {
+    ticks = niceTicks(100).ticks;
+  });
 
   it("给定峰值下标时图上出现三角标 + 桶键文字", () => {
     const svg = stackedBarsSvg({
@@ -447,7 +453,10 @@ describe("C-1 SVG 外壳：显式 px 宽高（1:1 像素映射，无 height:auto
       mark: null,
     },
   ];
-  const ticks = niceTicks(10).ticks;
+  let ticks: number[];
+  beforeEach(() => {
+    ticks = niceTicks(10).ticks;
+  });
 
   it("viewBox 宽度 = 实测容器宽", () => {
     const svg = stackedBarsSvg({ bars, gran: "day", ticks, width: 372 });
@@ -604,7 +613,10 @@ describe("#633 B2 dirDisplayLabel：未识别桶恒有标签 + dirNeedsScopeNote
 describe("#633 B2/B3 展示语义与值语义分离：dirStackId 与 dirDisplayLabel 组合行为", () => {
   // 筛选值/图例 id 用原始键（dirStackId）；展示文本用 dirDisplayLabel——
   // 未识别桶筛选参数仍传 "(unidentified)"（宿主桶键），UI 呈现「未识别」。
-  const key = dirStackId(null);
+  let key: string;
+  beforeEach(() => {
+    key = dirStackId(null);
+  });
   // 超长目录名（B3 >80 字符）：展示层不截断（宿主出口已按 C2 口径 basename+截断；
   // 客户端防御仅剥控制字符与空值回退——不截断不暗中合并目录桶，与宿主数据层一致）
   const long = "d".repeat(120);
@@ -629,7 +641,10 @@ describe("#633 B2/B3 展示语义与值语义分离：dirStackId 与 dirDisplayL
 // ---------------------------------------------------------------- #633 复核闸 P0：请求参数三态互斥与两维控件可见性
 
 describe("#633 P0 trendRequestParams：默认面 = byDir=1 且无 dir/provider（B1 入口可达）", () => {
-  const p = trendRequestParams("day", "total", 30, "", false, "", 30);
+  let p: URLSearchParams;
+  beforeEach(() => {
+    p = trendRequestParams("day", "total", 30, "", false, "", 30);
+  });
 
   it('默认（provider=""、dirFilter=""）→ byDir=1 全目录拆段面', () => {
     expect(p.get("byDir")).toBe("1");
@@ -661,9 +676,13 @@ describe("#633 P0 trendRequestParams：默认面 = byDir=1 且无 dir/provider�
 });
 
 describe("#633 P0 trendRequestParams：adapter 过滤面 = 纯 provider 参数（零目录参数）", () => {
-  const p = trendRequestParams("day", "total", 30, "p1", false, "", 30);
-  // byModel 细分同属 adapter 面：同样零目录参数
-  const pm = trendRequestParams("week", "calls", 13, "p1", true, "", 13);
+  let p: URLSearchParams;
+  let pm: URLSearchParams;
+  beforeEach(() => {
+    p = trendRequestParams("day", "total", 30, "p1", false, "", 30);
+    // byModel 细分同属 adapter 面：同样零目录参数
+    pm = trendRequestParams("week", "calls", 13, "p1", true, "", 13);
+  });
 
   it("provider=p1 请求带 provider", () => {
     expect(p.get("provider")).toBe("p1");
@@ -695,7 +714,10 @@ describe("#633 P0 trendRequestParams：adapter 过滤面 = 纯 provider 参数�
 });
 
 describe("#633 P0 trendRequestParams：目录过滤面 = dir=<键>（无 byDir 无 provider）", () => {
-  const p = trendRequestParams("day", "total", 30, "", false, "proj", 30);
+  let p: URLSearchParams;
+  beforeEach(() => {
+    p = trendRequestParams("day", "total", 30, "", false, "proj", 30);
+  });
 
   it("dirFilter=proj → dir=proj 过滤面", () => {
     expect(p.get("dir")).toBe("proj");
@@ -711,7 +733,10 @@ describe("#633 P0 trendRequestParams：目录过滤面 = dir=<键>（无 byDir �
 });
 
 describe("#633 P0 trendRequestParams：未识别桶键同为合法过滤值（B2 口径）", () => {
-  const p = trendRequestParams("day", "total", 30, "", false, "(unidentified)", 30);
+  let p: URLSearchParams;
+  beforeEach(() => {
+    p = trendRequestParams("day", "total", 30, "", false, "(unidentified)", 30);
+  });
 
   it("未识别桶键直传 dir（宿主桶键合法过滤值）", () => {
     expect(p.get("dir")).toBe("(unidentified)");

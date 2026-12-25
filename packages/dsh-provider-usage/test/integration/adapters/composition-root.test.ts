@@ -58,7 +58,6 @@ const prepareLibEntrySrc = readFileSync(join(pkgDir, "scripts", "prepare-lib-ent
 
 /** 命名接缝消费（类型链接由 tsc 编译面校验可赋值性）：窄面在此复用名称。 */
 const hostUtils: AdapterHostUtils = ADAPTER_UTILS;
-const registryPort: BuiltinRegistryPort = makeAdapterRegistry();
 
 /** 旧门面判据：任一旧 domain1/adapters 引用残留即红（针脚为域事实，命中循环见 helpers）。 */
 function usesOldFace(src: string): boolean {
@@ -237,6 +236,7 @@ describe("D4二 契约校验 fail-fast（非法适配器拒收必须红）", () 
     );
     const livePort: BuiltinRegistryPort = { register: () => true };
     expect(() => registerBuiltinAdapters(livePort, BUILTINS)).not.toThrow();
+    const registryPort: BuiltinRegistryPort = makeAdapterRegistry();
     expect(() => registerBuiltinAdapters(registryPort, [])).not.toThrow();
   });
 

@@ -702,7 +702,7 @@ describe("registry：snapshot 多 provider 认领去重 + errors 列表", () => 
 describe("registry：recordError 同 key 覆盖（只保留最近一次）", () => {
   let dupErrors: RegistrySnapshot["errors"];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.recordError("dup", "load", "第一次");
     reg.recordError("dup", "exec", "第二次");
@@ -1479,7 +1479,7 @@ describe("miniChartSvgMarkup 独有 facet（H7 审计例外保留）", () => {
     let svg: string;
     let gridLines: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const t0 = Date.UTC(2026, 0, 1, 0, 0);
       svg = miniChartSvgMarkup({
         samples: [
@@ -1508,7 +1508,7 @@ describe("miniChartSvgMarkup 独有 facet（H7 审计例外保留）", () => {
   describe("重置标记线", () => {
     let marks: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       // resetsAt 落在窗口内 → title「窗口重置点」出现；周期外推的历史点也在
       const t0 = Date.UTC(2026, 0, 1, 0, 0);
       const resetAt = new Date(t0 + 3600000).toISOString();
@@ -1535,7 +1535,7 @@ describe("miniChartSvgMarkup 独有 facet（H7 审计例外保留）", () => {
   describe("resetsAt 无效值 → 无标记", () => {
     let svgNone: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const t0 = Date.UTC(2026, 0, 1, 0, 0);
       svgNone = miniChartSvgMarkup({
         samples: [
@@ -1560,7 +1560,7 @@ describe("miniChartSvgMarkup 独有 facet（H7 审计例外保留）", () => {
   describe("downsample：>300 点降采样", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const t0 = Date.UTC(2026, 0, 1, 0, 0);
       const many = Array.from({ length: 700 }, (_, i) => ({ x: t0 + i * 1000, y: i % 97 }));
       svg = miniChartSvgMarkup({
@@ -1586,7 +1586,7 @@ describe("miniChartSvgMarkup 独有 facet（H7 审计例外保留）", () => {
   describe("smoothPath：两点 path 形状", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const t0 = Date.UTC(2026, 0, 1, 0, 0);
       svg = miniChartSvgMarkup({
         samples: [

@@ -480,7 +480,7 @@ describe("E1 显式注入优先，env 干扰不影响", () => {
   let restore: () => void;
   let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const savedEnvKey = process.env.DEEPSEEK_OFFICIAL_API_KEY;
     const savedDsKey = process.env.DEEPSEEK_API_KEY;
     restore = () => {
@@ -507,7 +507,7 @@ describe("E2 V1 链推导：provider deepseek-official → env DEEPSEEK_OFFICIAL
   let restore: () => void;
   let resolved: Awaited<ReturnType<typeof resolveProviderConfig>>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const saved = {
       dsh: process.env.DSH_HOME,
       home: process.env.HOME,
