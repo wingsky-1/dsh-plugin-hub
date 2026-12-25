@@ -144,8 +144,10 @@ apiApi.installApi({ workspace: workspaceApi, configModel: configModelApi });
 /** 稳定的 cordis 插件名。 */
 export const name = "mcp-manager";
 
-/** 需要已初始化的工具注册表、web 服务器与提示词组装器。 */
-export const inject = ["tools", "webServer", "systemPrompt"];
+/** 需要已初始化的工具注册表、web 服务器、提示词组装器与官方连接认证子服务。 */
+// connection.authentication：非回环路由围栏调用官方 connection.admit()，Cordis 4.2
+// 要求调用方注入该子服务，否则 admit 内部子服务访问抛错，已认证 LAN 请求误判 403。
+export const inject = ["tools", "webServer", "systemPrompt", "connection.authentication"];
 
 // 浮窗定位/层级/断点纯函数（shared/placement-math.ts 的 17 条）已退出包导出面（#875 M2c，
 // 判据 (b) 能力内部的纯判定）：它们是客户端与宿主端共用的几何换算，不是本包对外承诺。

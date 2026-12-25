@@ -179,10 +179,12 @@ async function mount(domains: readonly DomainSpec<HostFaces>[]): Promise<Mounted
   root.provide("webServer", host.webServer);
   root.provide("tools", host.toolRuntime);
   root.provide("systemPrompt", host.systemPrompt);
+  root.provide("connection.authentication", {});
   const fiber = await root.plugin({
     name: "itest:composition-root",
-    // 依赖未就绪就不装配：这三样是 bindHost 直接读的宿主服务。
-    inject: ["webServer", "tools", "systemPrompt"],
+    // 依赖未就绪就不装配：前三样是 bindHost 直接读的宿主服务；connection.authentication 是
+    // 非回环 admission 调用官方 connection.admit() 的 Cordis 4.2 注入前提。
+    inject: ["webServer", "tools", "systemPrompt", "connection.authentication"],
     apply: async (ctx: Context) => {
       const faces = bindHost(ctx);
       const disposers = await assemble(faces, domains);
@@ -689,7 +691,12 @@ describe("包入口：插件契约与声明合并同处一处", () => {
     const declaresService: EntryDeclaresService = true;
     expect(declaresService).toBe(true);
     expect(entry.name).toBe("mcp-manager");
-    expect(entry.inject).toEqual(["tools", "webServer", "systemPrompt"]);
+    expect(entry.inject).toEqual([
+      "tools",
+      "webServer",
+      "systemPrompt",
+      "connection.authentication",
+    ]);
     expect(typeof entry.apply).toBe("function");
   });
 });

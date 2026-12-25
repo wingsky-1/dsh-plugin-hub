@@ -20,8 +20,8 @@ import {
 const pkgDir = fileURLToPath(new URL("../../", import.meta.url));
 
 it("name = mcp-manager", () => expect(name).toBe("mcp-manager"));
-it("inject 包含 tools / webServer / systemPrompt", () => {
-  expect(inject).toEqual(["tools", "webServer", "systemPrompt"]);
+it("inject 包含 tools / webServer / systemPrompt / connection.authentication", () => {
+  expect(inject).toEqual(["tools", "webServer", "systemPrompt", "connection.authentication"]);
 });
 it("ROUTES 关键路径存在", () => {
   expect(ROUTES.servers).toBe("/api/dsh-mcp/servers");
