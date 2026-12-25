@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { Context } from "@deepseek-ai/cordis";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { build as esbuildBuild } from "esbuild";
 import { originalFilePath } from "../../../../../test/source-path.ts";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
@@ -449,7 +449,7 @@ describe("G1：runDueReport 落盘 summary.peakHour + 旧 meta 照读", () => {
 describe("G1：F5 空窗口短路（未调模型未落盘）", () => {
   let meta: { ok: boolean; noData?: boolean } | null = null;
   let streamCalled = false;
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-b23-empty-"));
     try {
       const trend = {

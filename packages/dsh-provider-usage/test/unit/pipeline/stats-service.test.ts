@@ -12,7 +12,7 @@
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { pollUntil } from "../../helpers.ts";
 import { normalizeConfig } from "../../../src/shared/config.ts";
 import { makeAdapterRegistry } from "../../../src/server/registry/registry.ts";
@@ -107,7 +107,7 @@ describe("getPanelResult：命中 / miss / 失败不写（L2 契约四段语义�
   let panelCallsAfterFirst: number;
   let cacheHasKeyAfterFirst: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const h = makeService();
     service = h.service;
     spy = h.spy;
@@ -148,7 +148,7 @@ describe("getPanelResult：失败不写缓存（下次仍 miss 重跑）", () =>
   let f1: PanelOutcome;
   let cacheHasKeyAfterFirstFail: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const h = makeService({ spy: { failPanel: true } });
     service = h.service;
     spy = h.spy;
@@ -181,7 +181,7 @@ describe("getPanelResult：跨自然日不同 key、同日漂移同 key（S0 归
   let callsAfterInDay: number;
   let callsAfterNextDay: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const h = makeService();
     spy = h.spy;
     const entry = entryOf(h.registry);
@@ -222,7 +222,7 @@ describe("per-key 单飞：同 key 并发 miss 不双跑 formatPanel（评审 M2
   let r1: PanelOutcome;
   let r2: PanelOutcome;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     let release!: (value?: unknown) => void;
     const gate = new Promise((res) => {
       release = res;
@@ -261,7 +261,7 @@ describe("purgeAllCaches：清 cache+panelCache，后续重新 miss（评审 M1 
   let panelCacheSizeAfterPurge: number;
   let panelCallsAfterPurge: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const h = makeService();
     spy = h.spy;
     const entry = entryOf(h.registry);
@@ -367,7 +367,7 @@ describe("generation 失效：在途 getStats 期间 purgeAllCaches → 旧结�
   let fetchCallsAfterRefetch: number;
   let cacheSizeAfterRefetch: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     let release!: (value?: unknown) => void;
     const gate = new Promise((res) => {
       release = res;

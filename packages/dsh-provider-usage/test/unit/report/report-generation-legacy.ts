@@ -105,10 +105,10 @@ function registerLegacyAssertions(state: LegacyState): void {
 }
 
 describe("#633 分片 a D1：旧格式（无 cwd/dir 键）报告生成链路回归", () => {
-  const todayKey = dayKey(T0);
-  const state: LegacyState = { todayKey } as LegacyState;
+  const state = { todayKey: "" } as LegacyState;
 
   beforeEach(async () => {
+    state.todayKey = dayKey(T0);
     const { root, today } = registerLegacyFixture();
     const tracker = await registerLegacyTracker(root);
     await registerLegacyReport(state, tracker, today);

@@ -11,7 +11,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   judgeContained as pipeContained,
   judgePad as pad,
@@ -45,7 +45,7 @@ import {
 describe("openCodeGoAdapter.formatCapsule", () => {
   let html1: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const e = esc;
     // 有数据
     html1 = openCodeGoAdapter.formatCapsule({
@@ -83,7 +83,7 @@ describe("openCodeGoAdapter.formatPanel（覆盖 fmtReset 分支）", () => {
   let withData: string;
   let badDate: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const e = esc;
     // 空 entries → 暂无历史数据
     empty = openCodeGoAdapter.formatPanel({
@@ -162,7 +162,7 @@ describe("openCodeGoAdapter.formatPanel（覆盖 fmtReset 分支）", () => {
 describe("openCodeGoAdapter.formatCapsule 无数据窗口（仅月份有值）", () => {
   let html: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const e = esc;
     html = openCodeGoAdapter.formatCapsule({
       time: 1000,
@@ -1570,7 +1570,7 @@ describe("#105③ C1 管道级端到端：净化在管道内生效", () => {
   let capR: V2PipelineResult;
   let panelR: Awaited<ReturnType<typeof runV2PanelPipeline>>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // pipeContained 判据引自 test/helpers.ts 单一事实源（统一判定标准 v2：
     // 一轮实体解码 + WHATWG URL 剥除 \t\n\r 后不得匹配危险载体模式）
 

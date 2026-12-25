@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sseData } from "../../../src/apply/index.ts";
 // 白盒直连深路径（#768 B波）：契约版本经 shared 门面，不走组合根转发。
 import { ADAPTER_CONTRACT_VERSION } from "../../../src/shared/interface.ts";
@@ -532,7 +532,7 @@ describe("registry：register 契约失败分支（带 file / 无 file 两种诊
   let builtinRejected: boolean;
   let userFileRejected: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     builtinRejected = reg.register({ version: 1 }, "builtin");
     const withFile = makeAdapterRegistry();
@@ -554,7 +554,7 @@ describe("registry：name 重复拒绝 + registeredNames 隔离", () => {
   let secondRegister: boolean;
   let entryProvY: RegistryEntry | undefined;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     firstRegister = reg.register(mkAdapter(), "builtin");
     hasNameAfterFirst = reg.hasName("adapter-a");
@@ -589,7 +589,7 @@ describe("registry：enabledHint=false 只入候选不启用", () => {
   let selectResult: boolean;
   let isEnabledAfterSelect: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     reg = makeAdapterRegistry();
     registerResult = reg.register(mkAdapter(), "user-file", "/f.mjs", false);
     entryBeforeSelect = reg.getEntry("prov-x");
@@ -631,7 +631,7 @@ describe("registry：select 清空幂等 / 未知名 false / get 与 getEntry �
   let getAfterClear: UsageStatsAdapter | undefined;
   let enabledAfterClear: string[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     clearNoop = reg.select("nope", null);
     unknownSelect = reg.select("nope", "ghost");
@@ -666,7 +666,7 @@ describe("registry：select 清空幂等 / 未知名 false / get 与 getEntry �
 describe("registry：snapshot 多 provider 认领去重 + errors 列表", () => {
   let snap: RegistrySnapshot;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ providers: ["px", "py"] }), "builtin");
     reg.recordError("k1", "load", "加载失败消息");
@@ -727,7 +727,7 @@ describe("registry：removeByFile 计数 + registeredNames/enabled 引用清理"
   let enabledAfterAllRemoved: string[];
   let removedGhost: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ name: "f-one" }), "user-file", "/a.mjs"); // prov-x 启用 f-one
     reg.register(mkAdapter({ name: "f-two", providers: ["pz"] }), "user-file", "/b.mjs");
@@ -780,7 +780,7 @@ describe("#212-A1：显式停用的适配器热更新后不得变回启用（缺
   let info: AdapterInfo | undefined;
   let entryProvX: RegistryEntry | undefined;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     registerResult = reg.register(mkAdapter({ name: "f-one" }), "user-file", "/a.mjs");
     selectResult = reg.select("prov-x", null);
@@ -814,7 +814,7 @@ describe("#212-A2：启用中的适配器替换后仍是启用者（保持语义
   let r: ReplaceFileResult;
   let enabledAfterReplace: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ name: "on-a" }), "user-file", "/a.mjs");
     r = reg.replaceByFile("/a.mjs", mkAdapter({ name: "on-a", label: "v2" }));
@@ -835,7 +835,7 @@ describe("#212-A3：多 provider 认领时逐 provider 精确恢复（部分启�
   let r: ReplaceFileResult;
   let snap: RegistrySnapshot;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ name: "multi", providers: ["p1", "p2"] }), "user-file", "/m.mjs");
     selectResult = reg.select("p2", null);
@@ -871,7 +871,7 @@ describe("#212-B1：改名撞内置名 → 拒绝且旧条目原样保留", () =
   let infos: AdapterInfo[];
   let hasNameRenamer: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     builtinRegister = reg.register(mkAdapter({ name: "builtin-occ" }), "builtin");
     renamerRegister = reg.register(mkAdapter({ name: "renamer" }), "user-file", "/r.mjs");
@@ -916,7 +916,7 @@ describe("#212-B2：改名撞另一 user-file 名 → 同样拒绝且两文件�
   let r: Extract<ReplaceFileResult, { ok: false }>;
   let infos: AdapterInfo[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ name: "u-first", providers: ["pq"] }), "user-file", "/u1.mjs");
     reg.register(mkAdapter({ name: "u-second", providers: ["pr"] }), "user-file", "/u2.mjs");
@@ -949,7 +949,7 @@ describe("#212-B3：改名不冲突 → 替换成功，旧名清理，启用关�
   let hasNameOld: boolean;
   let enabledNew: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ name: "old-name" }), "user-file", "/c.mjs"); // 默认启用 prov-x
     r = reg.replaceByFile("/c.mjs", mkAdapter({ name: "new-name" })) as Extract<
@@ -977,7 +977,7 @@ describe("#212-B4：契约失败的新版同样拒绝且保留旧条目", () => 
   let r: Extract<ReplaceFileResult, { ok: false }>;
   let keptOrig: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     reg.register(mkAdapter({ name: "orig" }), "user-file", "/o.mjs");
     r = reg.replaceByFile("/o.mjs", { foo: 1 }) as Extract<ReplaceFileResult, { ok: false }>;
@@ -1209,7 +1209,7 @@ function mkV2Adapter(
 describe("pipeline v2：成功路径：fresh + rawData + capsule 净化", () => {
   let r: V2PipelineResult;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     r = await runV2Pipeline({
       adapter: mkV2Adapter(),
       provider: "pv",
@@ -1239,7 +1239,7 @@ describe("pipeline v2：成功路径：fresh + rawData + capsule 净化", () => 
 describe("pipeline v2：fetchData 失败 → fetch-failed stale", () => {
   let r: V2PipelineResult;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     r = await runV2Pipeline({
       adapter: mkV2Adapter({
         fetchData: async () => {
@@ -1273,7 +1273,7 @@ describe("pipeline v2：fetchData 失败 → fetch-failed stale", () => {
 describe("pipeline v2：formatCapsule 注入脚本 → 净化兜底", () => {
   let r: V2PipelineResult;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     r = await runV2Pipeline({
       adapter: mkV2Adapter({ formatCapsule: () => '<span onclick="x()">t</span>' }),
       provider: "pv",
@@ -1293,7 +1293,7 @@ describe("pipeline v2：面板管道：正常 / formatPanel 抛错 / 空历史",
   let badP: Awaited<ReturnType<typeof runV2PanelPipeline>>;
   let emptyP: Awaited<ReturnType<typeof runV2PanelPipeline>>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const store = new HistoryStore({ root: mkdtempSync(join(tmpdir(), "dou-pipe-")) });
     const day = new Date().setHours(12, 0, 0, 0);
     await store.append("pv", "pipe-a", { time: day, data: { v: 1 } });

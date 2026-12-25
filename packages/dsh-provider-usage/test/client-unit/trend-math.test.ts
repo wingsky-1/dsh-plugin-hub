@@ -12,7 +12,7 @@
  * 结构：原 `test(...)` 块 → 一个 describe，块内每条断言 → 一个 it；循环内的
  * 参数化断言按取值展开为多个 it。
  */
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { bindLocale } from "../../../../shared/client/i18n.js";
 import {
   fmtCompact,
@@ -301,7 +301,10 @@ describe("stackedBarsSvg：空桶虚位 / 部分桶描边 / data-bucket 委托�
       mark: "ongoing" as const,
     },
   ];
-  const svg = stackedBarsSvg({ bars, gran: "day", ticks: niceTicks(100).ticks, width: 480 });
+  let svg = "";
+  beforeEach(() => {
+    svg = stackedBarsSvg({ bars, gran: "day", ticks: niceTicks(100).ticks, width: 480 });
+  });
 
   it("每桶带 data-bucket 委托锚点", () => {
     expect(svg.includes('data-bucket="0"') && svg.includes('data-bucket="2"')).toBeTruthy();
@@ -340,12 +343,15 @@ describe("stackedAreasSvg：连续段 / null 桶断开 / 命中区同构", () =>
       mark: null,
     },
   ];
-  const svg = stackedAreasSvg({
-    bars,
-    gran: "month",
-    ticks: niceTicks(70).ticks,
-    stackOrder: ["p1", "p2"],
-    width: 480,
+  let svg = "";
+  beforeEach(() => {
+    svg = stackedAreasSvg({
+      bars,
+      gran: "month",
+      ticks: niceTicks(70).ticks,
+      stackOrder: ["p1", "p2"],
+      width: 480,
+    });
   });
 
   it("p1 两段 + p1 一段 = 3 条 path（null 桶断开）", () => {
@@ -477,13 +483,17 @@ describe("SVG 注入面：受信外文本不进 SVG（M2 的 <title> 注入面�
       mark: null,
     },
   ];
-  const svg = stackedBarsSvg({ bars, gran: "day", ticks: niceTicks(10).ticks, width: 480 });
-  const areaSvg = stackedAreasSvg({
-    bars,
-    gran: "day",
-    ticks: niceTicks(10).ticks,
-    stackOrder: [evil],
-    width: 480,
+  let svg = "";
+  let areaSvg = "";
+  beforeEach(() => {
+    svg = stackedBarsSvg({ bars, gran: "day", ticks: niceTicks(10).ticks, width: 480 });
+    areaSvg = stackedAreasSvg({
+      bars,
+      gran: "day",
+      ticks: niceTicks(10).ticks,
+      stackOrder: [evil],
+      width: 480,
+    });
   });
 
   it("恶意段 id 不以任何形态进 SVG", () => {

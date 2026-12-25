@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { containsAny, hasExportStar } from "../../helpers.ts";
 import {
   openCodeGoAdapter,
@@ -149,7 +149,7 @@ describe("D4二 契约校验 fail-fast（非法适配器拒收必须红）", () 
   let duplicateRejected: boolean;
   let builtinNames: (string | undefined)[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const reg = makeAdapterRegistry();
     builtinResults = BUILTINS.map((adapter) => reg.register(adapter, "builtin"));
     builtinNames = BUILTINS.map((adapter) => adapter.name);

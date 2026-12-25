@@ -50,8 +50,9 @@ import type { SessionEvent } from "@deepseek-ai/dsh-session/types";
 /** 固定本地时刻：2026-09-04（周五）12:00 与次日（跨天对账）。 */
 const T0 = new Date(2026, 8, 4, 12, 0, 0).getTime();
 const T1 = T0 + 86400000; // 2026-09-05（DAY1）
-const DAY0 = dayKey(T0);
-const DAY1 = dayKey(T1);
+// T0/T1 均为本地正午（2026-09-04/05 12:00），dayKey 恒为对应本地日期键。
+const DAY0 = "2026-09-04";
+const DAY1 = "2026-09-05";
 
 /**
  * 事件工厂。0.1.5 迁移适配（与 trend.test.ts 同口径）：旧用例以
