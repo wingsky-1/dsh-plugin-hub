@@ -9,35 +9,44 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { dshHome } from "../../../../../../../shared/dsh-home.js";
+import { dshHome, userHome } from "../../../../../../../shared/dsh-home.js";
 import type { McpManager } from "../../../connection/interface.ts";
 import type { ActiveWorkingDirectoryPort } from "../../../shared/interface.ts";
 import { MIDDLEWARE_GLOBAL_ROOT } from "../../../../shared/interface.ts";
 
-/** DSH 全局家目录（shared/dsh-home.js 语义：DSH_HOME 非空白原样采用、空白
- *  视同未设置回落 ~/.dsh；#517 收敛）。resolve 为本处 .dsh 标记排除的对比
- *  用途服务。 */
-function dshHomePath() {
-  return resolve(dshHome());
+/** 全局 DSH 家目录候选（`shared/dsh-home.js` 语义：`DSH_HOME` 非空白原样采用、
+ *  空白视同未设置回落 `~/.dsh`；#517 收敛）。除当前生效的 `dshHome()` 外，默认
+ *  `~/.dsh` 也一律排除：隔离验证/自定义 `DSH_HOME` 时，用户真实 home 下的 `.dsh`
+ *  仍是全局家目录，绝不能当项目标记把 `~/.dsh/@wingsky-1/dsh-mcp-manager/mcp.json`
+ *  串读成项目级配置。 */
+function globalDshHomePaths() {
+  return new Set([resolve(dshHome()), resolve(join(userHome(), ".dsh"))]);
 }
 
 /** 项目根发现：从 cwd 向上找 .git / .dsh / .mcp.json 标记，找不到用 cwd 本身。
- *  .dsh 标记须排除 DSH 全局家目录（默认 ~/.dsh，尊重 DSH_HOME）——否则 home
+ *  .dsh 标记须排除全局 DSH 家目录（当前 `DSH_HOME` 与默认 `~/.dsh`）——否则 home
  *  下任何无标记目录（如 ~/dev/leetcode）向上都会命中 ~/.dsh，把 home 误判为
- *  项目根并加载 ~/.dsh/@wingsky-1/dsh-mcp-manager/mcp.json，导致别的会话串入不属于它的项目级 MCP。 */
+ *  项目根并加载 ~/.dsh/@wingsky-1/dsh-mcp-manager/mcp.json，导致别的会话串入不属于它的项目级 MCP
+ *  （隔离验证换掉 DSH_HOME 时尤其不能把真实 ~/.dsh 当成项目标记）。 */
 export async function findProjectRoot(cwd: string | undefined): Promise<string> {
-  const home = dshHomePath();
+  const globalHomes = globalDshHomePaths();
+  const userHomePath = resolve(userHome());
   let current = resolve(cwd ?? process.cwd());
   for (let depth = 0; depth < 16; depth += 1) {
-    const dotDsh = join(current, ".dsh");
-    // .dsh 目录存在且不是 DSH 全局家目录才算项目标记。
-    const hasProjectDsh = existsSync(dotDsh) && resolve(dotDsh) !== home;
-    if (
-      existsSync(join(current, ".git")) ||
-      hasProjectDsh ||
-      existsSync(join(current, ".mcp.json"))
-    ) {
-      return current;
+    // 用户 home 本身不参与项目标记发现：home 可能是 dotfiles git 仓库（~/.git），
+    // 其子目录向上命中 ~ 时会把 ~/.dsh 串读成项目级配置（隔离验证时更会读取真实
+    // 用户全局 mcp.json）。home 自身作为 cwd 时仍由循环末尾的 fallback 返回 home。
+    if (current !== userHomePath) {
+      const dotDsh = join(current, ".dsh");
+      // .dsh 目录存在且不是全局 DSH 家目录才算项目标记。
+      const hasProjectDsh = existsSync(dotDsh) && !globalHomes.has(resolve(dotDsh));
+      if (
+        existsSync(join(current, ".git")) ||
+        hasProjectDsh ||
+        existsSync(join(current, ".mcp.json"))
+      ) {
+        return current;
+      }
     }
     const parent = dirname(current);
     if (parent === current) break;

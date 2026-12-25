@@ -102,6 +102,35 @@ describe("findProjectRoot 标记发现（#1137 D02）", () => {
     expect(await findProjectRoot(under)).toBe(under);
   });
 
+  it("DSH_HOME 被覆盖时，真实 ~/.dsh 与 home 自身标记均不算项目标记（隔离不得串读用户全局配置）", async () => {
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    const fakeUserHome = join(root, "fake-user-home");
+    // 真实用户 home 常见形态：dotfiles git 仓库（~/.git）+ 全局 ~/.dsh。
+    mkdirSync(join(fakeUserHome, ".git"), { recursive: true });
+    mkdirSync(join(fakeUserHome, ".dsh"), { recursive: true });
+    const deep = join(fakeUserHome, "workspace", "sub");
+    mkdirSync(deep, { recursive: true });
+    const realProject = join(fakeUserHome, "real-proj");
+    mkdirSync(join(realProject, ".git"), { recursive: true });
+    const realProjectSub = join(realProject, "src");
+    mkdirSync(realProjectSub, { recursive: true });
+    process.env.HOME = fakeUserHome;
+    process.env.USERPROFILE = fakeUserHome;
+    try {
+      // beforeEach 已把 DSH_HOME 指向另一个临时目录；模拟隔离验证时用户真实
+      // ~/.dsh 与 ~/.git 仍存在，不得把 home 当项目标记并把全局 MCP 串成项目级配置。
+      expect(await findProjectRoot(deep)).toBe(deep);
+      // home 下真正带 .git 的项目仍按最近标记收敛到项目自身。
+      expect(await findProjectRoot(realProjectSub)).toBe(realProject);
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+    }
+  });
+
   it("无标记目录 N：N 自身为根，不落进程 cwd", async () => {
     const bare = join(root, "bare");
     mkdirSync(bare, { recursive: true });
