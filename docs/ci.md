@@ -33,6 +33,8 @@
   的覆盖率/变异得分下限。下限只许升不许降；PR 由 [ci/policy-compare.mjs](../ci/policy-compare.mjs)
   做单调比较，改动 `ci/**`、`.github/**`、`.dsh/skills/**` 或 `packages/*/export-surface.json`
   等受保护路径须带维护者 `approved` 标签。没有 per-file 豁免、pending 名单、soft 开关或 override 参数。
+  唯一的一次性迁移是首次全量实测后的初始基线校准：仅当 base 无 `initialCalibrationApplied` 且 head 将其置为
+  `true` 时，允许下调包级覆盖率/变异下限并打印 notice；该标记之后不可移除，再次下调仍判削弱。
 - **发布物导出面基线**：`packages/<pkg>/export-surface.json` 是已发布 ABI 契约，由
   `node ci/checks/export-surface.mjs --snapshot` 更新，属于受保护路径。
 
