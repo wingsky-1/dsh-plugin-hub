@@ -79,6 +79,13 @@ describe("中间层模式 connect/disconnect 分支（#228）", () => {
     expect(existsSync(manager.userStatePath)).toBe(true);
   });
 
+  it("userStatePath 位于隔离 DSH_HOME（测试不触碰真实 ~/.dsh）", async () => {
+    const { manager } = await middlewareConnected();
+    const home = process.env.DSH_HOME;
+    expect(home).toBeTruthy();
+    expect(manager.userStatePath.startsWith(home!)).toBe(true);
+  });
+
   it("全局 disconnect 也走池（写 @global 单元 userDisabled）", async () => {
     const { manager } = await middlewareConnected();
     // 单池（#767 笔 1a）：全局服务器同样在 @global 单元，断开按（store ∩ 非 runtime）定位到它。
