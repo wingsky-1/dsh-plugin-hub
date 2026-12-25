@@ -1,40 +1,14 @@
 /**
  * dsh-provider-usage — 悬浮框纯视图层单测（#732 客户端面拆解）。
  *
- * 被测对象为 src/client/float-view.ts 真实源码（esbuild 即时打包，同 unit-report-p0 先例）。
- * 虚拟入口把 shared/client/i18n.js 的 bindLocale 与 float-view 的导出打进**同一份**模块实例，
+ * 被测对象为 src/client/float-view.ts 真实源码（client-unit 层直连源码导入）。
+ * bindLocale 从 shared/client/i18n.js 直连，与 float-view 的相对 import 解析到同一模块实例，
  * 才能在用例里把 t 绑成可断言的假翻译（未绑时 t 回落 key 本体，参数会被丢弃，断言力不足）。
  * 离线纪律：无网络、无 DOM 依赖、无真实时钟（fake timers 固定 Date.now()）。
  */
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build as esbuildBuild } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const pkgDir = fileURLToPath(new URL("../../", import.meta.url));
-const i18nPath = join(pkgDir, "..", "..", "shared", "client", "i18n.js");
-const floatViewPath = join(pkgDir, "src", "client", "float-view.ts");
-
-// i18n 用绝对路径引用，float-view 内的相对 import 解析到同一文件 → esbuild 去重为单实例。
-const bundle = await esbuildBuild({
-  stdin: {
-    contents: [
-      `export { bindLocale } from ${JSON.stringify(i18nPath)};`,
-      `export * from ${JSON.stringify(floatViewPath)};`,
-    ].join("\n"),
-    resolveDir: pkgDir,
-    loader: "ts",
-  },
-  bundle: true,
-  format: "esm",
-  write: false,
-  logLevel: "silent",
-});
-const mod = await import(
-  "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64")
-);
-const {
-  bindLocale,
+import { bindLocale } from "../../../../shared/client/i18n.js";
+import {
   PILL_PREFIX,
   fmtAge,
   statsReason,
@@ -45,7 +19,8 @@ const {
   isUnconfigured,
   panelBodyKind,
   panelFootStamp,
-} = mod;
+} from "../../src/client/float-view.ts";
+import type { HistoryResponseV2, StatsResponseV2 } from "../../src/client/core.ts";
 
 /** 可断言的假翻译：key + 具名参数一并暴露，参数缺失与参数为 undefined 形态可分辨。 */
 function bindFakeLocale(): void {
@@ -65,7 +40,7 @@ function bindFakeLocale(): void {
   );
 }
 
-const STATS_BASE = {
+const STATS_BASE: Omit<StatsResponseV2, "fetchedAt"> = {
   plugin: "dsh-provider-usage",
   version: 2,
   provider: "vendor-a",
@@ -77,14 +52,16 @@ const STATS_BASE = {
   adapterVersion: 1,
 };
 
+type StatsFixture = StatsResponseV2 & { reason?: string | null };
+
 // fetchedAt 取「当前假时钟」而非固定纪元：正常态 title 的相对时间才是 justNow（形态可断言）。
-const stats = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+const stats = (over: Partial<StatsFixture> = {}): StatsFixture => ({
   ...STATS_BASE,
   fetchedAt: Date.now(),
   ...over,
 });
 
-const history = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+const HISTORY_BASE: HistoryResponseV2 = {
   ok: true,
   plugin: "dsh-provider-usage",
   version: 2,
@@ -93,6 +70,10 @@ const history = (over: Record<string, unknown> = {}): Record<string, unknown> =>
   error: null,
   reason: null,
   range: { start: 0, end: 1 },
+};
+
+const history = (over: Partial<HistoryResponseV2> = {}): HistoryResponseV2 => ({
+  ...HISTORY_BASE,
   ...over,
 });
 

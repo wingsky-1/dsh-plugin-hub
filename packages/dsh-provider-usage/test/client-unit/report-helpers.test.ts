@@ -4,28 +4,12 @@
  * 每条判据守护一条可改坏的事实（把对应实现改坏即红）：四段解析/合成往返、
  * 非标准回退、字数预算与约束计数、{stats} 注入点永不丢失、三区脏检查语义
  * （目录按集合比对）。被测对象为 src/client/report-helpers.ts 真实源码
- * （esbuild 即时打包，同 unit-trend-view 先例；report.tsx 顶部 import react，
+ * （client-unit 层直连源码导入；report.tsx 顶部 import react，
  * node 环境不可直载，故只测纯逻辑层）。
  */
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build as esbuildBuild } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { zh, en } from "../../src/client/locales.ts";
-
-const pkgDir = fileURLToPath(new URL("../../", import.meta.url));
-
-const bundle = await esbuildBuild({
-  entryPoints: [join(pkgDir, "src/client/report-helpers.ts")],
-  bundle: true,
-  format: "esm",
-  write: false,
-  logLevel: "silent",
-});
-const h = await import(
-  "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64")
-);
-const {
+import {
   parsePrompt,
   composePrompt,
   promptSectionStats,
@@ -40,7 +24,7 @@ const {
   locatePendingRow,
   reportRetryView,
   HISTORY_PAGE_SIZE,
-} = h;
+} from "../../src/client/report-helpers.ts";
 
 // 第二事实源：手写标准四段模板（不从实现 import，避免同源期望）
 const STD_DAILY = [
@@ -279,7 +263,13 @@ describe("reasoningEffort：清除与保存载荷", () => {
   });
 
   it("未设置 effort 时保存整份配置且 JSON 不出现该字段", () => {
-    const config = {
+    const config: {
+      provider: string;
+      model: string;
+      directories: string[];
+      push: { enabled: boolean };
+      reasoningEffort?: string;
+    } = {
       provider: "vendor",
       model: "vendor::model",
       directories: ["work"],
@@ -291,9 +281,12 @@ describe("reasoningEffort：清除与保存载荷", () => {
   });
 
   it("已设置 effort 时保存 opaque ID 原值", () => {
-    const body = JSON.parse(
-      reportConfigPayload(withReasoningEffort({ provider: "vendor", model: "m" }, "vendor::deep")),
-    );
+    const config: {
+      provider: string;
+      model: string;
+      reasoningEffort?: string;
+    } = { provider: "vendor", model: "m" };
+    const body = JSON.parse(reportConfigPayload(withReasoningEffort(config, "vendor::deep")));
     expect(body.reasoningEffort).toBe("vendor::deep");
   });
 });

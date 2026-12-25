@@ -2,7 +2,7 @@
  * dsh-provider-usage — 报告配置 P0 纯逻辑（#940）。
  *
  * 客户端干净模块纪律：本文件零 React / 零 DOM / 零 import（纯函数），
- * report.tsx 经相对 import 消费；单测经 esbuild 即时打包直测（trend-math 先例）。
+ * report.tsx 经相对 import 消费；单测由 test/client-unit 直连源码覆盖（trend-math 同款）。
  * 服务端默认模板文本是唯一事实源（server/shared/prompts.ts），此处只认
  * 四个中文语义块头（结构头兼容日报「（按顺序）」变体），不复述模板内容。
  */
