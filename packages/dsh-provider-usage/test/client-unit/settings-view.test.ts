@@ -1,39 +1,14 @@
 /**
  * dsh-provider-usage — 设置页纯视图层单测（#732 客户端面拆解）。
  *
- * 被测对象为 src/client/settings/settings-view.ts 真实源码（esbuild 即时打包，
- * 同 unit-float-view 先例）。虚拟入口把 shared/client/i18n.js 的 bindLocale 与
- * settings-view 的导出打进同一份模块实例，才能在用例里把 t 绑成可断言的假翻译。
+ * 被测对象为 src/client/settings/settings-view.ts 真实源码（client-unit 层直连源码导入）。
+ * bindLocale 从 shared/client/i18n.js 直连，与 settings-view 的相对 import 解析到同一模块实例，
+ * 才能在用例里把 t 绑成可断言的假翻译。
  * 离线纪律：无网络、无 DOM、无真实时钟（fake timers 固定 Date.now()）。
  */
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build as esbuildBuild } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const pkgDir = fileURLToPath(new URL("../../", import.meta.url));
-const i18nPath = join(pkgDir, "..", "..", "shared", "client", "i18n.js");
-const viewPath = join(pkgDir, "src", "client", "settings", "settings-view.ts");
-
-const bundle = await esbuildBuild({
-  stdin: {
-    contents: [
-      `export { bindLocale } from ${JSON.stringify(i18nPath)};`,
-      `export * from ${JSON.stringify(viewPath)};`,
-    ].join("\n"),
-    resolveDir: pkgDir,
-    loader: "ts",
-  },
-  bundle: true,
-  format: "esm",
-  write: false,
-  logLevel: "silent",
-});
-const mod = await import(
-  "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64")
-);
-const {
-  bindLocale,
+import { bindLocale } from "../../../../shared/client/i18n.js";
+import {
   candidatesByProviderOf,
   errorIndexOf,
   ioTotalsOf,
@@ -42,7 +17,8 @@ const {
   topShareOf,
   statusLabel,
   providerStatusMeta,
-} = mod;
+} from "../../src/client/settings/settings-view.ts";
+import type { TrendDayBucket, TrendDayResponse } from "../../src/client/settings/usage.tsx";
 
 function bindFakeLocale(): void {
   bindLocale(
@@ -61,13 +37,13 @@ function bindFakeLocale(): void {
   );
 }
 
-const bucket = (key: string, total: number | null): Record<string, unknown> => ({
+const bucket = (key: string, total: number | null): TrendDayBucket => ({
   key,
   total,
   parts: [],
 });
 
-const trendDay = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+const trendDay = (over: Partial<TrendDayResponse> = {}): TrendDayResponse => ({
   ok: true,
   series: [],
   summary: {
@@ -120,7 +96,7 @@ describe("settings-view：candidatesByProviderOf", () => {
     const m = candidatesByProviderOf({
       host: [{ name: "u1", label: "U1", providers: ["x"], source: "user-file", file: null }],
     });
-    expect(Object.keys(m.get("x")[0]).sort()).toEqual(["label", "name", "source"]);
+    expect(Object.keys(m.get("x")![0]).sort()).toEqual(["label", "name", "source"]);
   });
 });
 
@@ -189,6 +165,7 @@ describe("settings-view：deltaOf", () => {
   it("已就绪 → 经 trendDelta 投影（此处只锁「非 null 且带 text」这一层接线）", () => {
     const d = deltaOf(trendDay());
     expect(d).not.toBeNull();
+    if (d === null) throw new Error("deltaOf(trendDay()) returned null");
     expect(typeof d.text).toBe("string");
   });
 });

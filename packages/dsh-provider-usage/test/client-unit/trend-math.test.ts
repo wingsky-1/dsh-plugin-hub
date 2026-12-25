@@ -4,33 +4,17 @@
  * 覆盖方案 §3.5 要求的客户端判定面：范围档位矩阵（粒度 × retentionDays）、
  * 月键标签、部分桶起点、nice 上界、Y 域口径（#589 桶堆叠合计）、
  * 空桶/部分桶的 SVG 形态断言。
- * 被测对象为 src/client/trend-math.ts 真实源码（esbuild 即时打包，同 unit-detect
- * 先例；trend.tsx 顶部 import react，node 测试环境不可直载）。i18n 未装配时回落
+ * 被测对象为 src/client/trend-math.ts 真实源码（client-unit 层直连源码导入；
+ * trend.tsx 顶部 import react，node 测试环境不可直载）。i18n 未装配时回落
  * key 本体（shared/client/i18n.js 行为零变化），SVG 断言不依赖文案。
  * provider 名不受信——escHtml 注入面一并覆盖。
  *
  * 结构：原 `test(...)` 块 → 一个 describe，块内每条断言 → 一个 it；循环内的
  * 参数化断言按取值展开为多个 it。
  */
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build as esbuildBuild } from "esbuild";
 import { describe, expect, it } from "vitest";
-
-const pkgDir = fileURLToPath(new URL("../../", import.meta.url));
-
-// ---- 即时打包 src/client/trend-math.ts（真实源码直测；无 __DSH_ROUTES__ 消费面）----
-const mathBundle = await esbuildBuild({
-  entryPoints: [join(pkgDir, "src/client/trend-math.ts")],
-  bundle: true,
-  format: "esm",
-  write: false,
-  logLevel: "silent",
-});
-const math = await import(
-  `data:text/javascript;base64,${Buffer.from(mathBundle.outputFiles[0].text).toString("base64")}`
-);
-const {
+import { bindLocale } from "../../../../shared/client/i18n.js";
+import {
   fmtCompact,
   trendDelta,
   fmtAxisLabel,
@@ -60,7 +44,7 @@ const {
   heatCells,
   composeShares,
   isDirMode,
-} = math;
+} from "../../src/client/trend-math.ts";
 
 // #633 分片 b2：i18n 未装配时 t() 回落 key 本体（shared/client/i18n.js 约定），
 // 本文件所有未识别展示断言均以 key 字面为预期值（运行时装配后即「未识别」译文）。
@@ -304,7 +288,7 @@ describe("stackedBarsSvg：空桶虚位 / 部分桶描边 / data-bucket 委托�
       segs: [{ id: "p1", value: 100 }],
       visibleTotal: 100,
       none: false,
-      mark: "edge",
+      mark: "edge" as const,
     },
     {
       key: "2026-02-03",
@@ -314,7 +298,7 @@ describe("stackedBarsSvg：空桶虚位 / 部分桶描边 / data-bucket 委托�
       ],
       visibleTotal: 100,
       none: false,
-      mark: "ongoing",
+      mark: "ongoing" as const,
     },
   ];
   const svg = stackedBarsSvg({ bars, gran: "day", ticks: niceTicks(100).ticks, width: 480 });
@@ -996,5 +980,22 @@ describe("isDirMode：目录维度生效判定", () => {
   it("provider 面全空即假", () => {
     expect(isDirMode({}, "")).toBe(false);
     expect(isDirMode({ dirs: [] }, "")).toBe(false);
+  });
+});
+
+// 模块身份验证：bindLocale 必须与 trend-math 的相对 import 解析到同一 i18n 模块实例，
+// 否则活绑定不生效（此块置于文件末尾，前面未装配断言均先按 key 回落执行）。
+describe("client-unit 模块身份：bindLocale 与 trend-math 共用 shared/client/i18n.js", () => {
+  it("绑定假翻译后 trend-math 的 t 即时生效", () => {
+    bindLocale(
+      {
+        bind:
+          () =>
+          (key: string): string =>
+            `i18n:${key}`,
+      },
+      "providerUsage",
+    );
+    expect(dirDisplayLabel("")).toBe("i18n:trendDirUnidentified");
   });
 });
