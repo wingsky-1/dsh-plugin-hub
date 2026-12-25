@@ -139,11 +139,10 @@ function validatePolicyShape(policy) {
   }
   const faults = [];
   checkStringArray(policy.protectedPaths, "protectedPaths", faults);
-  if (
-    policy.initialCalibrationApplied !== undefined &&
-    typeof policy.initialCalibrationApplied !== "boolean"
-  ) {
-    faults.push("initialCalibrationApplied must be a boolean");
+  for (const key of ["initialCalibrationApplied", "methodologyCalibrationApplied"]) {
+    if (policy[key] !== undefined && typeof policy[key] !== "boolean") {
+      faults.push(`${key} must be a boolean`);
+    }
   }
   if (!isPlainObject(policy.quality)) {
     faults.push("quality must be an object");
@@ -177,11 +176,10 @@ function validateHeadUnitContainers(packages, faults) {
 
 function headContainerFaults(headPolicy) {
   const faults = [];
-  if (
-    headPolicy.initialCalibrationApplied !== undefined &&
-    typeof headPolicy.initialCalibrationApplied !== "boolean"
-  ) {
-    faults.push("initialCalibrationApplied must be a boolean");
+  for (const key of ["initialCalibrationApplied", "methodologyCalibrationApplied"]) {
+    if (headPolicy[key] !== undefined && typeof headPolicy[key] !== "boolean") {
+      faults.push(`${key} must be a boolean`);
+    }
   }
   const { quality } = headPolicy;
   if (quality === undefined) {
@@ -308,10 +306,8 @@ function compareNumericMetric(
     return;
   }
   if (isMetric(baseValue) && weakerDirection(baseValue, headValue)) {
-    if (calibration === true) {
-      notices.push(
-        `initial calibration: ${metricPath} decreased from ${baseValue} to ${headValue}`,
-      );
+    if (calibration !== null) {
+      notices.push(`${calibration}: ${metricPath} decreased from ${baseValue} to ${headValue}`);
     } else {
       problems.push(`${metricPath} decreased from ${baseValue} to ${headValue} (weakened)`);
     }
@@ -456,6 +452,31 @@ function headMissingResult(basePolicy, notices) {
   return { code: 1, problems: ["ci/policy.json deleted in head (removes policy source)"], notices };
 }
 
+const CALIBRATION_FLAGS = ["initialCalibrationApplied", "methodologyCalibrationApplied"];
+
+function calibrationFor(basePolicy, headPolicy, problems, notices) {
+  for (const key of CALIBRATION_FLAGS) {
+    if (basePolicy[key] === true && headPolicy[key] !== true) {
+      problems.push(`${key} cannot be removed (one-shot calibration)`);
+    }
+  }
+  if (
+    basePolicy.methodologyCalibrationApplied !== true &&
+    headPolicy.methodologyCalibrationApplied === true
+  ) {
+    notices.push("methodology calibration enabled");
+    return "methodology calibration";
+  }
+  if (
+    basePolicy.initialCalibrationApplied !== true &&
+    headPolicy.initialCalibrationApplied === true
+  ) {
+    notices.push("initial calibration enabled");
+    return "initial calibration";
+  }
+  return null;
+}
+
 function comparePresentPolicies(basePolicy, headPolicy, units, notices) {
   const baseFaults = validatePolicyShape(basePolicy);
   if (baseFaults.length > 0) {
@@ -467,17 +488,7 @@ function comparePresentPolicies(basePolicy, headPolicy, units, notices) {
   }
   const problems = [];
   const faults = [];
-  const calibration =
-    basePolicy.initialCalibrationApplied !== true && headPolicy.initialCalibrationApplied === true;
-  if (
-    basePolicy.initialCalibrationApplied === true &&
-    headPolicy.initialCalibrationApplied !== true
-  ) {
-    problems.push("initialCalibrationApplied cannot be removed (one-shot baseline calibration)");
-  }
-  if (calibration) {
-    notices.push("initial baseline calibration enabled");
-  }
+  const calibration = calibrationFor(basePolicy, headPolicy, problems, notices);
   compareProtectedPaths(basePolicy, headPolicy, problems, faults);
   compareGlobalThresholds(basePolicy, headPolicy, problems, faults);
   compareRequiredLists(basePolicy, headPolicy, problems, faults);
