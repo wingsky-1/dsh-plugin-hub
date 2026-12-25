@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | 本地 | 手动 `pnpm check`（当前工作树改动）、`pnpm check:pr`（以 `origin/main` 为基模拟 PR）、`pnpm check:all`（全仓，发布前/大改动） | 与 CI 同一份计划：受影响包 build/test/typecheck/导出面/产物检查 + 受影响静态检查 | 低级错误；免等 CI |
 | PR 必过 | `.github/workflows/ci.yml`（pull_request / push main） | `plan` → `package` 矩阵（受影响包）∥ `static` → `gate` 汇合断言 | 不能合入的改动 |
-| 质量棘轮 | `.github/workflows/quality.yml`：夜间 `schedule`（UTC 20:00，cron `0 20 * * *`）、手动 `workflow_dispatch`、`release.yml` 的 `workflow_call` | `measure`（`pnpm quality`：`runner local --all` + `test:contract` + 覆盖率采集）∥ 变异分片（按源码目录自动派生、按源码行数加权拆分并按权重降序调度，不保存段配置）→ `report` 对照 policy 下限判分 | 质量下滑；发布前质量不达标 |
+| 质量棘轮 | `.github/workflows/quality.yml`：夜间 `schedule`（UTC 20:00，cron `0 20 * * *`）、手动 `workflow_dispatch`、`release.yml` 的 `workflow_call` | `measure`（`pnpm quality`：`runner local --all` + `test:contract` + 覆盖率采集）∥ 变异分片（按源码目录自动派生、以源码行数为权重按总权重降序调度，不拆桶、不保存段配置）→ `report` 对照 policy 下限判分 | 质量下滑；发布前质量不达标 |
 | 发布 | 推 `v*` tag 触发的 `.github/workflows/release.yml` | 先调用 Quality 流程全量实测；通过后校验版本、构建、发布证据、`pnpm publish` | 带质量退化发布 |
 
 ## 本地命令
@@ -43,16 +43,27 @@
 ## 变异分片与并行
 
 - 分片由 `deriveShards`（[ci/quality.mjs](../ci/quality.mjs)）从工作区源码实时派生，不保存分片清单或
-  派生的 Stryker 配置：先按源码目录分桶，再以文件源码行数（内容换行数，末尾无换行残行计一行）为权重。
-  桶总权重不超过 `MUTATION_SHARD_MAX_LINES`（1500 行，按本仓约 6.9 万行校准）时保留原
-  `<unit>-<bucket>` id 不拆分；超过时按（权重降序、路径升序）确定性 LPT 贪心分到当前最轻的块，
-  生成 `<unit>-<bucket>-1`、`-2`… 编号。最终分片按总权重降序（同权重按 id）排序，最重的分片先启动。
+  派生的 Stryker 配置：先按源码目录分桶，每个桶恰为一个 `<unit>-<bucket>` 分片（不拆分桶），
+  文件权重为源码行数（内容换行数，末尾无换行残行计一行）。最终分片按桶总权重降序（同权重按 id）
+  排序，最重的桶先启动，作为 LPT 调度顺序。
+- 不拆桶的实测依据（run 51753219497，main 038a50fc，含 #1236 拆分方案）：拆成 74 分片后变异
+  job 耗时总和从 219.6 升至 259.9 job-min，变异收尾从 23.2m 升至 25.4m（相对 run 起点），
+  Quality 总耗时 25.7m（旧 Quality 约 23.4m；旧 Release 含 publish 共 25.7m，亦无改进）；
+  原因是单文件主导桶无法靠拆桶提速——`dsh-provider-usage-shared` 含
+  `packages/dsh-provider-usage/src/shared/sanitize.ts`（141 个 timeout 变异体）仍需 16.5m，
+  且按块行数排序把它推迟到 8.9m 才启动（尾 25.4m），拆分还使 dry-run/启动开销翻倍。按 run
+  51736421052 的 50 个未拆桶与原始 job 时长模拟（源码行数权重降序 + max-parallel 16）：四个大桶
+  （shared、registry、aggregate、schedule）与 `dsh-mcp-manager-server-connection` 均从 t=0 启动，
+  变异尾耗时投影约 16.9m（旧 23.2m、拆分后 25.4m），Release 约 20m。
 - `.github/workflows/quality.yml` 的 `mutation` 矩阵 `max-parallel: 16`，在 GitHub 标准 20 并发上限内
   为 `measure` 与 PR CI 留余量；单分片 `timeoutMinutes` 保持 45 分钟。
 - Stryker `timeoutMS` 保持 60 秒：30 秒方案在未拆分的 `dsh-mcp-manager-server-shared` 分片实测
   （dry-run 净测试 21.6 秒）时，`compose.ts:283` 的悬挂变异体从 `Killed` 变为 `Timeout`（该分片
-  killed 304→303、timeout 0→1、survived 96→96、noCoverage 35→35，得分同为 76.00）；按「出现新增
-  timeout 即保留保守值」维持 60 秒。后续若再降，须在更多未拆分分片上验证无新增 timeout 或分数掩盖。
+  killed 304→303、timeout 0→1、survived 96→96、noCoverage 35→35，得分同为 76.00）；随后在
+  `dsh-provider-usage-shared-2`（`sanitize.ts`，583 个变异体）30 秒探针中又发现 2 个
+  `Survived → Timeout` 掩盖（killed 250、timeout 145→147、survived 14→12，quality 公式得分
+  96.58→97.07 虚增）。按「禁止 Survived/NoCoverage→Timeout 掩盖」判据拒绝 30 秒方案，维持 60 秒；
+  后续若再降，须先处理 static-survivor 超时掩盖问题并在多分片基线上验证无任何掩盖。
 
 ## 退出码三态
 

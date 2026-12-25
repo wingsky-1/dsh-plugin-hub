@@ -28,12 +28,6 @@ const KNOWN_MUTANT_STATUSES = new Map([
 // Known Stryker statuses excluded from its covered mutation score (like ignored mutants).
 const INVALID_MUTANT_STATUSES = new Set(["runtimeerror", "compileerror"]);
 const ISSUE_TITLE = "chore(quality): 质量棘轮未达标";
-// Weighted shard planning threshold in source lines. Calibrated on this repo
-// (2026-12: 50 directory buckets, 68,989 source lines, largest bucket 8,556
-// lines): splitting buckets above 1,500 lines and LPT-sorting produces 74
-// shards with a 2,007-line maximum (one inseparable file, the notifier client
-// entry) and a ~4.5k-line predicted peak worker load at max-parallel 16.
-export const MUTATION_SHARD_MAX_LINES = 1500;
 
 class CliError extends Error {
   name = "CliError";
@@ -108,51 +102,22 @@ function createFileWeigher(root) {
   };
 }
 
-// Deterministic LPT assignment: sort files by (weight desc, path asc) and give
-// each to the currently lightest chunk (lowest chunk index on ties). Splitting
-// only happens when total weight exceeds maxLines; chunk count is the minimum
-// needed to keep the average at or below maxLines.
-function splitBucketFiles(files, weightOf, maxLines) {
-  const sorted = [...files].sort((a, b) => weightOf(b) - weightOf(a) || compareText(a, b));
-  const totalWeight = sorted.reduce((sum, file) => sum + weightOf(file), 0);
-  if (totalWeight <= maxLines) return [[...files].sort()];
-  const chunkCount = Math.ceil(totalWeight / maxLines);
-  const chunks = Array.from({ length: chunkCount }, () => ({ files: [], weight: 0 }));
-  for (const file of sorted) {
-    let lightest = chunks[0];
-    for (const chunk of chunks) {
-      if (chunk.weight < lightest.weight) lightest = chunk;
-    }
-    lightest.files.push(file);
-    lightest.weight += weightOf(file);
-  }
-  return chunks.map((chunk) => chunk.files.sort());
+function bucketMapToShards(unit, buckets, testInclude) {
+  return [...buckets].map(([bucket, files]) => ({
+    id: `${unit}-${bucket}`,
+    unit,
+    mutateFiles: [...files].sort(),
+    testInclude,
+    timeoutMinutes: 45,
+  }));
 }
 
-function bucketMapToShards(unit, buckets, testInclude, weightOf) {
-  const shards = [];
-  for (const [bucket, files] of buckets) {
-    const baseId = `${unit}-${bucket}`;
-    const chunks = splitBucketFiles(files, weightOf, MUTATION_SHARD_MAX_LINES);
-    for (const [index, mutateFiles] of chunks.entries()) {
-      shards.push({
-        id: chunks.length === 1 ? baseId : `${baseId}-${index + 1}`,
-        unit,
-        mutateFiles,
-        testInclude,
-        timeoutMinutes: 45,
-      });
-    }
-  }
-  return shards;
-}
-
-function packageShardsFor(root, unit, excludePatterns, testInclude, weightOf) {
+function packageShardsFor(root, unit, excludePatterns, testInclude) {
   const buckets = new Map();
   for (const rel of sourceFiles(root, `packages/${unit}/src`, excludePatterns)) {
     addBucket(buckets, packageBucketForFile(unit, rel), rel);
   }
-  return bucketMapToShards(unit, buckets, testInclude, weightOf);
+  return bucketMapToShards(unit, buckets, testInclude);
 }
 
 function packageTestInclude(root, unit) {
@@ -163,13 +128,13 @@ function packageTestInclude(root, unit) {
   return globSync(e2e, { cwd: root }).length > 0 ? [...layers, e2e] : layers;
 }
 
-function sharedShardsFor(root, excludePatterns, packageTestIncludes, weightOf) {
+function sharedShardsFor(root, excludePatterns, packageTestIncludes) {
   const buckets = new Map();
   for (const rel of sourceFiles(root, "shared", excludePatterns)) {
     addBucket(buckets, sharedBucketForFile(rel), rel);
   }
   const testInclude = [ROOT_LAYERS["shared-mutation"], ...packageTestIncludes];
-  return bucketMapToShards("shared", buckets, testInclude, weightOf);
+  return bucketMapToShards("shared", buckets, testInclude);
 }
 
 /**
@@ -179,13 +144,16 @@ function sharedShardsFor(root, excludePatterns, packageTestIncludes, weightOf) {
  * become `entry`); sources under `src/server/<domain>/...` bucket by domain as
  * `server-<domain>` while top-level server files stay in `server`. Shared
  * sources split into `core` (`shared/*.ts`) and `client` (`shared/client/**`).
- * Files excluded by policy are never mutated.
+ * Files excluded by policy are never mutated. Each bucket becomes exactly one
+ * shard with id `<unit>-<bucket>` and sorted mutate files.
  *
- * Each file's weight is its source line count. Buckets at or below
- * MUTATION_SHARD_MAX_LINES keep their base `<unit>-<bucket>` id and are never
- * split; heavier buckets split into balanced chunks with `-1`, `-2`... ids via
- * deterministic LPT file assignment. Shards are ordered by descending total
- * weight with id tie-break so the heaviest chunks start first (LPT scheduling).
+ * Each file's weight is its source line count. Shards are ordered by descending
+ * total weight with id tie-break so the heaviest buckets start first (LPT
+ * scheduling). Buckets are deliberately not split: files such as
+ * `packages/dsh-provider-usage/src/shared/sanitize.ts` dominate their bucket's
+ * mutation runtime, so splitting
+ * directory buckets only adds dry-run/startup overhead and delays the heavy
+ * piece behind lighter chunks.
  */
 export function deriveShards(root, units, policy) {
   const unitNames = (units ?? []).map((unit) => (typeof unit === "string" ? unit : unit.unit));
@@ -197,10 +165,10 @@ export function deriveShards(root, units, policy) {
     if (unit === "shared") continue;
     const testInclude = packageTestInclude(root, unit);
     packageTestIncludes.push(...testInclude);
-    shards.push(...packageShardsFor(root, unit, excludePatterns, testInclude, weightOf));
+    shards.push(...packageShardsFor(root, unit, excludePatterns, testInclude));
   }
   if (unitNames.includes("shared")) {
-    shards.push(...sharedShardsFor(root, excludePatterns, packageTestIncludes, weightOf));
+    shards.push(...sharedShardsFor(root, excludePatterns, packageTestIncludes));
   }
   return shards
     .map((shard) => ({
