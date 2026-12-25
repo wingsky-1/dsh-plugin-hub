@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CHUNKS,
   GEN,
@@ -70,7 +70,7 @@ function registerFailureCases(state: FailureState): void {
 describe("generate：失败路径（流异常 / 取消 / 空正文 / 路由不可解析）", () => {
   const state = {} as FailureState;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 流异常 → 失败元数据（不抛；正文空）
     const boom = fakeLlm(CHUNKS, { throwInStream: RAW_PROVIDER_FAILURE });
     state.r1 = await generateReport(GEN({ llm: boom.llm }));

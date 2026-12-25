@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CFG,
   ReportScheduler,
@@ -46,7 +46,7 @@ describe("ReportTaskQueue：串行单飞 + 入队去重（#625/#626）", () => {
   let callsAtLeastOne: boolean;
   let fourthId: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     let calls = 0;
     const queue = new ReportTaskQueue({
       executor: async () => {
@@ -76,6 +76,8 @@ describe("ReportTaskQueue：串行单飞 + 入队去重（#625/#626）", () => {
     // failed 任务不在 queued/running → 可重新提交（新 taskId）
     const fourth = queue.submit(due);
     fourthId = fourth.taskId;
+    // 收束第四任务的异步执行链：不让 fire-and-forget 执行落到 hook 返回之后
+    await pollUntil(() => queue.get(fourthId)?.status === "failed", 5000, 5);
   });
 
   it("force 升级既有任务", () => {
