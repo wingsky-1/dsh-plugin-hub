@@ -19,7 +19,7 @@
  * apply-settings-shape.test.ts / apply-config-shape.test.ts / apply-listeners-shape.test.ts
  * （#1174 shape 拆分，fullName 与断言逐字保留）。
  */
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -47,6 +47,7 @@ beforeEach(async () => {
 const { McpManager } = await import("../../src/server/connection/orchestrator/interface.ts");
 import type { McpMiddleware } from "../../src/server/connection/runtime/interface.ts";
 import type { McpManagerService } from "../../src/shared/interface.ts";
+import { normalizeServer } from "../../src/server/config/interface.ts";
 const { McpStore, saveDisabledTools } = await import("../../src/server/store/interface.ts");
 const { mountLedger, mountServer, releaseLifecycle } =
   await import("../../src/server/servers/lifecycle/interface.ts");
@@ -468,6 +469,42 @@ describe("#767 笔 1a：ctx.wsMcpManager.getTools 行为判据", () => {
     await connectedService(svc);
     await svc.disconnect("g1");
     expect(svc.getTools("g1"), "断开后条目已拆 → 不再返回工具").toEqual([]);
+  });
+});
+
+describe("外部 mcp.json 变更触发 watcher 自动重读", () => {
+  let prevHome: string | undefined;
+  let homeDir: string;
+  beforeEach(() => {
+    prevHome = process.env.DSH_HOME;
+    homeDir = makeTempDir("dsh-mcp-mgr-watch-");
+    process.env.DSH_HOME = homeDir;
+  });
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+  });
+
+  it("外部写入 disabled 服务器后 watcher 刷新，走 wsMcpManager 查询面", async () => {
+    const { svc } = await appliedService(homeDir);
+    writeFileSync(
+      join(homeDir, "mcp.json"),
+      JSON.stringify({
+        version: 1,
+        servers: [
+          normalizeServer({ name: "w1", transport: "stdio", command: "true", enabled: false }),
+        ],
+      }),
+      "utf8",
+    );
+    await pollUntil(
+      "watcher 重读外部 mcp.json 并进 summary",
+      () => svc.getStatus("w1") !== undefined,
+      { timeoutMs: 5000 },
+    );
+    expect(svc.getStatus("w1")?.name).toBe("w1");
+    expect(svc.getStatus("ghost")).toBeUndefined();
+    expect(svc.list().map((server) => server.name)).toContain("w1");
   });
 });
 

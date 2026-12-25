@@ -59,6 +59,7 @@ export function installMiddlewareShapeComposition() {
 }
 
 export async function releaseMiddlewareShapeComposition() {
+  await drainPendingAsync();
   releaseCompositionPorts();
   await drainPendingAsync();
 }

@@ -319,6 +319,7 @@ export function setupManagerTestLifecycle() {
   });
 
   afterEach(async () => {
+    await drainPendingAsync();
     releaseCompositionPorts();
     await drainPendingAsync();
   });

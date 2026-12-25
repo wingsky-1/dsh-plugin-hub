@@ -604,7 +604,7 @@ export function releaseCompositionPorts(): void {
  * 会对生产路径形成静态变异命中。清理后等待事件循环转空，确保这些续体仍归属本用例。
  */
 export async function drainPendingAsync(): Promise<void> {
-  for (let i = 0; i < 2; i += 1) {
+  for (let i = 0; i < 4; i += 1) {
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
