@@ -23,8 +23,9 @@
 
 ## B. 安全面（hub 红线）
 
-- 路由保留 loopback 快路径；非回环短请求覆盖官方 `requestRejection` 的
-  401/403/undefined/fail-closed 后再判方法错 405；非回环 SSE 覆盖 admitted Peer 生命周期。
+- 路由显式 `auth: "anonymous"` 并保留 loopback 快路径；非回环短请求覆盖官方
+  `requestRejection`（0.2）/ `admit`（0.3）的 401/403/503/undefined 与伪 Peer
+  fail-closed 后再判方法错 405；非回环 SSE 覆盖 admitted Peer 生命周期。
 - 动态执行面：宿主 `import(用户 .mjs)`、客户端 blob import 执行——
   信任级是否在 README 安全节交代、失败是否只 warn 不阻断。
 - **脱敏护栏覆盖面 = 出口全覆盖 + 绕过形态抽样实测**：
@@ -129,9 +130,10 @@
 1. **纯函数直测**：Node ≥24 type stripping 直跑 .ts（`node --input-type=module -e` +
    绝对路径 import）；失败先排查 strip-types 语法限制（enum/namespace 等）再降档。
 2. **build 后直跑 lib/index.js**：实例级行为；仅此档需要先 build。
-3. **fake ctx + 路由注入**：路由级/安全准入交互；fake req 同时覆盖 loopback 与
-   非回环官方 `requestRejection` 的 401/403/undefined；非回环长流还应断言
-   `connection.admit` 的 PeerScope 释放与广播停止；async handler 要 await。
+3. **fake ctx + 路由注入**：路由级/安全准入交互；检查路由 `auth: "anonymous"`；fake req
+   同时覆盖 loopback 与非回环官方 `requestRejection`（0.2）/ `admit`（0.3）的
+   401/403/503/undefined 与伪 Peer fail-closed；非回环长流还应断言 `connection.admit`
+   的 PeerScope 释放与广播停止；async handler 要 await。
 
 复现脚本与输出落盘到评审交付目录（脚本头部自描述：目的/前提/预期输出），
 再清 worktree。复现失败先怀疑自己的验证路径，再下「误报」结论。

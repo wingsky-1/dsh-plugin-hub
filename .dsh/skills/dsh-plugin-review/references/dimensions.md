@@ -52,7 +52,9 @@
 **本项目硬约束**（必带入 prompt）：
 - DSH 部署在 Linux 服务器，可能经**原生 HTTPS 局域网入口**被 Windows / iPad / iOS
   手机三种形态访问；另有本机 localhost 桌面与隧道形态。插件 API 保留 loopback 快路径，
-  非回环短请求须经官方 `requestRejection` 验证才可准入；SSE 等长流还须经
+  插件路由显式 `auth: "anonymous"` 保留自有围栏（0.3 WebServer 默认 `required`；0.3
+  connection 仍做 Host/Origin 检查）。非回环短请求经官方 `requestRejection`（0.2）/
+  `connection.admit`（0.3）验证并处理 401/403/503/fail-closed 才可准入；SSE 等长流还须经
   `connection.admit` 保留 PeerScope 并绑定释放生命周期。LAN 可用性仍须逐插件隔离验证，
   TLS 本身不等于认证或放行。
 - 界面必须：响应式（320-414px 窄屏）、触控友好（≥44px 目标、无鼠标拖拽）、
