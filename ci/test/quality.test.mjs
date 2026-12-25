@@ -37,6 +37,20 @@ function isSourceExtension(rel) {
   return rel.endsWith(".ts") || rel.endsWith(".tsx");
 }
 
+test("source-path resolves Stryker sandbox files back to the workspace", async () => {
+  const { originalDir, originalFilePath } = await import("../../test/source-path.ts");
+  const sandboxFile =
+    "file:///repo/.stryker-tmp/sandbox-abc/packages/dsh-notifier/test/client-unit/demo.test.ts";
+  const workspaceFile = "file:///repo/packages/dsh-notifier/test/client-unit/demo.test.ts";
+  assert.equal(originalFilePath(sandboxFile), originalFilePath(workspaceFile));
+  assert.equal(originalDir(sandboxFile), originalDir(workspaceFile));
+  assert.ok(
+    originalFilePath(workspaceFile).endsWith(
+      path.join("packages", "dsh-notifier", "test", "client-unit", "demo.test.ts"),
+    ),
+  );
+});
+
 test("deriveShards covers every quality unit with non-empty unique shards", () => {
   const units = qualityUnits(ROOT);
   const shards = deriveShards(ROOT, units, POLICY);
@@ -237,6 +251,10 @@ test("scoreMutationReports tallies statuses and computes score", () => {
           { status: "NoCoverage" },
           { status: "NoCoverage" },
           { status: "NoCoverage" },
+          {
+            status: "Ignored",
+            statusReason: 'Ignored because of excluded mutation "StringLiteral"',
+          },
         ],
       },
     },
@@ -297,6 +315,16 @@ test("scoreMutationReports faults on unexpected mutant statuses", () => {
       () => scoreMutationReports({ [shard.id]: report }, [shard]),
       /unexpected mutant status/,
       String(status),
+    );
+  }
+  for (const statusReason of [undefined, "Ignored by user", ""]) {
+    const report = {
+      files: { "a.ts": { mutants: [{ status: "Ignored", statusReason }] } },
+    };
+    assert.throws(
+      () => scoreMutationReports({ [shard.id]: report }, [shard]),
+      /unexpected mutant status/,
+      String(statusReason),
     );
   }
 });

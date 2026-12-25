@@ -67,6 +67,18 @@ test("quality.yml scopes issues:write to the report job", () => {
   }
 });
 
+test("quality.yml builds packages before running mutation shards", () => {
+  const workflow = loadWorkflow("quality.yml");
+  const steps = jobSteps(workflow.jobs.mutation);
+  const buildIndex = steps.findIndex((step) => step.run === "pnpm build");
+  const shardIndex = steps.findIndex((step) =>
+    String(step.run ?? "").includes("node ci/quality.mjs shard"),
+  );
+  assert.ok(buildIndex >= 0, "mutation job must build packages");
+  assert.ok(shardIndex >= 0, "mutation job must run a mutation shard");
+  assert.ok(buildIndex < shardIndex, "build step must precede the shard run");
+});
+
 test("quality.yml uploads quality report artifacts", () => {
   const workflow = loadWorkflow("quality.yml");
   const steps = jobSteps(workflow.jobs.report);

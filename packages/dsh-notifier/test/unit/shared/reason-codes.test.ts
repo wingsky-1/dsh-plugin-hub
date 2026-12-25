@@ -8,13 +8,13 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { originalDir } from "../../../../../test/source-path.ts";
 
 import { REASON_CODES, REASON_LEGACY, SOUND_WARNING_CODES } from "../../../src/shared/interface.ts";
 import { isSoundWarningCode } from "../../../src/shared/interface.ts";
 
-const pkgDir = fileURLToPath(new URL("../../../", import.meta.url));
+const pkgDir = join(originalDir(import.meta.url), "../../..");
 
 describe("REASON_LEGACY", () => {
   it("字面量与表内位置都钉住（旧散文的收编 code 只有一个）", () => {

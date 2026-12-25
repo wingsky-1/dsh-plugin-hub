@@ -4,12 +4,12 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_KINDS } from "../../src/shared/kinds.ts";
 import { dirtyStatusText, routeSummaryText } from "../../src/client/settings/parts/route-text.ts";
+import { originalDir } from "../../../../test/source-path.ts";
 
-const pkgDir = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
+const pkgDir = join(originalDir(import.meta.url), "../..");
 
 function readClient(rel: string): string {
   return readFileSync(join(pkgDir, rel), "utf8");
