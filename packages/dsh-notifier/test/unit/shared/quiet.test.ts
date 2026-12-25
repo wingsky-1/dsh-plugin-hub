@@ -8,8 +8,8 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { originalDir } from "../../../../../test/source-path.ts";
 
 import {
   QUIET_WINDOWS_LIMIT,
@@ -21,7 +21,7 @@ import { DEFAULT_CONFIG } from "../../../src/server/config/impl/model/index.ts";
 import { normalizeConfig, validateSettings } from "../../../src/server/config/impl/input/index.ts";
 import { inWindow, judgeRequest } from "../../../src/server/pipeline/impl/judge/index.ts";
 
-const pkgDir = fileURLToPath(new URL("../../../", import.meta.url));
+const pkgDir = join(originalDir(import.meta.url), "../../..");
 
 afterEach(() => {
   vi.useRealTimers();

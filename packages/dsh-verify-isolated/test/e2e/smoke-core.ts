@@ -38,27 +38,46 @@ export function verifyCoreContract() {
       freePort = await core.findFreePort();
       readDshPort = core.readDshPort;
 
-      // resolvePkgArg：归一化语义内建（相对路径绝对化 / 包规格原样透传 / ~ 展开）。
-      // 原脚本此处的前提是「cwd = 包根」（注释：smoke 由 pnpm -r 在各包目录执行）；
-      // vitest 的 cwd 是仓库根，故显式切到包根取这批观测值后立刻还原——断言判定不变。
-      const cwdBefore = process.cwd();
-      process.chdir(PKG_ROOT);
-      try {
-        rpSkillsKind = core.resolvePkgArg("skills").kind;
-        rpDotSkillsKind = core.resolvePkgArg("./skills").kind;
-        rpTildeKind = core.resolvePkgArg("~").kind;
-        rpTildeAbs = core.resolvePkgArg("~/x").abs;
-        if (process.platform === "win32") {
-          rpWinTildeAbs = core.resolvePkgArg("~\\x").abs;
-          rpWinDriveKind = core.resolvePkgArg("C:\\abs\\path").kind;
-        }
-        rpAbsKind = core.resolvePkgArg("/abs/path").kind;
-        rpScopeKind = core.resolvePkgArg("@scope/name").kind;
-        rpGitKind = core.resolvePkgArg("https://github.com/a/b.git").kind;
-        rpScopeAbs = core.resolvePkgArg("@scope/name").abs;
-      } finally {
-        process.chdir(cwdBefore);
+      // Stryker's Vitest runner uses worker threads, where process.chdir() is unsupported.
+      // Probe resolvePkgArg from a child process with cwd = PKG_ROOT (same production semantics).
+      const probe = `
+        import { pathToFileURL } from "node:url";
+        const core = await import(${JSON.stringify(pathToFileURL(join(SCRIPTS_DIR, "lib", "verify-core.mjs")).href)});
+        const out = {
+          rpSkillsKind: core.resolvePkgArg("skills").kind,
+          rpDotSkillsKind: core.resolvePkgArg("./skills").kind,
+          rpTildeKind: core.resolvePkgArg("~").kind,
+          rpTildeAbs: core.resolvePkgArg("~/x").abs,
+          rpAbsKind: core.resolvePkgArg("/abs/path").kind,
+          rpScopeKind: core.resolvePkgArg("@scope/name").kind,
+          rpGitKind: core.resolvePkgArg("https://github.com/a/b.git").kind,
+          rpScopeAbs: core.resolvePkgArg("@scope/name").abs,
+          rpWinTildeAbs: core.resolvePkgArg("~\\\\x").abs,
+          rpWinDriveKind: core.resolvePkgArg("C:\\\\abs\\\\path").kind,
+        };
+        console.log(JSON.stringify(out));
+      `;
+      const observed = JSON.parse(
+        execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+          cwd: PKG_ROOT,
+          encoding: "utf8",
+        })
+          .trim()
+          .split("\n")
+          .pop()!,
+      ) as Record<string, string>;
+      rpSkillsKind = observed.rpSkillsKind;
+      rpDotSkillsKind = observed.rpDotSkillsKind;
+      rpTildeKind = observed.rpTildeKind;
+      rpTildeAbs = observed.rpTildeAbs;
+      if (process.platform === "win32") {
+        rpWinTildeAbs = observed.rpWinTildeAbs;
+        rpWinDriveKind = observed.rpWinDriveKind;
       }
+      rpAbsKind = observed.rpAbsKind;
+      rpScopeKind = observed.rpScopeKind;
+      rpGitKind = observed.rpGitKind;
+      rpScopeAbs = observed.rpScopeAbs;
     });
 
     it("EXIT.OK=0（正常完成）", () => {

@@ -82,6 +82,10 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # Raw-Node probes and workspace imports resolve built shared/*.js outputs; build
+      # before Stryker copies the workspace into its sandbox.
+      - name: Build packages
+        run: pnpm build
       - name: Run mutation shard
         run: node ci/quality.mjs shard --id "${{ matrix.shard.id }}"
       - name: Upload mutation report

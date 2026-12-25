@@ -212,8 +212,18 @@ function findMutationReport(reportByPath, shardId) {
   throw new Error(`missing mutation report for shard "${shardId}"`);
 }
 
+const EXCLUDED_MUTATION_IGNORE_REASON = /^Ignored because of excluded mutation "[^"]+"$/;
+
+function isExcludedMutationIgnored(mutant) {
+  return (
+    typeof mutant?.statusReason === "string" &&
+    EXCLUDED_MUTATION_IGNORE_REASON.test(mutant.statusReason)
+  );
+}
+
 function tallyMutant(counts, mutant, context) {
   const status = typeof mutant?.status === "string" ? mutant.status.toLowerCase() : "";
+  if (status === "ignored" && isExcludedMutationIgnored(mutant)) return;
   const key = KNOWN_MUTANT_STATUSES.get(status);
   if (key === undefined) {
     throw new Error(

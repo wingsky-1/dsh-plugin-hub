@@ -20,9 +20,9 @@
  * 无 @ts-nocheck：编译期断言必须真实参与类型检查。
  */
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { originalDir } from "../../../../test/source-path.ts";
 // 提供方视角（与 src/shared/interface.ts 同款相对路径）：shared 类型面单一事实源。
 import type {
   ClientUiConfig,
@@ -204,7 +204,7 @@ const CONTRACT_METHODS: ReadonlyArray<{ name: string; paramCount: number; option
     { name: "list", paramCount: 0, optionalCount: 0 },
   ];
 
-const pkgDir = fileURLToPath(new URL("../../", import.meta.url));
+const pkgDir = join(originalDir(import.meta.url), "../..");
 
 // ── 顶层扫描 helpers（原 extractProvidedServiceMethods 内联体提升，零语义改动；每 helper 均 ≤10/15） ──
 function skipQuoted(s: string, i: number): number {

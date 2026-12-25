@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import type { Context } from "@deepseek-ai/cordis";
 import { beforeAll, describe, expect, it } from "vitest";
 import { build as esbuildBuild } from "esbuild";
+import { originalFilePath } from "../../../../../test/source-path.ts";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import type { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import type {
@@ -558,8 +559,14 @@ registerReportHelperCases(helperStats, helperRangeVar);
 
 // ---------------------------------------------------------------- F6/F7：客户端接线锁定
 
-const reportSource = readSrcFile(join(pkgDir, "src/client/report.tsx"), "utf8");
-const historySource = readSrcFile(join(pkgDir, "src/client/history.tsx"), "utf8");
+const reportSource = readSrcFile(
+  originalFilePath(new URL("../../../src/client/report.tsx", import.meta.url).href),
+  "utf8",
+);
+const historySource = readSrcFile(
+  originalFilePath(new URL("../../../src/client/history.tsx", import.meta.url).href),
+  "utf8",
+);
 
 registerPollingReuseCases(reportSource);
 
