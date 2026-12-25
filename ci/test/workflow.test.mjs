@@ -79,6 +79,17 @@ test("quality.yml builds packages before running mutation shards", () => {
   assert.ok(buildIndex < shardIndex, "build step must precede the shard run");
 });
 
+test("quality.yml runs mutation shards with max-parallel 16", () => {
+  const workflow = loadWorkflow("quality.yml");
+  const strategy = workflow.jobs.mutation?.strategy;
+  assert.equal(strategy?.["max-parallel"], 16);
+  assert.equal(strategy?.["fail-fast"], false);
+  assert.ok(
+    String(strategy?.matrix?.shard ?? "").includes("needs.plan.outputs.shards"),
+    "mutation matrix must come from the plan job output",
+  );
+});
+
 test("quality.yml uploads quality report artifacts", () => {
   const workflow = loadWorkflow("quality.yml");
   const steps = jobSteps(workflow.jobs.report);

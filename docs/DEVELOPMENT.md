@@ -194,8 +194,10 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
   （`packages/<pkg>/src` 或 `shared/`）的包/层各为一个单元；聚合包与纯配置包不在其内。
 - 变异分片由 `ci/quality.mjs` 的 `deriveShards` 从源码目录实时派生：包内按 `src/` 顶层目录
   分桶（顶层文件归 `entry`），`src/server/<domain>/` 再按 domain 拆为 `server-<domain>`
-  （`src/server/` 顶层文件归 `server`），`shared/` 分 `core` / `client`；分片按文件数降序
-  （同数按 id）输出作为 LPT 调度代理；不保存派生的 Stryker 配置目录，不维护段清单/拓扑登记表。
+  （`src/server/` 顶层文件归 `server`），`shared/` 分 `core` / `client`；桶权重为文件源码行数，
+  超过 `MUTATION_SHARD_MAX_LINES`（1500 行）的桶按权重降序、路径升序确定性 LPT 贪心拆成均衡块，
+  id 加 `-1`、`-2`… 后缀（未拆分桶保留原 `<unit>-<bucket>` id）；分片按总权重降序（同权重按 id）
+  输出作为 LPT 调度顺序；不保存派生的 Stryker 配置目录，不维护段清单/拓扑登记表。
   包分片的 `testInclude` 默认是 4 个源码测试层，若该包 4 层均无测试文件则追加 `test/e2e/**`
   回落（如 `dsh-verify-isolated`）。
 - 排除面只在 `ci/policy.json`：`quality.mutation.excludedMutations`（典型字面量算子）、
