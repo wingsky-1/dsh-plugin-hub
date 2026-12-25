@@ -93,9 +93,9 @@ R2 把 T1 原语层从 dsh-provider-usage 的端内面（`src/client/shared/ui/`
   各包 lib/ 产物。**发布物必须自包含**——npm 包内不得残留 `../../shared` 运行时引用。
 - 修改 shared 后回归：`pnpm build && pnpm test`（回归全部插件 smoke）+
   `pnpm typecheck`（shared 声明与消费方类型一致性）。
-- shared 自身回归：`pnpm --filter ./shared test` 同时运行 vitest 变异用例与
-  `node --test` 单测（`shared/test/config-shape.test.ts`、`upgrade-chain.test.ts`、
-  `upgrade-tick.test.ts`）。
+- shared 自身回归：`pnpm --filter @wingsky-1/dsh-shared test` 运行
+  `shared-mutation` project（`shared/test/**/*.mutation.test.ts`），源码直连 `.ts`；
+  preset 见根 `vitest.config.ts`，不再有独立的 `node --test` 单测入口。
 - **真 TypeScript 源码**（#1028 后续重构，取代此前的「js + d.ts 双写 / 不可 TS 化」）：
   shared 实现一律 `.ts`，声明由 tsc 产出、**原地 emit**（与源码同目录，已 gitignore）。
   - 为什么能原地 emit：消费方用相对说明符 `../../shared/paths.js`，而构建是两段式
@@ -128,7 +128,7 @@ R2 把 T1 原语层从 dsh-provider-usage 的端内面（`src/client/shared/ui/`
 4. **无跨 apply 泄漏**：不引入未经卸载监听/闭包/定时器累积（T4/T5 红线）。
 5. **登记行为契约**：本表登记行为契约（如「未装配回落 key 本体」），
    smoke/单测锁定行为；消费方不在本表登记（以各包 src 实际 import 为准）。
-6. **独立测试**：新增模块须带独立单测（如 `shared/test/config-shape.test.ts` 或
+6. **独立测试**：新增模块须带独立单测（如 `shared/test/config-shape.mutation.test.ts` 或
    `shared/test/shared-client.mutation.test.ts`）。
 7. **退役一次做完（无观察期豁免）**：不存在「标注 DEPRECATED 后就地保留一段时间」这条口子
    ——观察期不改变扇入下限（判据同规则 1），因此正确顺序是**先迁移全部消费方**、**再连同

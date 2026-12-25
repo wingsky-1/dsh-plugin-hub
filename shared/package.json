@@ -7,6 +7,6 @@
   "scripts": {
     "build": "tsc -b . --force",
     "typecheck": "tsc -b . --force",
-    "test": "node ../scripts/test/run-vitest.mjs && node --test test/config-shape.test.ts test/upgrade-chain.test.ts test/upgrade-tick.test.ts"
+    "test": "node ../scripts/test/run-vitest.mjs --project shared-mutation --min 10"
   }
 }
