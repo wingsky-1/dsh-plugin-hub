@@ -439,6 +439,7 @@ test("buildStrykerConfig emits required fields and no incremental or thresholds"
   assert.deepEqual(config.mutator.excludedMutations, POLICY.quality.mutation.excludedMutations);
   assert.deepEqual(config.plugins, ["@stryker-mutator/vitest-runner"]);
   assert.equal(config.testRunner, "vitest");
+  assert.equal(config.allowEmpty, true);
   assert.equal(config.concurrency, 16);
   assert.equal(config.timeoutMS, 60000);
   assert.equal(config.dryRunTimeoutMinutes, 5);
