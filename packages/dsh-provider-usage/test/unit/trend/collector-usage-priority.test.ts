@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { TrendCallRecord } from "../../../src/server/collect/interface.ts";
 import { HEADER, T0, callsOf, ev, makeCollector, snapshot } from "./collector-test-support.ts";
 
@@ -24,7 +24,7 @@ describe("collector：用量二选一回归——顶层 usage ?? stream 末条",
   let topOnlyCalls: TrendCallRecord[];
   let streamOnlyCalls: TrendCallRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     // (a) 两处不同值 → 取顶层（优先级钉）
     const a = { id: "s-either-top" };
@@ -136,7 +136,7 @@ describe("collector：用量二选一回归——顶层 usage ?? stream 末条",
 describe("collector：用量二选一回归——顶层 usage ?? stream 末条", () => {
   let packedCalls: TrendCallRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     // 非裸形态（packed text-chunks 内夹带 usage 状 chunk）不认——调用照计、token null
     const session = { id: "s-either-packed" };

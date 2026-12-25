@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   LAST_RUN_SCHEMA,
   deriveLastRun,
@@ -52,7 +52,7 @@ describe("#624 lastRun 推导/闭环判定（纯函数）", () => {
   let pollutedOnly: Partial<Record<ReportPeriod, string>>;
   let y: Partial<Record<ReportPeriod, string>>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     derived = deriveLastRun([
       legacySameDay, // daily 09-06 旧污染（未闭环，被剔除）
       closedDaily, // daily 09-06 已闭环
@@ -184,7 +184,7 @@ describe("#624 ensureLastRunMigrated：迁移写回 + 自愈 + 可重放", () =>
     JSON.stringify({ period, key, startDay: endDay, endDay, generatedAt, ok: true });
   const state = {} as MigrationState;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-report-migrate-"));
     const reports = join(root, "reports");
     mkdirSync(reports, { recursive: true });

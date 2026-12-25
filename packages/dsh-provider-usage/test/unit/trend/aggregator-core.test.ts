@@ -4,7 +4,7 @@
  * 本文件承接 cells/null、日切、回拨、rebuild 与 mergeAggRows；
  * calendar 与 stacked/window 分别在同目录测试文件中覆盖。
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendAggregator, mergeAggRows } from "../../../src/server/aggregate/interface.ts";
 import type {
@@ -19,7 +19,7 @@ import { callOf, cellTotals, counterOf, HOUR } from "./aggregator-test-support.t
 describe("aggregator：cells 累加与 null 语义", () => {
   let cell: TrendCell;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const agg = new TrendAggregator();
     agg.apply(
       callOf({
@@ -73,7 +73,7 @@ describe("aggregator：日切压实", () => {
   let aggRow: TrendAggRow;
   let hourRows: TrendHourRow[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 日切压实：cells 不动、pending 移除、聚合行正确
     const agg = new TrendAggregator();
     agg.apply(
@@ -173,7 +173,7 @@ describe("aggregator：日切压实", () => {
 describe("aggregator：时钟回拨旧日落桶", () => {
   let hasPastBucket: boolean;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 时钟回拨：旧日事件按其本地日落桶（append-only 容忍）
     const agg = new TrendAggregator();
     const past = new Date(2026, 8, 1, 8, 0, 0).getTime(); // 09-01 < DAY0
@@ -200,7 +200,7 @@ describe("aggregator：时钟回拨旧日落桶", () => {
 describe("aggregator：rebuild（agg 行 + 明细/计数行）", () => {
   let cell: TrendCell;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // rebuild：agg 行 + 明细/计数行重建 cells；persisted 标记防二次落盘
     const agg = new TrendAggregator();
     agg.rebuild(
@@ -273,7 +273,7 @@ describe("aggregator：rebuild（agg 行 + 明细/计数行）", () => {
 describe("aggregator：mergeAggRows 同键累加、null-aware", () => {
   let merged: TrendAggRow[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     merged = snapshot(
       mergeAggRows(
         [

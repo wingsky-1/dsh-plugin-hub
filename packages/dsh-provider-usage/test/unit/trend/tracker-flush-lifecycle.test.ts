@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TrendCollector } from "../../../src/server/collect/interface.ts";
@@ -29,7 +29,7 @@ describe("tracker：防抖刷盘 + dispose await 刷盘", () => {
   let unpersistedRows: number;
   let flushed: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = createTrackerRoot("dou-trend-flush-");
     const today = dayKey(T0);
     const tracker = await TrendTracker.start({
@@ -70,7 +70,7 @@ describe("tracker：防抖刷盘 + dispose await 刷盘", () => {
 describe("tracker：dispose await 最终刷盘", () => {
   let detailShardExists: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // dispose await 最终刷盘：事件后立即 dispose，分片必落盘
     const root = createTrackerRoot("dou-trend-dispose-");
     const tracker = await TrendTracker.start({
@@ -100,7 +100,7 @@ describe("tracker：dispose await 最终刷盘", () => {
 describe("tracker：flushNow 语义与 handleDisposed 清理", () => {
   let unpersistedRows: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // session/flush 语义在 tracker 层等价 flushNow；handleDisposed 清理不崩
     const root = createTrackerRoot("dou-trend-flushpt-");
     const tracker = await TrendTracker.start({
@@ -137,7 +137,7 @@ describe("评审修复 P1-3（tracker 级）：flush 部分失败不重复 appen
   let unpersistedAfterSecond: number;
   let pastAggHealed: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // P1-3 tracker 级：flush 部分失败后成功日不重写（不重复 append → 崩溃重建不双算）、
     // 失败日行待下轮补上（时钟回拨过去日 + 分片目录障碍构造 EISDIR）。
     const root = createTrackerRoot("dou-trend-partial2-");
@@ -200,7 +200,7 @@ describe("评审修复 P1-3（tracker 级）：flush 部分失败不重复 appen
 describe("评审修复 P2-6：tracker 侧 onAnomaly 接线到 warn", () => {
   let warnHit: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // P2-6 tracker 接线：collector onAnomaly → tracker 统一 warn 出口
     const warns: string[] = [];
     const root = createTrackerRoot("dou-trend-anomaly-");

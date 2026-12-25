@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { Context } from "@deepseek-ai/cordis";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { build as esbuildBuild } from "esbuild";
 import { originalFilePath } from "../../../../../test/source-path.ts";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
@@ -302,7 +302,7 @@ describe("G1：applyPromptTemplate 双占位（V1）", () => {
 describe("G1：generateReport 注入 {range}（3 次一致）", () => {
   let prompts: string[] = [];
   let oks: boolean[] = [];
-  beforeAll(async () => {
+  beforeEach(async () => {
     prompts = [];
     oks = [];
     for (let i = 0; i < 3; i += 1) {
@@ -361,7 +361,7 @@ describe("G1：runDueReport 落盘 summary.peakHour + 旧 meta 照读", () => {
   let metaText = "";
   let metaOk = false;
   let summaryPeakHour: unknown = "unset";
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-b23-golden-"));
     try {
       const trend = {

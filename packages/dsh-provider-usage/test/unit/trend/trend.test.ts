@@ -2,7 +2,7 @@
 import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TREND_ROW_VERSION, TREND_UNIDENTIFIED } from "../../../src/server/shared/interface.ts";
@@ -218,7 +218,7 @@ describe("#633 A2(a)：旧格式 fixture 重建（聚合权威 + 当日明细不
   let aggBytesUnchanged: boolean;
   let detBytesUnchangedAfterDispose: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     ({
       pastBucketExists,
       pastCell,
@@ -303,7 +303,7 @@ describe("#633 A2(b)：自愈压实路径（旧格式明细无聚合分片）", 
   };
   let warns: string[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A2(b)：自愈压实路径——过去日明细无聚合分片（旧格式行无 dir 键）→ start 触发自愈，
     // 新写聚合分片数值正确、明细分片已删（该路径本来就会重写，断言重写产物而非原文件保留）。
     const root = createRoot("dou-trend-a2-heal-");
@@ -423,7 +423,7 @@ describe("#633 A2(c)：round-trip（旧格式行 rebuild → flushNow → 重读
   let backFields: Awaited<ReturnType<typeof loadLegacyRoundtrip>>["backFields"];
   let noDirKey: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     ({
       cellCalls,
       cellTurns,
@@ -509,7 +509,7 @@ describe("#633 A2(d)：未知键容忍（legacyFlag 不拒绝、不告警）", (
   let cellInput: number | null;
   let warns: string[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A2(d)：未知键容忍——detail 行附加未知字段 legacyFlag:"x" 不被拒绝、不抛错，
     // 其余行正常重建（isValidShardRow 无键白名单遍历，未知键不参与校验 = 通过；
     // 未知键随 JSON.parse 保留在行对象上，rebuild 只累加已知数值字段，无影响）。
@@ -554,7 +554,7 @@ describe("#633 A2 补充：dir 值域防御不回退（空串/非字符串按坏
   let keptSession: string;
   let warnsLength: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A2 补充：dir 值域防御仍是有效防线（与「未知键容忍」正交）——dir 为空字符串/
     // 非字符串时按坏行拒绝并告警，同分片合法行不受连坐（A1 校验语义不因 A2 放宽回退）。
     const root = createRoot("dou-trend-a2-dirguard-");
@@ -596,7 +596,7 @@ describe("#633 修复：真实升级场景端到端（旧 agg-only 分片重启�
   let pastBarHasValue: boolean;
   let stackedDirs: Array<{ dir: string }>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 真实升级场景端到端：旧 agg-only 过去日分片 → 重启后目录面恢复历史（此前全 null）。
     const root = createRoot("dou-trend-residual-");
     mkdirSync(join(root, "agg"), { recursive: true });

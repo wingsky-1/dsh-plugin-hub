@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   TrendCollector,
   type TrendCallRecord,
@@ -20,7 +20,7 @@ describe("collector：归属", () => {
   describe("归属缺失 → 未识别桶（不静默丢弃）", () => {
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       send({ id: "s1" }, ev("assistant/chunk", USAGE(10, 5), T0, 1));
       calls = snapshot(callsOf(emitted));
@@ -38,7 +38,7 @@ describe("collector：归属", () => {
   describe('副源：message.source（kind:"model"）在归属缺失时补齐', () => {
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(
@@ -83,7 +83,7 @@ describe("collector：归属", () => {
   describe("mid-session 切换：新 header 覆盖归属", () => {
     let providers: string[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER("deepseek", "chat"), T0, 1));
@@ -131,7 +131,7 @@ describe("评审修复 P2-6：归属不一致告警（主源不被副源覆盖�
   let silentLength: number;
   let missingLength: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // P2-6：主源在场且 message.source 解析结果与之不一致 → onAnomaly 告警（带上下文）、
     // attribution 保持主源不被副源覆盖。
     const anomalies: string[] = [];

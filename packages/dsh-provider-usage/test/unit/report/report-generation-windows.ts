@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CFG,
   T0,
@@ -21,7 +21,7 @@ import {
 
 describe("schedule：daily 未过锚点（now 12:00 早于当日 22:00）", () => {
   let due: ReturnType<typeof candidateWindow>;
-  beforeAll(() => {
+  beforeEach(() => {
     due = candidateWindow("daily", CFG(), T0);
   });
 
@@ -40,7 +40,7 @@ describe("schedule：daily 未过锚点（now 12:00 早于当日 22:00）", () =
 
 describe("schedule：daily 已过锚点（now 23:00 晚于当日 22:00）", () => {
   let due: ReturnType<typeof candidateWindow>;
-  beforeAll(() => {
+  beforeEach(() => {
     due = candidateWindow("daily", CFG(), T0 + 11 * HOUR);
   });
 
@@ -59,7 +59,7 @@ describe("schedule：daily 已过锚点（now 23:00 晚于当日 22:00）", () =
 
 describe("schedule：previousClosedWindow 手动生成（恒定昨日，消灭凌晨漂移）", () => {
   let manualDue: ReturnType<typeof previousClosedWindow>;
-  beforeAll(() => {
+  beforeEach(() => {
     manualDue = previousClosedWindow("daily", CFG(), T0);
   });
 
@@ -78,7 +78,7 @@ describe("schedule：previousClosedWindow 手动生成（恒定昨日，消灭�
 
 describe("schedule：weekly 候选窗口（周五，本周锚点已过）", () => {
   let due: ReturnType<typeof candidateWindow>;
-  beforeAll(() => {
+  beforeEach(() => {
     due = candidateWindow("weekly", CFG(), T0);
   });
 
@@ -97,7 +97,7 @@ describe("schedule：weekly 候选窗口（周五，本周锚点已过）", () =
 
 describe("schedule：monthly 候选窗口（9-1 锚点已过）", () => {
   let due: ReturnType<typeof candidateWindow>;
-  beforeAll(() => {
+  beforeEach(() => {
     due = candidateWindow("monthly", CFG(), T0);
   });
 
@@ -122,7 +122,7 @@ describe("schedule：幂等与补跑", () => {
   let nextRun: DueList;
   let weeklyOff: DueList;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const cfg = CFG();
     firstMount = pendingReports(cfg, T0, {});
     allRecorded = pendingReports(cfg, T0, {
@@ -170,7 +170,7 @@ describe("schedule：#531 首次启用扣期预置", () => {
   let r3: PresetOutcome;
   let r4: PresetOutcome;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const allOff = normalizeReportConfig({
       daily: { enabled: false, time: "22:00" },
       weekly: { enabled: false, time: "09:00", weekStartsOn: 1 },
@@ -228,7 +228,7 @@ describe("schedule：#531 首次启用扣期预置", () => {
 
 describe("config：parseHHMM / normalizeReportConfig 归一化", () => {
   let n: ReturnType<typeof normalizeReportConfig>;
-  beforeAll(() => {
+  beforeEach(() => {
     n = normalizeReportConfig({
       daily: { enabled: true, time: "99:99" },
       monthly: { dayOfMonth: 31 },

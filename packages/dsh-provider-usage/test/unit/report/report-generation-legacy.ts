@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   GEN,
   HOUR,
@@ -108,7 +108,7 @@ describe("#633 分片 a D1：旧格式（无 cwd/dir 键）报告生成链路回
   const todayKey = dayKey(T0);
   const state: LegacyState = { todayKey } as LegacyState;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const { root, today } = registerLegacyFixture();
     const tracker = await registerLegacyTracker(root);
     await registerLegacyReport(state, tracker, today);

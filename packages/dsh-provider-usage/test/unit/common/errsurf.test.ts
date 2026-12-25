@@ -18,7 +18,7 @@
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { pollUntil } from "../../helpers.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
@@ -93,7 +93,7 @@ describe("1) errsurf 模块行为", () => {
   let t: number;
   let executeCountBeforeTamper: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     t = 1_700_000_000_000;
     surface = makeLayerErrorSurface({ now: () => t });
     initial = surface.snapshot();
@@ -177,7 +177,7 @@ describe("1) errsurf 模块行为", () => {
 describe("1) errsurf 环形截断：maxRecent 自定义", () => {
   let snap: Record<LayerErrorKey, LayerErrorState>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const surface = makeLayerErrorSurface({ maxRecent: 2 });
     for (let i = 1; i <= 3; i++) surface.record("execute", `故障 ${i}`);
     snap = surface.snapshot();
@@ -203,7 +203,7 @@ describe("1) errsurf 环形截断：maxRecent 自定义", () => {
 describe("1) errsurf noop 实现：同形态、零副作用", () => {
   let snap: Record<LayerErrorKey, LayerErrorState>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const noop = makeNoopLayerErrorSurface();
     noop.record("aggregate", "应被忽略");
     snap = noop.snapshot();
@@ -223,7 +223,7 @@ describe("1) errsurf noop 实现：同形态、零副作用", () => {
 describe("1) errsurf context 字段按注入存在与否精确呈现（双向覆盖 if 变异）", () => {
   let snap: Record<LayerErrorKey, LayerErrorState>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const surface = makeLayerErrorSurface();
     surface.record("aggregate", "无上下文的错误");
     surface.record("aggregate", "带上下文的错误", "daily 2026-01-14");
@@ -246,7 +246,7 @@ describe("1) errsurf context 字段按注入存在与否精确呈现（双向覆
 describe("2) handleHealth per-layer 段（记录→呈现链路）", () => {
   let payload: HealthPayload;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const surface = makeLayerErrorSurface();
     surface.record("execute", "注入故障：persist 失败（/reports/generate）", "daily 2026-01-14");
     payload = callSyncHandler<HealthPayload>(
@@ -316,7 +316,7 @@ describe("3) execute 层真实退出冒烟（ReportTaskQueue）", () => {
   let surfaced: boolean | undefined;
   let snap: Record<LayerErrorKey, LayerErrorState>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const surface = makeLayerErrorSurface();
     const queue = new ReportTaskQueue({
       executor: async () => {
@@ -391,7 +391,7 @@ describe("5) apply 集成：装配接线后 /health 携带 layerErrors", () => {
   let payload: HealthPayload | undefined;
   const disposers: Array<() => void> = [];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-errsurf-apply-"));
     savedDshHome = process.env.DSH_HOME;
     process.env.DSH_HOME = join(dir, "dshhome");

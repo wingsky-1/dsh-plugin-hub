@@ -1,7 +1,7 @@
 /** dsh-provider-usage — unit: 目录归属与落盘。 */
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TREND_UNIDENTIFIED } from "../../../src/server/shared/interface.ts";
@@ -22,7 +22,7 @@ describe("#633 A1(a)：per-session 惰性单查（resolveCwd 恰 1 次）", () =
   let cwdCalls: string[];
   let unpersistedRows: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A1(a)：per-session 惰性单查——同 session 多次 emit 事件（call 定稿/校正/counter/
     // 新 turn call），resolveCwd 恰查询 1 次（结果缓存进会话状态）
     const root = createRoot("dou-trend-dir-once-");
@@ -79,7 +79,7 @@ describe("#633 A1(b)：resolveCwd 缺失/抛错归未识别桶且各查 1 次", 
   let s1Dir: string;
   let s2Dir: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A1(b)：resolveCwd 返回 undefined（store 无该 session / cwd 缺失）或抛错 →
     // 归 TREND_UNIDENTIFIED 且各自仅查询 1 次（未识别结果同样缓存，防重复查询）
     const root = createRoot("dou-trend-dir-miss-");
@@ -146,7 +146,7 @@ describe("#633 A1(c)：cwd 经 sanitizeDirName 净化后落盘 + 纯函数面直
   let sanitizedDriveRoot: string | null;
   let sanitizedUnc: string | null;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A1(c)：resolveCwd 返回含路径分隔符/尾斜杠的 cwd → 落盘为 sanitizeDirName
     // 净化后的 basename（数据层即存净化值，B1 可区分性约定）；POSIX '/' 与
     // Windows '\' 分隔符同取（复核闸 P1：反斜杠路径整串落盘即泄漏绝对路径）。
@@ -234,7 +234,7 @@ describe("#633 A1(d)：落盘 detail/counter 行均含 dir 字段且多 session 
   let cS1Dir: string;
   let cS2Dir: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A1(d)：落盘 detail/counter 行均含 dir 字段且值正确（多 session 各自归属不串桶）
     const root = createRoot("dou-trend-dir-persist-");
     const tracker = await TrendTracker.start({

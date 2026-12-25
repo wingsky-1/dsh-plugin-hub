@@ -220,7 +220,7 @@ describe("tick→队列：失败不推进 lastRun + 下轮重试同窗", () => {
   let failedKeysSnapshot: string[];
   let lastRunDailySnapshot: string | undefined;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-report-retry-"));
     let execCalls = 0;
     const failedKeys: string[] = [];
@@ -293,7 +293,7 @@ describe("tick→队列：失败不推进 lastRun + 下轮重试同窗", () => {
 describe("scheduler：dispose 停 tick（#629 P3：事件驱动，无固定 sleep）", () => {
   let lastRunFileExists: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-report-dispose-"));
     let gate: (value?: unknown) => void = () => {};
     const gated = new Promise((r) => {

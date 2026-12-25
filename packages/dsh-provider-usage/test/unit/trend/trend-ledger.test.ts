@@ -31,7 +31,7 @@
  * 归属缺失（provider/model 缺失 → TREND_UNIDENTIFIED）、#633 目录归属两条线
  * （合法 dir 经 resolveCwd 净化、缺失归 TREND_UNIDENTIFIED）、跨天（DAY0/DAY1 逐日对账）。
  */
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 // 白盒直连深路径（#768 B波）：日界纯面经 shared 门面，不走组合根转发。
 import { dayKey } from "../../../src/shared/interface.ts";
 // 白盒直连深路径（#768 B波续批）：趋势双文件簇经域门面，不走组合根转发。
@@ -141,82 +141,8 @@ function makeCollector(resolveCwd: TrendCollectorOptions["resolveCwd"]) {
 const resolveCwd = (session: string): string | undefined =>
   (({ s1: "/home/u/proj-a", s3: "/home/u/proj-b" }) as Record<string, string>)[session];
 
-// ---------------------------------------------------------------- 回放序列
+// ---------------------------------------------------------------- 台账类型与回放
 
-const { emitted, send } = makeCollector(resolveCwd);
-
-// DAY0 —— s1：合法归属 + 合法目录 + correct 校正 + retry 逐次计 + turn/tool 计数
-send("s1", ev("request/header", HEADER("deepseek", "deepseek-chat"), T0, 1)); // 归属主源折叠
-send("s1", ev("assistant/chunk", USAGE(1, 1, 100, 50, 10, 5), T0 + 1000, 2)); // 定稿 call#1（retry1）
-send("s1", ev("assistant/chunk", USAGE(1, 1, 120, 60, 0, 0), T0 + 2000, 3)); // 同调用重复 usage → correct
-send(
-  "s1",
-  ev(
-    "assistant/message",
-    MESSAGE(1, 1, { inputTokens: 200, outputTokens: 80, cacheReadTokens: 2, cacheWriteTokens: 1 }),
-    T0 + 3000,
-    4,
-  ),
-); // 已定稿 message → correct（覆盖）
-send("s1", ev("request/header", HEADER("deepseek", "deepseek-chat"), T0 + 5000, 5)); // 重试边界
-send("s1", ev("assistant/chunk", USAGE(1, 1, 70, 30), T0 + 6000, 6)); // retry2 逐次入账
-send(
-  "s1",
-  ev("tool/call", { turn: 1, step: 1, callId: "c1", name: "bash", arguments: "{}" }, T0 + 7000, 7),
-); // counter toolCalls
-send(
-  "s1",
-  ev("tool/call", { turn: 1, step: 1, callId: "c2", name: "bash", arguments: "{}" }, T0 + 8000, 8),
-); // counter toolCalls
-send("s1", ev("turn/end", { turn: 1, reason: { kind: "completed" } }, T0 + 9000, 9)); // counter turns
-
-// DAY0 —— s2：归属缺失（无 header 无 source）+ interrupted 补记 + 后续 usage（未识别桶）
-send(
-  "s2",
-  ev(
-    "assistant/message",
-    MESSAGE(1, 1, { inputTokens: 30, outputTokens: 20 }, { interrupted: true }),
-    T0 + 10000,
-    10,
-  ),
-); // 补记 call（interrupted）
-send("s2", ev("assistant/chunk", USAGE(2, 1, 10, 5), T0 + 11000, 11)); // 未识别 call
-send(
-  "s2",
-  ev(
-    "tool/call",
-    { turn: 1, step: 1, callId: "c1", name: "bash", arguments: "{}" },
-    T0 + 12000,
-    12,
-  ),
-); // counter toolCalls（未识别）
-send("s2", ev("turn/end", { turn: 1, reason: { kind: "completed" } }, T0 + 13000, 13)); // counter turns（未识别）
-
-// DAY1 —— s3：合法 dir（proj-b）+ 零 usage 补记；s4：目录缺失归未识别 + 合法归属
-send("s3", ev("request/header", HEADER("deepseek", "deepseek-reasoner"), T1, 14));
-send("s3", ev("assistant/chunk", USAGE(1, 1, 50, 25, 0, 50), T1 + 1000, 15)); // call（dir=proj-b）
-send("s3", ev("assistant/message", MESSAGE(2, 1, null), T1 + 2000, 16)); // 零 usage 补记：调用照计、token null
-send("s3", ev("turn/end", { turn: 1, reason: { kind: "completed" } }, T1 + 3000, 17)); // counter turns（dir=proj-b）
-send("s4", ev("request/header", HEADER("opencode", "glm-4"), T1 + 3100, 18));
-send("s4", ev("assistant/chunk", USAGE(1, 1, 8, 4, 1, 0), T1 + 4000, 19)); // call（dir=unidentified）
-
-// emitted 结构 sanity（0.1.5：一次结算一条 call；counter 独立；无校正事件）
-const calls = emitted
-  .filter((e): e is Extract<TrendEmit, { type: "call" }> => e.type === "call")
-  .map((e) => e.record);
-const corrects = emitted
-  .filter((e): e is Extract<TrendEmit, { type: "correct" }> => e.type === "correct")
-  .map((e) => e.record);
-const counters = emitted
-  .filter((e): e is Extract<TrendEmit, { type: "counter" }> => e.type === "counter")
-  .map((e) => e.record);
-
-// ---------------------------------------------------------------- 对账
-
-const agg = new TrendAggregator();
-for (const e of emitted) agg.apply(e);
-
-// ---- 期望值：Σ事件（a 视角）——fold 键最终 tokens（correct 覆盖语义）+ counter 计数 ----
 /** 台账合计行（token 四维 null-aware + 计数三维；TrendCell/Agg/Dir 行结构子集）。 */
 interface TotalsRow {
   input: number | null;
@@ -252,63 +178,170 @@ function addRowTotals(acc: TotalsRow, row: TotalsRow) {
   return acc;
 }
 
-// 身份快照基准：fold 键 → { day, dir, tokens }（correct 覆盖 tokens；day/dir 取 call 定稿事实）
-const finalByKey = new Map<string, { day: string; dir: string; tokens: TrendTokens | null }>();
-for (const e of emitted) {
-  if (e.type === "call") {
-    const r = e.record;
-    finalByKey.set(`${r.session}\u0000${r.turn}\u0000${r.step}\u0000${r.retry}`, {
-      day: dayKey(r.time),
-      dir: r.dir,
-      tokens: r.tokens,
-    });
-  } else if (e.type === "correct") {
-    const r = e.record;
-    const cur = finalByKey.get(`${r.session}\u0000${r.turn}\u0000${r.step}\u0000${r.retry}`);
-    if (cur !== undefined) cur.tokens = r.tokens; // 校正覆盖（与 applyCorrect 命中语义一致）
+/** 单次端到端回放 + 期望值推导：每次测试运行各执行一次（不留模块级静态命中）。 */
+function replayLedger() {
+  const { emitted, send } = makeCollector(resolveCwd);
+
+  // DAY0 —— s1：合法归属 + 合法目录 + correct 校正 + retry 逐次计 + turn/tool 计数
+  send("s1", ev("request/header", HEADER("deepseek", "deepseek-chat"), T0, 1)); // 归属主源折叠
+  send("s1", ev("assistant/chunk", USAGE(1, 1, 100, 50, 10, 5), T0 + 1000, 2)); // 定稿 call#1（retry1）
+  send("s1", ev("assistant/chunk", USAGE(1, 1, 120, 60, 0, 0), T0 + 2000, 3)); // 同调用重复 usage → correct
+  send(
+    "s1",
+    ev(
+      "assistant/message",
+      MESSAGE(1, 1, {
+        inputTokens: 200,
+        outputTokens: 80,
+        cacheReadTokens: 2,
+        cacheWriteTokens: 1,
+      }),
+      T0 + 3000,
+      4,
+    ),
+  ); // 已定稿 message → correct（覆盖）
+  send("s1", ev("request/header", HEADER("deepseek", "deepseek-chat"), T0 + 5000, 5)); // 重试边界
+  send("s1", ev("assistant/chunk", USAGE(1, 1, 70, 30), T0 + 6000, 6)); // retry2 逐次入账
+  send(
+    "s1",
+    ev(
+      "tool/call",
+      { turn: 1, step: 1, callId: "c1", name: "bash", arguments: "{}" },
+      T0 + 7000,
+      7,
+    ),
+  ); // counter toolCalls
+  send(
+    "s1",
+    ev(
+      "tool/call",
+      { turn: 1, step: 1, callId: "c2", name: "bash", arguments: "{}" },
+      T0 + 8000,
+      8,
+    ),
+  ); // counter toolCalls
+  send("s1", ev("turn/end", { turn: 1, reason: { kind: "completed" } }, T0 + 9000, 9)); // counter turns
+
+  // DAY0 —— s2：归属缺失（无 header 无 source）+ interrupted 补记 + 后续 usage（未识别桶）
+  send(
+    "s2",
+    ev(
+      "assistant/message",
+      MESSAGE(1, 1, { inputTokens: 30, outputTokens: 20 }, { interrupted: true }),
+      T0 + 10000,
+      10,
+    ),
+  ); // 补记 call（interrupted）
+  send("s2", ev("assistant/chunk", USAGE(2, 1, 10, 5), T0 + 11000, 11)); // 未识别 call
+  send(
+    "s2",
+    ev(
+      "tool/call",
+      { turn: 1, step: 1, callId: "c1", name: "bash", arguments: "{}" },
+      T0 + 12000,
+      12,
+    ),
+  ); // counter toolCalls（未识别）
+  send("s2", ev("turn/end", { turn: 1, reason: { kind: "completed" } }, T0 + 13000, 13)); // counter turns（未识别）
+
+  // DAY1 —— s3：合法 dir（proj-b）+ 零 usage 补记；s4：目录缺失归未识别 + 合法归属
+  send("s3", ev("request/header", HEADER("deepseek", "deepseek-reasoner"), T1, 14));
+  send("s3", ev("assistant/chunk", USAGE(1, 1, 50, 25, 0, 50), T1 + 1000, 15)); // call（dir=proj-b）
+  send("s3", ev("assistant/message", MESSAGE(2, 1, null), T1 + 2000, 16)); // 零 usage 补记：调用照计、token null
+  send("s3", ev("turn/end", { turn: 1, reason: { kind: "completed" } }, T1 + 3000, 17)); // counter turns（dir=proj-b）
+  send("s4", ev("request/header", HEADER("opencode", "glm-4"), T1 + 3100, 18));
+  send("s4", ev("assistant/chunk", USAGE(1, 1, 8, 4, 1, 0), T1 + 4000, 19)); // call（dir=unidentified）
+
+  // emitted 结构 sanity（0.1.5：一次结算一条 call；counter 独立；无校正事件）
+  const calls = emitted
+    .filter((e): e is Extract<TrendEmit, { type: "call" }> => e.type === "call")
+    .map((e) => e.record);
+  const corrects = emitted
+    .filter((e): e is Extract<TrendEmit, { type: "correct" }> => e.type === "correct")
+    .map((e) => e.record);
+  const counters = emitted
+    .filter((e): e is Extract<TrendEmit, { type: "counter" }> => e.type === "counter")
+    .map((e) => e.record);
+
+  // ---- 对账
+  const agg = new TrendAggregator();
+  for (const e of emitted) agg.apply(e);
+
+  // 身份快照基准：fold 键 → { day, dir, tokens }（correct 覆盖 tokens；day/dir 取 call 定稿事实）
+  const finalByKey = new Map<string, { day: string; dir: string; tokens: TrendTokens | null }>();
+  for (const e of emitted) {
+    if (e.type === "call") {
+      const r = e.record;
+      finalByKey.set(`${r.session}\u0000${r.turn}\u0000${r.step}\u0000${r.retry}`, {
+        day: dayKey(r.time),
+        dir: r.dir,
+        tokens: r.tokens,
+      });
+    } else if (e.type === "correct") {
+      const r = e.record;
+      const cur = finalByKey.get(`${r.session}\u0000${r.turn}\u0000${r.step}\u0000${r.retry}`);
+      if (cur !== undefined) cur.tokens = r.tokens; // 校正覆盖（与 applyCorrect 命中语义一致）
+    }
   }
+
+  const expectByDay = new Map<string, TotalsRow>(); // day → 全量合计
+  const expectByDayDir = new Map<string, Map<string, TotalsRow>>(); // day → Map<dir, 合计>
+  const dayTotals = (day: string): TotalsRow => {
+    let t = expectByDay.get(day);
+    if (t === undefined) {
+      t = ZERO();
+      expectByDay.set(day, t);
+    }
+    return t;
+  };
+  const dayDirTotals = (day: string, dir: string): TotalsRow => {
+    let byDir = expectByDayDir.get(day);
+    if (byDir === undefined) {
+      byDir = new Map();
+      expectByDayDir.set(day, byDir);
+    }
+    let t = byDir.get(dir);
+    if (t === undefined) {
+      t = ZERO();
+      byDir.set(dir, t);
+    }
+    return t;
+  };
+  for (const { day, dir, tokens } of finalByKey.values()) {
+    const e = dayTotals(day);
+    e.calls += 1;
+    addTokens(e, tokens);
+    const d = dayDirTotals(day, dir);
+    d.calls += 1;
+    addTokens(d, tokens);
+  }
+  for (const c of counters) {
+    const day = dayKey(c.time);
+    const e = dayTotals(day);
+    e.turns += c.turns;
+    e.toolCalls += c.toolCalls;
+    const d = dayDirTotals(day, c.dir);
+    d.turns += c.turns;
+    d.toolCalls += c.toolCalls;
+  }
+
+  const days = [...expectByDay.keys()].sort();
+  return { calls, corrects, counters, agg, finalByKey, expectByDay, expectByDayDir, days };
 }
 
-const expectByDay = new Map<string, TotalsRow>(); // day → 全量合计
-const expectByDayDir = new Map<string, Map<string, TotalsRow>>(); // day → Map<dir, 合计>
-const dayTotals = (day: string): TotalsRow => {
-  let t = expectByDay.get(day);
-  if (t === undefined) {
-    t = ZERO();
-    expectByDay.set(day, t);
-  }
-  return t;
-};
-const dayDirTotals = (day: string, dir: string): TotalsRow => {
-  let byDir = expectByDayDir.get(day);
-  if (byDir === undefined) {
-    byDir = new Map();
-    expectByDayDir.set(day, byDir);
-  }
-  let t = byDir.get(dir);
-  if (t === undefined) {
-    t = ZERO();
-    byDir.set(dir, t);
-  }
-  return t;
-};
-for (const { day, dir, tokens } of finalByKey.values()) {
-  const e = dayTotals(day);
-  e.calls += 1;
-  addTokens(e, tokens);
-  const d = dayDirTotals(day, dir);
-  d.calls += 1;
-  addTokens(d, tokens);
-}
-for (const c of counters) {
-  const day = dayKey(c.time);
-  const e = dayTotals(day);
-  e.turns += c.turns;
-  e.toolCalls += c.toolCalls;
-  const d = dayDirTotals(day, c.dir);
-  d.turns += c.turns;
-  d.toolCalls += c.toolCalls;
-}
+let calls: ReturnType<typeof replayLedger>["calls"];
+let corrects: ReturnType<typeof replayLedger>["corrects"];
+let counters: ReturnType<typeof replayLedger>["counters"];
+let agg: ReturnType<typeof replayLedger>["agg"];
+let finalByKey: ReturnType<typeof replayLedger>["finalByKey"];
+let expectByDay: ReturnType<typeof replayLedger>["expectByDay"];
+let expectByDayDir: ReturnType<typeof replayLedger>["expectByDayDir"];
+let days: ReturnType<typeof replayLedger>["days"];
+
+beforeEach(() => {
+  ({ calls, corrects, counters, agg, finalByKey, expectByDay, expectByDayDir, days } =
+    replayLedger());
+});
 
 // ---- 对账断言（失败消息给出视角 / 日 / 键 / 期望与实得，精确缺账多账定位）----
 function assertEqualTotals(label: string, expected: TotalsRow, actual: TotalsRow) {
@@ -352,7 +385,12 @@ function dirSnapshotOfDirTotals(day: string, dir: string): TotalsRow {
   return acc;
 }
 
-const days = [...expectByDay.keys()].sort();
+// 注册期静态结构（测试标题与数量不依赖运行期回放；断言值仍取自每次回放结果）。
+const EXPECTED_DAYS = [DAY0, DAY1];
+const EXPECTED_DIRS_BY_DAY: Record<string, string[]> = {
+  [DAY0]: ["proj-a", TREND_UNIDENTIFIED],
+  [DAY1]: ["proj-b", TREND_UNIDENTIFIED],
+};
 
 describe("emitted 结构 sanity（0.1.5：一次结算一条 call；counter 独立；无校正事件）", () => {
   it("Σ事件：call 事件数 = 9（每次结算一条）", () => {
@@ -418,7 +456,7 @@ describe("台账守恒对账（a→b→c→d 四视角逐日）", () => {
     { label: "a→d：Σ事件 vs dirRows() 快照（残差应为 0）", totalsOf: dirSnapshotTotalsOf },
   ];
 
-  for (const day of days) {
+  for (const day of EXPECTED_DAYS) {
     for (const v of views) {
       it(`[${day}] ${v.label}`, () => {
         assertEqualTotals(`[${day}] ${v.label}`, expectByDay.get(day)!, v.totalsOf(day));
@@ -427,10 +465,10 @@ describe("台账守恒对账（a→b→c→d 四视角逐日）", () => {
   }
 
   // 未识别桶份额逐键对齐（归属/目录缺失不静默丢弃、不双计）
-  for (const day of days) {
-    const byDir = expectByDayDir.get(day)!;
-    for (const [dir, expectedDir] of byDir) {
+  for (const day of EXPECTED_DAYS) {
+    for (const dir of EXPECTED_DIRS_BY_DAY[day]) {
       it(`[${day}] dir=${dir}（rollupSnapshot 折算）`, () => {
+        const expectedDir = expectByDayDir.get(day)!.get(dir)!;
         assertEqualTotals(
           `[${day}] dir=${dir}（rollupSnapshot 折算）`,
           expectedDir,
@@ -439,6 +477,7 @@ describe("台账守恒对账（a→b→c→d 四视角逐日）", () => {
       });
 
       it(`[${day}] dir=${dir}（dirRows() 快照）`, () => {
+        const expectedDir = expectByDayDir.get(day)!.get(dir)!;
         assertEqualTotals(
           `[${day}] dir=${dir}（dirRows() 快照）`,
           expectedDir,
@@ -448,7 +487,7 @@ describe("台账守恒对账（a→b→c→d 四视角逐日）", () => {
     }
 
     it(`[${day}] 该日未识别桶确有份额（防口径空转）`, () => {
-      expect(byDir.has(TREND_UNIDENTIFIED)).toBe(true);
+      expect(expectByDayDir.get(day)!.has(TREND_UNIDENTIFIED)).toBe(true);
     });
   }
 });

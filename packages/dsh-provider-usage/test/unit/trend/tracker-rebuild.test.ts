@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TrendCollector } from "../../../src/server/collect/interface.ts";
@@ -34,7 +34,7 @@ describe("tracker：启动重建（聚合分片权威）", () => {
   let cellInput: number | null;
   let residueDeleted: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 启动重建：聚合分片权威——同日明细分片为压实残留，忽略并自愈删除
     const root = createTrackerRoot("dou-trend-rebuild-");
     const day1 = "2026-09-03";
@@ -95,7 +95,7 @@ describe("tracker：自愈压实（过去日明细无聚合分片）", () => {
   let aggWritten: boolean;
   let detailDeleted: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 自愈压实：过去日明细分片无聚合分片 → 重建后立即压实
     const root = createTrackerRoot("dou-trend-heal-");
     const day1 = "2026-09-03";
@@ -168,7 +168,7 @@ describe("tracker：当日明细重建 + 新事件 flush（既有行不二次落
   let s1Count: number;
   let cellCalls: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = createTrackerRoot("dou-trend-today-");
     const today = dayKey(T0);
     const detDir = join(root, "details");

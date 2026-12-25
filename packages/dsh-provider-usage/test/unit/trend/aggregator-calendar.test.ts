@@ -4,7 +4,7 @@
  * 本文件承接日、周、月序列及 metricValue 查询；core 与 stacked/window 分别在
  * 同目录测试文件中覆盖。
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { TrendAggregator } from "../../../src/server/aggregate/interface.ts";
 import { metricValue } from "../../../src/server/shared/interface.ts";
 import { T0, snapshot } from "./collector-test-support.ts";
@@ -15,7 +15,7 @@ describe("aggregator：日序列（空日 null、provider 过滤、total 指标�
   let onlyBValues: Array<number | null>;
   let totalValue: number | null;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const agg = new TrendAggregator();
     const d1 = new Date(2026, 8, 3, 10, 0, 0).getTime(); // 周四
     const d2 = T0; // 09-04 周五
@@ -97,7 +97,7 @@ describe("aggregator：周序列（周一锚点）", () => {
   let weekDays: string[];
   let weekValues: Array<number | null>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 周序列：2026-09-04 为周五，周一起点 = 08-31
     const agg = new TrendAggregator();
     const monday = new Date(2026, 7, 31, 10, 0, 0).getTime(); // 08-31 周一
@@ -143,7 +143,7 @@ describe("aggregator：月序列（月区间跨自然月）", () => {
   let monthDays: string[];
   let monthValues: Array<number | null>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const agg = new TrendAggregator();
     const aug = new Date(2026, 7, 15, 10, 0, 0).getTime();
     agg.apply(

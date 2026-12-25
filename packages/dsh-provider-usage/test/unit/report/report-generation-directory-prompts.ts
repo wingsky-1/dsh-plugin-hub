@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CFG,
   GEN,
@@ -83,59 +83,62 @@ function registerTemplateRuleCases(state: DirectoryPromptState): void {
 }
 
 function registerDirectoryPromptCases(state: DirectoryPromptState): void {
-  const dirSnap = buildStatsSnapshot({
-    period: "daily",
-    startDay: "2026-09-03",
-    endDay: "2026-09-03",
-    buckets: [
-      {
-        day: "2026-09-03",
-        providers: [
-          {
-            provider: "p",
-            model: "m",
-            cell: {
-              input: 300,
-              output: null,
-              cacheRead: null,
-              cacheWrite: null,
-              calls: 3,
-              turns: 3,
-              toolCalls: 0,
+  let dirSnap: ReturnType<typeof buildStatsSnapshot>;
+  beforeEach(() => {
+    dirSnap = buildStatsSnapshot({
+      period: "daily",
+      startDay: "2026-09-03",
+      endDay: "2026-09-03",
+      buckets: [
+        {
+          day: "2026-09-03",
+          providers: [
+            {
+              provider: "p",
+              model: "m",
+              cell: {
+                input: 300,
+                output: null,
+                cacheRead: null,
+                cacheWrite: null,
+                calls: 3,
+                turns: 3,
+                toolCalls: 0,
+              },
             },
-          },
-        ],
-      },
-    ],
-    dirRows: [
-      {
-        v: TREND_ROW_VERSION,
-        kind: "dir",
-        day: "2026-09-03",
-        dir: "alpha",
-        input: 200,
-        output: null,
-        cacheRead: null,
-        cacheWrite: null,
-        calls: 2,
-        turns: 0,
-        toolCalls: 0,
-      },
-      {
-        v: TREND_ROW_VERSION,
-        kind: "dir",
-        day: "2026-09-03",
-        dir: TREND_UNIDENTIFIED,
-        input: 100,
-        output: null,
-        cacheRead: null,
-        cacheWrite: null,
-        calls: 1,
-        turns: 0,
-        toolCalls: 0,
-      },
-    ],
-    prevTotal: null,
+          ],
+        },
+      ],
+      dirRows: [
+        {
+          v: TREND_ROW_VERSION,
+          kind: "dir",
+          day: "2026-09-03",
+          dir: "alpha",
+          input: 200,
+          output: null,
+          cacheRead: null,
+          cacheWrite: null,
+          calls: 2,
+          turns: 0,
+          toolCalls: 0,
+        },
+        {
+          v: TREND_ROW_VERSION,
+          kind: "dir",
+          day: "2026-09-03",
+          dir: TREND_UNIDENTIFIED,
+          input: 100,
+          output: null,
+          cacheRead: null,
+          cacheWrite: null,
+          calls: 1,
+          turns: 0,
+          toolCalls: 0,
+        },
+      ],
+      prevTotal: null,
+    });
   });
 
   it("快照 byDirectory calls 降序（占比素材）", () => {
@@ -150,7 +153,7 @@ function registerDirectoryPromptCases(state: DirectoryPromptState): void {
       let rMetaOk: boolean;
       let text: string;
 
-      beforeAll(async () => {
+      beforeEach(async () => {
         const { llm, seen } = fakeLlm();
         const r = await generateReport(
           GEN({

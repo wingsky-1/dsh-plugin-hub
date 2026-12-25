@@ -1,5 +1,5 @@
 /** dsh-provider-usage — unit: 目录残差投影。 */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { TREND_ROW_VERSION, TREND_UNIDENTIFIED } from "../../../src/server/shared/interface.ts";
 import { TrendAggregator } from "../../../src/server/aggregate/interface.ts";
 import { type TrendCallRecord } from "../../../src/server/collect/interface.ts";
@@ -266,7 +266,7 @@ describe("#633 修复：目录面残差投影（纯函数面 c/d/f/g/h/j）", ()
   let jInputBefore: number | null;
   let jInputAfter: number | null;
 
-  beforeAll(() => {
+  beforeEach(() => {
     ({ cDirsSorted, dDirs, fRowsLength, fRowValues, gDirs, hDays, jInputBefore, jInputAfter } =
       loadProjectionFixture());
   });

@@ -1,5 +1,5 @@
 /** dsh-provider-usage — unit: 小时桶累加与重建。 */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   TrendAggregator,
   TrendStore,
@@ -32,7 +32,7 @@ describe("#662(a)：apply 平行累加 hourDays + rollupDay 同源 hour 行", ()
   let memoryHourRowsJson: unknown;
   let hourRowsAfterRollup: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // #662(a)：apply 平行累加 hourDays（hourOfDay 本地时区现算）+ rollupDay 同源产出
     // hour 行（与 agg/dir 同一批事实，天然不双算）
     const agg = new TrendAggregator();
@@ -132,7 +132,7 @@ describe("#662(b)：rebuild 双分支（hour 行直入桶 + detail/counter 折�
   let h21Turns: number;
   let h21ToolCalls: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // #662(b)：rebuild 双分支——hour 行直接入桶（信落盘字段）；当日 detail/counter 行
     // 折算入桶（hourOfDay 现算，与 apply 同源）
     const agg = new TrendAggregator();
@@ -221,7 +221,7 @@ describe("#662(c)：mergeHourRows 纯函数（同键累加、null-aware、保序
   let h9Calls: number;
   let firstHour: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // #662(c)：mergeHourRows 纯函数——同 hour 键累加（null-aware）、异 hour 独立、保序
     const base: TrendHourRow[] = [
       {
@@ -300,7 +300,7 @@ describe("#662(d)：applyCorrect 第三面（小时桶同步回退/累加）", (
   let h9Input: number | null;
   let cellInput: number | null;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // #662(d)：applyCorrect 第三面——修正明细 token 同步回退/累加小时桶（防小时面漂移）
     const agg = new TrendAggregator();
     const t9 = new Date(2026, 8, 4, 9, 30, 0).getTime();
@@ -346,7 +346,7 @@ describe("#662(e)：pruneDays 联动删除 hourDays", () => {
   let afterRowCount: number;
   let remainingDay: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // #662(e)：pruneDays 联动删除 hourDays（与 days/dirDays 同生命周期）
     const day1 = "2026-09-03";
     const agg = new TrendAggregator();
@@ -414,7 +414,7 @@ describe("#662(f)：store 白名单与 isValidShardRow 校验（hour 行）", ()
   let prunedShardLength: number;
   let keptShardLength: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // #662(f)：store 白名单——聚合分片写读 hour 行 round-trip（readAggDayShard 白名单
     // 漏加 hour → 重启重建后小时数据静默全丢，P0）+ isValidShardRow 校验
     const root = createRoot("dou-trend-hour-store-");

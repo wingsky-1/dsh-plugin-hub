@@ -4,7 +4,7 @@
  * 一个原始自然块承载 seriesStacked 前 15 项与 windowSummary 后 18 项；
  * fixture 仅构造一次，登记 helper 只拆分代码形状并保持原执行顺序。
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { TrendAggregator } from "../../../src/server/aggregate/interface.ts";
 import type { TrendEmit } from "../../../src/server/collect/interface.ts";
 import { DAY0, T0, snapshot } from "./collector-test-support.ts";
@@ -359,7 +359,7 @@ function registerWindowSummaryCases(getFixture: () => StackedWindowFixture) {
 describe("aggregator：堆叠柱序列 seriesStacked / 窗口摘要 windowSummary（#503 M2）", () => {
   let fixture: StackedWindowFixture | undefined;
 
-  beforeAll(() => {
+  beforeEach(() => {
     fixture = buildStackedWindowFixture();
   });
 
