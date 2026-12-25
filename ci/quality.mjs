@@ -5,6 +5,7 @@ import {
   globSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -361,6 +362,8 @@ export function evaluateQuality(policy, coverage, mutation) {
  * always full runs and floors are enforced by evaluateQuality. Related mode
  * narrows each mutant run to tests that import the mutated source; running
  * the whole package suite for static mutants exceeds the shard timeout.
+ * allowEmpty lets shardCommand detect a zero-related-test dry run (no report
+ * is written) and retry with the full package testInclude.
  */
 export function buildStrykerConfig(shard, policy, jsonReportPath, vitestConfigPath) {
   const excludePatterns = mutationExcludePatterns(policy);
@@ -369,6 +372,7 @@ export function buildStrykerConfig(shard, policy, jsonReportPath, vitestConfigPa
     mutator: { excludedMutations: [...(policy?.quality?.mutation?.excludedMutations ?? [])] },
     plugins: ["@stryker-mutator/vitest-runner"],
     testRunner: "vitest",
+    allowEmpty: true,
     concurrency: 16,
     timeoutMS: 60_000,
     dryRunTimeoutMinutes: 5,
@@ -507,14 +511,32 @@ function shardCommand(options) {
   const configRel = path.join("coverage", "stryker", `${id}.json`);
   const vitestRel = path.join("coverage", "stryker", `${id}.vitest.config.ts`);
   const config = buildStrykerConfig(shard, policy, `coverage/mutation/${id}.json`, vitestRel);
-  writeFileSync(path.join(root, configRel), `${JSON.stringify(config, null, 2)}\n`, "utf8");
   writeFileSync(path.join(root, vitestRel), renderShardVitestConfig(shard), "utf8");
+  const reportFile = path.join(root, "coverage", "mutation", `${id}.json`);
+  rmSync(reportFile, { force: true });
+  const runStryker = (candidate) => {
+    writeFileSync(path.join(root, configRel), `${JSON.stringify(candidate, null, 2)}\n`, "utf8");
+    return spawnSync("pnpm", ["exec", "stryker", "run", configRel], {
+      stdio: "inherit",
+      env: childEnv(),
+    });
+  };
 
-  const res = spawnSync("pnpm", ["exec", "stryker", "run", configRel], {
-    stdio: "inherit",
-    env: childEnv(),
-  });
-  const code = exitCodeFor(res, { shard: true });
+  let res = runStryker(config);
+  let code = exitCodeFor(res, { shard: true });
+  if (code === 0 && !existsSync(reportFile)) {
+    console.warn(`[quality] shard ${id}: no related tests; retrying with full testInclude`);
+    res = runStryker({
+      ...config,
+      allowEmpty: false,
+      vitest: { ...config.vitest, related: false },
+    });
+    code = exitCodeFor(res, { shard: true });
+  }
+  if (code === 0 && !existsSync(reportFile)) {
+    console.error(`[quality] shard ${id}: stryker produced no mutation report`);
+    return 2;
+  }
   if (code !== 0) console.error(`[quality] shard ${id}: stryker ${describeChildResult(res)}`);
   return code;
 }
