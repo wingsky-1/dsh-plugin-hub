@@ -9,7 +9,6 @@ import {
   buildStrykerConfig,
   deriveShards,
   evaluateQuality,
-  MUTATION_SHARD_MAX_LINES,
   scoreCoverage,
   scoreMutationReports,
 } from "../quality.mjs";
@@ -66,14 +65,16 @@ test("source-path resolves Stryker sandbox files back to the workspace", async (
   );
 });
 
-test("deriveShards covers every quality unit with non-empty unique shards", () => {
+const compareIds = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+test("deriveShards covers every quality unit with one unsplit shard per bucket", () => {
   const units = qualityUnits(ROOT);
   const shards = deriveShards(ROOT, units, POLICY);
   assert.ok(shards.length >= 8, `expected >= 8 shards, got ${shards.length}`);
   const ids = shards.map((shard) => shard.id);
   assert.equal(new Set(ids).size, ids.length, "shard ids must be unique");
   const expectedOrder = [...shards].sort(
-    (a, b) => shardWeight(b) - shardWeight(a) || a.id.localeCompare(b.id),
+    (a, b) => shardWeight(b) - shardWeight(a) || compareIds(a.id, b.id),
   );
   assert.deepEqual(
     ids,
@@ -83,16 +84,18 @@ test("deriveShards covers every quality unit with non-empty unique shards", () =
   for (const shard of shards) {
     assert.ok(shard.mutateFiles.length >= 1, `${shard.id} must have mutate files`);
     assert.equal(shard.timeoutMinutes, 45);
+    assert.ok(
+      shard.id.startsWith(`${shard.unit}-`),
+      `${shard.id} must carry its unit prefix ${shard.unit}`,
+    );
+    assert.doesNotMatch(shard.id, /-\d+$/, `${shard.id} must not use a chunk suffix`);
   }
-  assert.ok(shards.some((shard) => shard.id === "shared-client"));
-  const sharedCoreIds = shards
-    .filter((shard) => /^shared-core(?:-\d+)?$/.test(shard.id))
-    .map((shard) => shard.id);
-  assert.ok(sharedCoreIds.length >= 1, "expected shared-core shard(s)");
-  assert.ok(
-    sharedCoreIds.every((id) => id === "shared-core" || /^shared-core-\d+$/.test(id)),
-    `unexpected shared-core ids: ${JSON.stringify(sharedCoreIds)}`,
-  );
+  for (const expectedId of ["shared-core", "shared-client", "dsh-provider-usage-shared"]) {
+    assert.ok(
+      shards.some((shard) => shard.id === expectedId),
+      `expected base bucket shard ${expectedId}`,
+    );
+  }
   assert.ok(!shards.some((shard) => shard.unit === "dsh-plugins-all"));
   assert.ok(!ids.some((id) => id.includes("dsh-plugins-all")));
 });
@@ -187,23 +190,17 @@ test("every derived shard testInclude matches at least one existing test file", 
   );
 });
 
-test("deriveShards splits package server sources by domain and bounds shard size", () => {
+test("deriveShards places package server sources by domain", () => {
   const units = qualityUnits(ROOT);
   const shards = deriveShards(ROOT, units, POLICY);
   const maxShardFiles = 50;
-  const maxFileWeight = Math.max(
-    ...shards.flatMap((shard) => shard.mutateFiles.map((f) => sourceLines(f))),
-  );
-  const maxShardWeight = Math.max(MUTATION_SHARD_MAX_LINES, maxFileWeight);
   for (const shard of shards) {
     assert.ok(
       shard.mutateFiles.length <= maxShardFiles,
       `${shard.id} has ${shard.mutateFiles.length} files (> ${maxShardFiles})`,
     );
-    const weight = shardWeight(shard);
-    assert.ok(weight <= maxShardWeight, `${shard.id} weight ${weight} exceeds ${maxShardWeight}`);
     if (shard.unit === "shared" || !shard.id.includes("-server-")) continue;
-    const domain = shard.id.slice(`${shard.unit}-server-`.length).replace(/-\d+$/, "");
+    const domain = shard.id.slice(`${shard.unit}-server-`.length);
     assert.ok(domain.length > 0, `${shard.id} must encode a server domain`);
     const prefix = `packages/${shard.unit}/src/server/${domain}/`;
     for (const file of shard.mutateFiles) {
@@ -220,7 +217,7 @@ test("deriveShards splits package server sources by domain and bounds shard size
   assert.ok(managerDomains.length > 1, "dsh-mcp-manager server sources must split by domain");
 });
 
-test("deriveShards splits heavy buckets deterministically with LPT assignment", () => {
+test("deriveShards orders unsplit buckets by descending weight with id tie-break", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "quality-shards-"));
   try {
     const writeLines = (rel, lines) => {
@@ -228,16 +225,12 @@ test("deriveShards splits heavy buckets deterministically with LPT assignment", 
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, "const x = 1;\n".repeat(lines), "utf8");
     };
-    const max = MUTATION_SHARD_MAX_LINES;
-    const big = [
-      Math.round(max * 0.4),
-      Math.round(max * 0.33),
-      Math.round(max * 0.27),
-      Math.round(max * 0.1),
-    ];
-    const bigNames = ["a.ts", "b.ts", "c.ts", "d.ts"];
-    big.forEach((lines, index) => writeLines(`big/${bigNames[index]}`, lines));
-    for (const name of ["a.ts", "b.ts", "c.ts"]) writeLines(`ties/${name}`, Math.round(max * 0.4));
+    writeLines("single/sanitize.ts", 500);
+    writeLines("heavy/a.ts", 40);
+    writeLines("heavy/b.ts", 2);
+    writeLines("ties/a.ts", 10);
+    writeLines("ties/b.ts", 10);
+    writeLines("alpha/z.ts", 20);
     writeLines("small/s.ts", 5);
     const units = ["dsh-demo"];
     const policy = { quality: { mutation: { exclude: [] } } };
@@ -245,37 +238,36 @@ test("deriveShards splits heavy buckets deterministically with LPT assignment", 
     const shards = deriveShards(dir, units, policy);
     const byId = Object.fromEntries(shards.map((shard) => [shard.id, shard]));
     assert.deepEqual(Object.keys(byId).sort(), [
-      "dsh-demo-big-1",
-      "dsh-demo-big-2",
+      "dsh-demo-alpha",
+      "dsh-demo-heavy",
+      "dsh-demo-single",
       "dsh-demo-small",
-      "dsh-demo-ties-1",
-      "dsh-demo-ties-2",
+      "dsh-demo-ties",
     ]);
-    assert.deepEqual(byId["dsh-demo-big-1"].mutateFiles, [
-      "packages/dsh-demo/src/big/a.ts",
-      "packages/dsh-demo/src/big/d.ts",
+    assert.deepEqual(byId["dsh-demo-heavy"].mutateFiles, [
+      "packages/dsh-demo/src/heavy/a.ts",
+      "packages/dsh-demo/src/heavy/b.ts",
     ]);
-    assert.deepEqual(byId["dsh-demo-big-2"].mutateFiles, [
-      "packages/dsh-demo/src/big/b.ts",
-      "packages/dsh-demo/src/big/c.ts",
+    assert.deepEqual(byId["dsh-demo-single"].mutateFiles, [
+      "packages/dsh-demo/src/single/sanitize.ts",
     ]);
-    assert.deepEqual(byId["dsh-demo-ties-1"].mutateFiles, [
+    assert.deepEqual(byId["dsh-demo-alpha"].mutateFiles, ["packages/dsh-demo/src/alpha/z.ts"]);
+    assert.deepEqual(byId["dsh-demo-ties"].mutateFiles, [
       "packages/dsh-demo/src/ties/a.ts",
-      "packages/dsh-demo/src/ties/c.ts",
+      "packages/dsh-demo/src/ties/b.ts",
     ]);
-    assert.deepEqual(byId["dsh-demo-ties-2"].mutateFiles, ["packages/dsh-demo/src/ties/b.ts"]);
     assert.deepEqual(byId["dsh-demo-small"].mutateFiles, ["packages/dsh-demo/src/small/s.ts"]);
     const order = shards.map((shard) => shard.id);
-    assert.deepEqual(order.slice(0, 4), [
-      "dsh-demo-ties-1",
-      "dsh-demo-big-2",
-      "dsh-demo-big-1",
-      "dsh-demo-ties-2",
+    assert.deepEqual(order, [
+      "dsh-demo-single",
+      "dsh-demo-heavy",
+      "dsh-demo-alpha",
+      "dsh-demo-ties",
+      "dsh-demo-small",
     ]);
-    assert.deepEqual(order[4], "dsh-demo-small");
-    const again = deriveShards(dir, units, policy);
-    assert.deepEqual(again, shards, "splitting must be deterministic across calls");
     for (const shard of shards) assert.equal(shard.timeoutMinutes, 45);
+    const again = deriveShards(dir, units, policy);
+    assert.deepEqual(again, shards, "derived shards must be deterministic across calls");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
