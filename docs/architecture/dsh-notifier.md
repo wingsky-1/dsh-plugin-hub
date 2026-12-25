@@ -172,7 +172,7 @@ upgrade 按存储刻度依次执行待处理步骤；0.2.3 → 0.2.4 是布局�
 
 ### 4.1 挂载与构建依赖
 
-cordis.patch.yml 以 dsh-notifier 插入 profile；宿主 exports→lib/index.js，客户端→lib/client.js；dsh.client.platform=web，客户端包依赖 dsh-client-connection。Node >=20；官方 optional peer 走 catalog，实际服务来自宿主，适配版本以仓库 pnpm-workspace.yaml 的 rc catalog 为准，不以本机 dsh 版本推断（`package.json#exports` / `dsh` / `engines`）。
+cordis.patch.yml 以 dsh-notifier 插入 profile；宿主 exports→lib/index.js，客户端→lib/client.js；dsh.client.platform=web，客户端包依赖 dsh-client-connection。Node `^24.22.3 || >=26.13.1`（见 package.json engines）；官方 optional peer 走 catalog，实际服务来自宿主，适配版本以仓库 pnpm-workspace.yaml 的 rc catalog 为准，不以本机 dsh 版本推断（`package.json#exports` / `dsh` / `engines`）。
 
 build 为 clean-lib→tsc→scripts/build/bundle-host.ts；esbuild 内联第三方代码、createRequire 垫片与许可证归集支持发布物自包含。yaml 用于旧 settings 文档，React 用于客户端设置组件；“构建期依赖”不代表相关逻辑不在运行期执行。样式为 src/client/style.css，经 ensureStyle 注入。
 
@@ -184,9 +184,12 @@ build 为 clean-lib→tsc→scripts/build/bundle-host.ts；esbuild 内联第三�
 
 仓库 `shared/host-utils.js#isLoopbackRequest` 实际检查回环 socket peer、回环 Host、默认拒绝 cross-site，存在 Origin 时 authority 须匹配 Host；不是只看 IP，也不是 HTTPS 即放行。
 
-**退役的 LAN proxy 行为不再是当前入口。** 目标安全模型保留 loopback 快路径；非回环
-请求只有在官方 `ctx.connection.requestRejection(req)` 验证通过（返回 `undefined`）时才
-可进入 notifier API，异常或 401/403 fail-closed。TLS 只提供传输安全，不替代官方认证、
+**退役的 LAN proxy 行为不再是当前入口。** 目标安全模型保留 loopback 快路径；路由显式
+`auth: "anonymous"` 保留插件自有围栏（0.3 WebServer 默认 `required`，0.3 connection 仍对
+anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection`：0.2 优先
+`requestRejection()`，0.3 回退 `admit()`；只有返回 `undefined`/有效 `PeerScope` 才可进入
+notifier API，401/403/503、未知结果、异常或伪 Peer fail-closed。非回环 `/events` 经
+`connection.admit` 保留 PeerScope 并绑定释放生命周期。TLS 只提供传输安全，不替代官方认证、
 Host/Origin 或方法检查。该接缝仍须对 notifier 隔离实测；历史代理细节见
 [LAN proxy 架构归档](dsh-lan-proxy.md)，用户迁移见
 [退役迁移](../migrations/dsh-lan-proxy.md)。

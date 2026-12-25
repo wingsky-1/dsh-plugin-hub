@@ -27,17 +27,26 @@ Bark / webhook 出站实例三类出口。配置自持于 `<DSH_HOME>/@wingsky-1
 ## 改动前必守（本包特有）
 
 1. **改 `src/` 必须 build 才生效**：dsh 经 profile 直读 `lib/` 产物，不自动编译。
-2. **官方身份与 Peer 生命周期**：loopback 走快路径；非回环短请求必须通过官方
-   `requestRejection` 的 401/403/undefined/fail-closed 分支后才判方法错 405。`/events`
-   的非回环长流还须经 `connection.admit` 保留 admitted PeerScope，Peer 释放后停止
-   广播、移出连接表并关闭响应。smoke 必须覆盖这些反例与生命周期。
+2. **官方身份与 Peer 生命周期**：路由以显式 `auth: "anonymous"` 挂到 WebServer（DSH 0.3
+   默认 `required` 会在 handler 前拒绝；0.3 connection 对 anonymous 路由仍做 Host/Origin
+   源检查）。插件 handler 内自有围栏：loopback 走快路径；非回环短请求每次现读官方
+   connection admission（0.2 `requestRejection` 优先，0.3 回退 `connection.admit`，含 503
+   认证服务不可用），401/403/503 与坏形状 fail-closed 先于方法判定 405，connection
+   缺失/卸载/异常一律 403。`/events` 的非回环长流还须经 `connection.admit`
+   保留 admitted PeerScope，Peer 释放后停止广播、移出连接表并关闭响应。smoke 必须覆盖这些
+   反例与生命周期。
 3. **凭据红线**：凭据只走请求头与已知 secret 字段（`CHANNEL_SECRET_FIELDS` 单一事实源），
    不拼 URL；`GET /config` 与 PUT 成功响应一律掩码；新实例提交掩码 400；错误 `detail`
    按原文截断、不做凭据替换（见包 README「安全模型」）。
 4. **D-Bus 残余信任面**：Linux 通知正文交给 `org.freedesktop.Notifications` 当前 owner
    （同 UID 可抢占）；能力探测只发 `NameHasOwner` 与 `ListActivatableNames` 两个只读查询，
    不触发服务激活。改动探测或通知投递前重读包 README「安全模型」对应条目。
-5. **安全语义变更同步包 README 的「安全模型」节与测试**（仓库硬性要求）。
+5. **webhook `{{sessionId}}` 外发边界**：会话 ID 是可选通知上下文，只有模板显式写入
+   `{{sessionId}}` 才进入该 webhook 出站 body；默认预设不含，JSON-aware 两步法转义且不二次
+   展开；SDK `send` 的 `sessionId` 须为字符串且 ≤256 字符。改动模板或会话字段收集时同步
+   README「安全模型」与测试。
+6. **安全语义变更同步包 README 的「安全模型」节与测试**（仓库硬性要求）。
+7. **版本适配**：`engines.dsh` 保持覆盖 0.2.2-rc.5 与 0.3.0-rc.5 两条线（`>=0.2.2-rc.5 <0.2.3-0 || >=0.3.0-rc.5 <0.4.0-0`），0.2 走 `requestRejection`、0.3 走 route `auth: "anonymous"` + `connection.admit`；不要为适配一条线破坏另一条。
 
 ## 文档指针
 

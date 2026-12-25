@@ -25,6 +25,15 @@ built-in skill and becomes available to all sessions in the profile (check with
   [archify-dsh](https://github.com/tt-a1i/archify) pattern) — the official provider
   discovers and registers `skills/dsh-verify-isolated/SKILL.md`; no hand-written
   registration code needed;
+- **Execution-host semantics (DSH 0.3)**: the official
+  `@deepseek-ai/dsh-skill-filesystem` 0.3 still supports `bundledSkillDir` (a local-host
+  skill root); when a session selects a non-local execution host and
+  `toolExecHosts.allowHostSwitch === false` (the 0.3 default), the official provider reads
+  only that host's home skill roots and `tool-skill` keeps only skills whose resources are
+  on that host or are URL/opaque — this package's `bundledSkillDir` expression
+  (`createRequire(baseUrl)` resolving from the package manifest) keeps working for
+  local-host sessions, while non-local-host-only sessions omit the bundled skill per
+  official semantics;
 - **Main line plus branches**: `SKILL.md` carries only what every run needs (when to
   use, quick path, the two hard preconditions, isolation self-check, verification and
   the done checklist); branch material (script contracts, manual setup, kernel
@@ -52,9 +61,10 @@ built-in skill and becomes available to all sessions in the profile (check with
   `@deepseek-ai/dsh-web-app` (built-in bundles are resolved by name from the dsh install
   directory, not via npm);
 - **One-shot script** `skills/dsh-verify-isolated/scripts/verify-isolated.mjs`
-  (Node implementation; the driver needs Node >=22, while the target DSH `0.2.2-rc.5`
-  runtime requires Node >=24.9): validate the dsh entry on PATH and require version
-  `0.2.2-rc.5` → create temp DSH_HOME → **preset the first-run popup
+  (Node implementation; the driver script itself uses only Node ≥22 built-ins, while the
+  target DSH `0.3.0-rc.5` runtime requires Node `^24.22.3 || >=26.13.1`, matching this
+  package's `package.json` engines): validate the dsh entry on PATH and require version
+  `0.3.0-rc.5` → create temp DSH_HOME → **preset the first-run popup
   skip** (writes the internal-testing notice version into the isolated
   `settings.yaml`, see below) → create profile (explicit
   `plugin list` init) → inject web-app bundle → normalize plugin args (relative
@@ -104,9 +114,13 @@ built-in skill and becomes available to all sessions in the profile (check with
   **blocking** dialogs ("Internal Testing Notice" → "Add an API key to get
   started"); both set `#root` to `inert`, so every click on the page silently
   fails. Before startup the script reads both the namespace and the value from the
-  target dsh client artifact at run time. It presets `<namespace>.welcomeNoticeVersion`
-  in `settings.yaml` only when both facts are present; a missing fact means no preset and
-  the browser-driver overlay probe handles the dialog after navigation to remove the first one;
+  target dsh client artifact at run time (the 0.3 minified artifact writes the constants as
+  backtick string literals; extraction accepts double/single/backtick quotes and anchors the
+  exact constant name; the package is resolved along the dsh → dsh-web-app → settings-models
+  dependency chain via Node resolution, covering npm hoisted and pnpm isolated layouts). It
+  presets `<namespace>.welcomeNoticeVersion` in `settings.yaml` only when both facts are
+  present; a missing fact means no preset and the browser-driver overlay probe handles the
+  dialog after navigation to remove the first one;
   the API-key dialog cannot be preset away (its "Configure later" only holds for
   the current page lifetime and reappears on every reload), so browser-driver
   clicks through it after navigation. When no skip button is recognized it does
@@ -134,7 +148,7 @@ skills/dsh-verify-isolated/
   references/manual-setup.md      # branch: manual isolated-environment setup (the script's steps, expanded)
   references/browser-kernel.md    # branch: Chromium kernel detection chain, per-platform self-check and install
   references/viewport-geometry.md # branch: per-viewport device emulation and geometry-assertion methodology
-  scripts/verify-isolated.mjs     # one-shot isolated verification script (Node, requires dsh 0.2.2-rc.5 on PATH / --browser / --port 0 / --keep / --no-build / --evidence-dir / --audit / --audit-extra-dirs / --no-skip-onboarding / --json)
+  scripts/verify-isolated.mjs     # one-shot isolated verification script (Node, requires dsh 0.3.0-rc.5 on PATH / --browser / --port 0 / --keep / --no-build / --evidence-dir / --audit / --audit-extra-dirs / --no-skip-onboarding / --json)
   scripts/lib/verify-core.mjs     # shared base utilities (exit-code constants/poll/findFreePort/port and token-URL parsing/C11 normalization)
   scripts/lib/audit.mjs           # B4 isolated-audit pure functions (scanSnapshot/diffAgainstWhitelist/checkSymlinkEscape/runAudit + versioned whitelist WHITELIST_V)
   scripts/lib/emulation.mjs       # device-emulation pure functions (parseEmulationFlags / buildDeviceMetrics; CDP session semantics)
@@ -150,15 +164,16 @@ lib/index.js                      # host gate export (name + empty apply)
 Once the skill is loaded, follow its checklist; you can also call the package's one-shot
 script directly. The script's resource base directory relative to the skill (the
 `Base directory for this skill:` absolute path injected when the skill loads) is always
-`scripts/verify-isolated.mjs` (the driver needs Node >=22, while the target DSH
-`0.2.2-rc.5` runtime requires Node >=24.9). It adapts to the
-install shape (npm copy / `link:` dev mode / in-repo browsing); see SKILL.md §2.
+`scripts/verify-isolated.mjs` (the driver itself uses only Node ≥22 built-ins, while the
+target DSH `0.3.0-rc.5` runtime requires Node `^24.22.3 || >=26.13.1`, matching
+package.json engines). It adapts to the install shape (npm copy / `link:` dev mode /
+in-repo browsing); see SKILL.md §2.
 
-This package supports only dsh `0.2.2-rc.5` and is incompatible with every other runtime.
+This package supports only dsh `0.3.0-rc.5` and is incompatible with every other runtime.
 The dsh entry is resolved from PATH; a missing, unreadable, or mismatched runtime fails closed.
 
 ```bash
-# Requirement: `dsh --version` on PATH is `0.2.2-rc.5`
+# Requirement: `dsh --version` on PATH is `0.3.0-rc.5`
 node "$SKILL_BASE/scripts/verify-isolated.mjs" --port 3456 <plugin-package-path>
 # parallel sessions / browser verification: --port 0 auto-detects the port,
 # --browser launches a dedicated browser instance
@@ -183,9 +198,9 @@ non-absolute path as a git URL) or **package specs** (npm package names /
 git URLs pass through unchanged).
 
 Browser instance operations (instance info in `$DSH_HOME/browser.state`; the command
-contract is in `browser-driver.mjs --help`. **Page-operation commands need Node ≥22** —
-they rely on the built-in global WebSocket; older versions error at connect time and
-prompt for an upgrade):
+contract is in `browser-driver.mjs --help`. **Page-operation commands rely on the Node ≥22
+built-in global WebSocket** (the overall target DSH `0.3.0-rc.5` runtime still requires
+Node `^24.22.3 || >=26.13.1`):
 
 ```bash
 # --url state: use the token-bearing URL from state (the GUI is authenticated;
@@ -231,9 +246,10 @@ not navigate and therefore do not trigger this logic.
   never appends the access token. skip means "unverified", not "passed";
 - Isolated verification covers the **loopback access shape** only (the script pins
   `--host 127.0.0.1`). LAN/mobile access requires separate validation of the plugin under
-  test, including `requestRejection` identity admission, the admitted Peer lifecycle for
-  non-loopback long streams, Host/Origin behavior and WebSocket behavior. A successful TLS
-  handshake is not a terminal acceptance verdict;
+  test, including non-loopback identity admission (0.2 `requestRejection` / 0.3 `admit`,
+  including 503 fail-closed), the admitted Peer lifecycle for non-loopback long streams,
+  Host/Origin behavior and WebSocket behavior. A successful TLS handshake is not a terminal
+  acceptance verdict;
 - It never stops/restarts the running main `dsh web` process (dedicated port);
 - The browser instance binds only to a loopback debug port
   (`--remote-debugging-address=127.0.0.1`), reachable from this machine only;

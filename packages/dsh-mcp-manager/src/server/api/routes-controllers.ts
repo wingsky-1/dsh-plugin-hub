@@ -92,6 +92,7 @@ export function buildConfigRoute(manager: RoutesManager, helpers: RouteHelpers):
   return {
     kind: "exact",
     path: ROUTES.config,
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       const method = String(req.method);
       const methods = [...ROUTE_FENCE.config.loopbackExempt, ...ROUTE_FENCE.config.guarded];
@@ -241,6 +242,7 @@ export function buildServersRoute(manager: RoutesManager, helpers: RouteHelpers)
   return {
     kind: "exact",
     path: ROUTES.servers,
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
       const method = req.method ?? "GET";
@@ -269,6 +271,7 @@ export function buildSessionRoute(manager: RoutesManager, helpers: RouteHelpers)
   return {
     kind: "exact",
     path: ROUTES.session,
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       if (!guardRouteAccess(req, res, ROUTE_FENCE.session.guarded, helpers)) return;
       const body = await readJsonBody(req);
@@ -307,6 +310,7 @@ export function buildResumeRoute(manager: RoutesManager, helpers: RouteHelpers):
   return {
     kind: "exact",
     path: ROUTES.resume,
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       if (!guardRouteAccess(req, res, ROUTE_FENCE.resume.guarded, helpers)) return;
       try {
@@ -352,6 +356,7 @@ function buildNameActionRoute(
   return {
     kind: "exact",
     path: ROUTES[route],
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       if (!guardRouteAccess(req, res, ROUTE_FENCE[route].guarded, helpers)) return;
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -427,6 +432,7 @@ export function buildImportJsonRoute(manager: RoutesManager, helpers: RouteHelpe
   return {
     kind: "exact",
     path: ROUTES.importJson,
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       const { workspace, configModel } = apiPorts.get();
       if (!guardRouteAccess(req, res, ROUTE_FENCE.importJson.guarded, helpers)) return;
@@ -500,6 +506,7 @@ export function buildToolDisableRoute(manager: RoutesManager, helpers: RouteHelp
   return {
     kind: "exact",
     path: ROUTES.toolDisable,
+    auth: "anonymous",
     handler: async (req: Req, res: Res) => {
       const { workspace } = apiPorts.get();
       if (!guardRouteAccess(req, res, ROUTE_FENCE.toolDisable.guarded, helpers)) return;

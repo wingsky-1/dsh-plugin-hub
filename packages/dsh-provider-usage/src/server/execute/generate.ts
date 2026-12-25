@@ -552,7 +552,14 @@ function mergeTerminal(current: StreamTerminal, next: StreamTerminal): StreamTer
 
 const STREAM_ERROR_POLICY = {
   // 保留既有 thrown EMPTY_RESPONSE 的 transient 兼容语义；finish 终态错误不自动重试。
-  transient: new Set(["EMPTY_RESPONSE", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"]),
+  transient: new Set([
+    "EMPTY_RESPONSE",
+    "INVALID_TOOL_ARGUMENTS",
+    "RATE_LIMIT",
+    "SERVER",
+    "TIMEOUT",
+    "TRANSPORT",
+  ]),
   permanent: new Set([
     "AUTH",
     "INVALID_CREDENTIAL",

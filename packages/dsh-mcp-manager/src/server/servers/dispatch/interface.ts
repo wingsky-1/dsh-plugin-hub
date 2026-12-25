@@ -6,7 +6,7 @@
  * 这里引用（verify-dir-imports 静态强制）；域内实现不被域外直引。
  *
  * 远端分支经宿主公开 nested `ToolExecutionPipeline` 执行：合成子调用 id，并保留真实
- * agent / toolSet / rootCallId / parent / signal；官方结果的 `value` 继续喂既有投影。
+ * agent / toolStep / rootCallId / parent / signal；官方结果的 `value` 继续喂既有投影。
  * 虚拟单元（toolDefinitions）分支不改道。执行器不持有状态——工作空间单元、连接条目、
  * 凭据脱敏源、注册名派生与转发登记表全部经显式入参 `DispatchCallInput` 递入，中间层仍是
  * 这些状态唯一的事实源。

@@ -5,7 +5,7 @@
  * `current` 无 mainView → 判不出」回归，#1028）、
  * per-session modelSelection 投影（list 行拍平 projectionValues）读取
  * provider —— 子代理会话自身投影缺失时沿 parentId 上溯父会话投影取 provider、
- * 上溯深度封顶与环防御、全链投影缺失回落 ctx.remote.session.modelCatalog().default
+ * 上溯深度封顶与环防御、全链投影缺失回落 ctx.remote.models.catalog().default
  * 兜底、wire 形状（projections.values）不得被误读（#383 反向断言）、
  * **next 优先于 lastUsed**（#383 追加：会话内切模型只更新 next，读 lastUsed 优先
  * 会滞留旧 provider）、
@@ -149,11 +149,11 @@ function row(provider: string | undefined, opts: RowOpts = {}) {
   return r;
 }
 
-/** fake remote：modelCatalog 兜底；default 缺省 → 返回无 default 目录。 */
+/** fake remote：models.catalog 兜底；default 缺省 → 返回无 default 目录。 */
 function makeRemote(providerByDefault?: string) {
   return {
-    session: {
-      modelCatalog: async () => {
+    models: {
+      catalog: async () => {
         if (providerByDefault === undefined) return { ok: false, error: { code: "no-catalog" } };
         return { ok: true, value: { default: { provider: providerByDefault, model: "model-d" } } };
       },
@@ -212,7 +212,7 @@ describe("provider 检测链：子代理 / 父会话投影上溯（#69 / #383）
 
   it("wire 形状（projections.values）不被读取 → 落兜底", async () => {
     // #383 反向断言：wire 形状（projections.values）不得被误读——store 行只认拍平的
-    // projectionValues；仅携带 wire 形状的行必须视为无投影 → 走 modelCatalog 兜底
+    // projectionValues；仅携带 wire 形状的行必须视为无投影 → 走 models.catalog 兜底
     const sessions = makeSessions(
       {
         own: {
@@ -230,9 +230,9 @@ describe("provider 检测链：子代理 / 父会话投影上溯（#69 / #383）
   });
 });
 
-// ---------------------------------------------------------------- 2) 全链投影缺失：保持上次检测 + 未识别标注 / modelCatalog 兜底
+// ---------------------------------------------------------------- 2) 全链投影缺失：保持上次检测 + 未识别标注 / models.catalog 兜底
 
-describe("全链投影缺失：modelCatalog 兜底 + 保持上次检测 / 未识别标注", () => {
+describe("全链投影缺失：models.catalog 兜底 + 保持上次检测 / 未识别标注", () => {
   let got: string | undefined;
   let noRemote: string | undefined;
   let failRemote: string | undefined;
@@ -240,7 +240,7 @@ describe("全链投影缺失：modelCatalog 兜底 + 保持上次检测 / 未识
   let d2: { provider: string; unknown: boolean };
 
   beforeAll(async () => {
-    // 全链（自身 + 祖先）投影均缺失 → 兜底 modelCatalog().default
+    // 全链（自身 + 祖先）投影均缺失 → 兜底 models.catalog().default
     const sessions = makeSessions(
       {
         s: row(undefined, { parentId: "m" }),
@@ -250,7 +250,7 @@ describe("全链投影缺失：modelCatalog 兜底 + 保持上次检测 / 未识
       "s",
     );
     got = await resolveProviderFromSession(sessions, makeRemote("catalog-default"));
-    // 无 remote / modelCatalog 失败 → undefined（兜底语义交给 decideProviderAfterDetect）
+    // 无 remote / models.catalog 失败 → undefined（兜底语义交给 decideProviderAfterDetect）
     noRemote = await resolveProviderFromSession(sessions, undefined);
     failRemote = await resolveProviderFromSession(sessions, makeRemote());
     // 有历史检测 → 保持上次值且标注未识别
@@ -267,7 +267,7 @@ describe("全链投影缺失：modelCatalog 兜底 + 保持上次检测 / 未识
     });
   });
 
-  it("全链投影缺失 → modelCatalog().default 兜底", () => {
+  it("全链投影缺失 → models.catalog().default 兜底", () => {
     expect(got).toBe("catalog-default");
   });
 
@@ -275,7 +275,7 @@ describe("全链投影缺失：modelCatalog 兜底 + 保持上次检测 / 未识
     expect(noRemote).toBeUndefined();
   });
 
-  it("modelCatalog 非 ok → undefined", () => {
+  it("models.catalog 非 ok → undefined", () => {
     expect(failRemote).toBeUndefined();
   });
 
@@ -348,11 +348,11 @@ describe("无任何会话 → 维持原回落行为（回归防护）", () => {
   let d2: { provider: string; unknown: boolean };
 
   beforeAll(async () => {
-    // 无 sessions 服务 / 无当前会话 → 解析器直接 undefined，且不触发 modelCatalog
+    // 无 sessions 服务 / 无当前会话 → 解析器直接 undefined，且不触发 models.catalog
     let calls = 0;
     const remote = {
-      session: {
-        modelCatalog: async () => {
+      models: {
+        catalog: async () => {
           calls += 1;
           return { ok: true, value: { default: { provider: "x" } } };
         },
@@ -387,7 +387,7 @@ describe("无任何会话 → 维持原回落行为（回归防护）", () => {
     expect(emptyId).toBeUndefined();
   });
 
-  it("无会话场景不得触发 modelCatalog", () => {
+  it("无会话场景不得触发 models.catalog", () => {
     expect(catalogCalls).toBe(0);
   });
 
@@ -488,7 +488,7 @@ describe("上溯深度封顶 / 环防御", () => {
     expect(emptyParentChain).toEqual(["x"]);
   });
 
-  it("环链全失败 → 落 modelCatalog 兜底", () => {
+  it("环链全失败 → 落 models.catalog 兜底", () => {
     expect(cycResolved).toBe("default-ok");
   });
 });
@@ -557,9 +557,9 @@ describe("成功解析优先于上溯（首个成功者胜）", () => {
   });
 });
 
-// ---------------------------------------------------------------- 7) modelCatalog 兜底缓存（#419：官方 catalog 同款）
+// ---------------------------------------------------------------- 7) models.catalog 兜底缓存（#419：官方 catalog 同款）
 
-describe("#419 modelCatalog 兜底缓存：重复 detect 命中缓存", () => {
+describe("#419 models.catalog 兜底缓存：重复 detect 命中缓存", () => {
   let a: string | undefined;
   let b: string | undefined;
   let c: string | undefined;
@@ -569,8 +569,8 @@ describe("#419 modelCatalog 兜底缓存：重复 detect 命中缓存", () => {
     // 重复 detect（全链投影缺失）→ 缓存命中，RPC 只打一次
     let n = 0;
     const remote = {
-      session: {
-        modelCatalog: async () => {
+      models: {
+        catalog: async () => {
           n += 1;
           return { ok: true, value: { default: { provider: "cached-p" } } };
         },
@@ -596,12 +596,12 @@ describe("#419 modelCatalog 兜底缓存：重复 detect 命中缓存", () => {
     expect(c).toBe("cached-p");
   });
 
-  it("三次检测只打一次 modelCatalog RPC（缓存收敛）", () => {
+  it("三次检测只打一次 models.catalog RPC（缓存收敛）", () => {
     expect(calls).toBe(1);
   });
 });
 
-describe("#419 modelCatalog 兜底缓存：并发共享 inflight", () => {
+describe("#419 models.catalog 兜底缓存：并发共享 inflight", () => {
   let results: Array<string | undefined>;
   let calls: number;
 
@@ -609,8 +609,8 @@ describe("#419 modelCatalog 兜底缓存：并发共享 inflight", () => {
     // 并发共享 inflight：同一时刻多个检测只打一次 RPC
     let n = 0;
     const remote = {
-      session: {
-        modelCatalog: async () => {
+      models: {
+        catalog: async () => {
           n += 1;
           return { ok: true, value: { default: { provider: "inflight-p" } } };
         },
@@ -635,7 +635,7 @@ describe("#419 modelCatalog 兜底缓存：并发共享 inflight", () => {
   });
 });
 
-describe("#419 modelCatalog 兜底缓存：失败不缓存 + reset 重拉", () => {
+describe("#419 models.catalog 兜底缓存：失败不缓存 + reset 重拉", () => {
   let first: string | undefined;
   let second: string | undefined;
   let callsAfterRetry: number;
@@ -646,8 +646,8 @@ describe("#419 modelCatalog 兜底缓存：失败不缓存 + reset 重拉", () =
     // 失败不缓存：下次重试；reset 后重拉
     let calls = 0;
     const remote = {
-      session: {
-        modelCatalog: async () => {
+      models: {
+        catalog: async () => {
           calls += 1;
           if (calls === 1) return { ok: false, error: { code: "boom" } };
           return { ok: true, value: { default: { provider: "ok-p" } } };
@@ -684,7 +684,7 @@ describe("#419 modelCatalog 兜底缓存：失败不缓存 + reset 重拉", () =
   });
 });
 
-describe("#419 modelCatalog 兜底缓存：TTL 过期重拉", () => {
+describe("#419 models.catalog 兜底缓存：TTL 过期重拉", () => {
   let calls: number;
 
   beforeAll(async () => {
@@ -694,8 +694,8 @@ describe("#419 modelCatalog 兜底缓存：TTL 过期重拉", () => {
     // 与时钟相位无关，慢 runner 下只会更晚、不会过早）。
     let n = 0;
     const remote = {
-      session: {
-        modelCatalog: async () => {
+      models: {
+        catalog: async () => {
           n += 1;
           return { ok: true, value: { default: { provider: "ttl-p" } } };
         },
@@ -725,13 +725,16 @@ describe("#419 默认 loader（无缓存）语义不变", () => {
   let calls: number;
   let noRemote: string | undefined;
   let noCatalog: string | undefined;
+  let legacyOnly: string | undefined;
+  let legacyCalls: number;
+  let throwing: string | undefined;
 
   beforeAll(async () => {
     // 默认 loader（无缓存）语义不变：裸调 remote
     let n = 0;
     const remote = {
-      session: {
-        modelCatalog: async () => {
+      models: {
+        catalog: async () => {
           n += 1;
           return { ok: true, value: { default: { provider: "bare-p" } } };
         },
@@ -741,7 +744,27 @@ describe("#419 默认 loader（无缓存）语义不变", () => {
     second = await defaultCatalogLoader(remote);
     calls = n;
     noRemote = await defaultCatalogLoader(undefined);
-    noCatalog = await defaultCatalogLoader({ session: {} });
+    noCatalog = await defaultCatalogLoader({ models: {} });
+    // 0.3 迁移契约：旧 session.modelCatalog 不再被读取（即使它能返回 provider）
+    let legacyN = 0;
+    const legacyRemote = {
+      session: {
+        modelCatalog: async () => {
+          legacyN += 1;
+          return { ok: true, value: { default: { provider: "legacy-p" } } };
+        },
+      },
+    };
+    legacyOnly = await defaultCatalogLoader(legacyRemote);
+    legacyCalls = legacyN;
+    // 目录 RPC 抛异常 → 按不可用处理（不抛给调用方）
+    throwing = await defaultCatalogLoader({
+      models: {
+        catalog: async () => {
+          throw new Error("catalog unavailable");
+        },
+      },
+    });
   });
 
   it("默认 loader 解析 default.provider", () => {
@@ -760,7 +783,16 @@ describe("#419 默认 loader（无缓存）语义不变", () => {
     expect(noRemote).toBeUndefined();
   });
 
-  it("无 modelCatalog → undefined", () => {
+  it("无 models.catalog → undefined", () => {
     expect(noCatalog).toBeUndefined();
+  });
+
+  it("旧 session.modelCatalog 不再被读取（0.3 迁移）", () => {
+    expect(legacyOnly).toBeUndefined();
+    expect(legacyCalls).toBe(0);
+  });
+
+  it("目录 RPC 抛异常 → undefined（不抛给调用方）", () => {
+    expect(throwing).toBeUndefined();
   });
 });

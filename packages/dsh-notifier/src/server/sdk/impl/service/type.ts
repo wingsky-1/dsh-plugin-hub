@@ -5,6 +5,8 @@ import type { KindRegistration } from "../registry/type.ts";
 
 /** 外部通知请求（服务面 `send` 的入参）。 */
 export interface NotifyRequest {
+  /** 通知来源会话 ID（可选）：只对显式写入 `{{sessionId}}` 的 webhook 模板外发。
+   * 非字符串或超过 256 字符时 `send` 以 reject 拒绝。 */
   sessionId?: string;
   /** 种类：自己登记的动态 kind，或内置种类（内置的照走内置那一套开关与路由）。 */
   kind: NotifyKind;

@@ -33,13 +33,14 @@ DSH（DeepSeek Harness）Web GUI 插件集，npm 分发：一键装全家桶，�
 
 ### 版本适配（只适配 rc）
 
-本插件集当前只适配 DeepSeek Harness `0.2.2-rc.5`（Cordis `4.1.0`）。
+本插件集当前唯一适配 DeepSeek Harness `0.3.0-rc.5`（Cordis `4.2.1`，客户端 React `19.3.1`）。
 
-> `0.2.13` 对应 rc.5 基线，`0.2.12` 对应 rc.3 基线，`0.2.11` 对应 rc.1 基线，`0.2.10` 对应旧 rc.2 基线。安装前请确认目标插件版本已在 registry 发布，并与使用的 DSH 版本匹配。
+> `0.2.13` 对应旧 `0.2.2-rc.5` 基线，`0.2.12` 对应 `0.2.2-rc.3` 基线，`0.2.11` 对应 `0.2.2-rc.1` 基线，`0.2.10` 对应旧 `0.2.2-rc.2` 基线。安装前请确认目标插件版本已在 registry 发布，并与使用的 DSH 版本匹配；下一发布版本号与 tag 由维护者执行。
 
-- `pnpm-workspace.yaml` 的官方类型层 catalog 是权威版本事实源；本分支各包 peerDependencies 是维护流程生成的精确版本投影，锁定 `dsh 0.2.2-rc.5` 与 Cordis `4.1.0`；其他 DSH 版本不在本轮支持范围
-- 运行 DSH `0.2.2-rc.5` 要求 Node `>=24.9`；本仓本地测试直接用原生 type stripping 跑 TS 的 Node `>=23.6` 是开发工具门槛，两者不可混用
-- 升级顺序：先停止正在运行的旧 `dsh web` 并备份插件配置与会话数据，再把 DSH CLI 升级到 `0.2.2-rc.5`，然后通过 `dsh plugin ... update` 将插件更新到 `0.2.13`，最后启动并验收。发布或安装制品可以先于使用端升级，但旧 CLI 不能正常安装或加载新插件；不要用 `allow-version` 绕过 peer 校验
+- `pnpm-workspace.yaml` 的官方类型层 catalog 是权威版本事实源；本分支各包 peerDependencies 是维护流程生成的精确版本投影，锁定 `dsh 0.3.0-rc.5` 与 Cordis `4.2.1`；其他 DSH 版本不在本轮支持范围（`@wingsky-1/dsh-notifier` 的 `engines.dsh` 额外保留 `0.2.2-rc.5` 兼容范围）
+- 运行 DSH `0.3.0-rc.5` 要求 Node `^24.22.3 || >=26.13.1`；本仓根/包 `engines.node` 已同步该范围，CI 固定 `node-version: 24`（解析到满足要求的 24.x）
+- 客户端插件 peer 锁定 `react`/`react-dom` `^19.3.1`，类型使用 `@types/react` / `@types/react-dom` `~19.3`；React 18 不再受支持
+- 升级顺序：先停止正在运行的旧 `dsh web` 并备份插件配置与会话数据，再把 DSH CLI 升级到 `0.3.0-rc.5`，然后通过 `dsh plugin ... update` 将插件更新到对应发布版本，最后启动并验收。发布或安装制品可以先于使用端升级，但旧 CLI 不能正常安装或加载新插件；不要用 `allow-version` 绕过 peer 校验
 - 每版的具体适配基线、破坏性变更与升级指南见 [Release Notes](docs/release-notes/)
 - catalog 更新前，不对 alpha、旧 runtime 或其他版本作兼容承诺
 
@@ -53,7 +54,7 @@ DSH（DeepSeek Harness）Web GUI 插件集，npm 分发：一键装全家桶，�
 ### 逐插件安全说明
 
 - DSH 原生 LAN 入口只应显式绑定一个具体的本机 IPv4/IPv6 地址；`--public-url` 只用于对外公布 URL，不授予信任，`--trusted-host` 只扩展接受的 Host/Origin authority
-- 原生 TLS 保护传输，但不单独认证请求者。插件 API 保留 loopback 快路径；非回环短请求只有在官方 `ctx.connection.requestRejection(req)` 返回 `undefined` 时才可准入。该校验覆盖 Host/Origin、跨站、cookie 与 API peer，异常必须 fail-closed。非回环 SSE 等长流还必须经 `ctx.connection.admit` 取得并保留 `PeerScope`，将关闭绑定到 Peer 生命周期；Peer 释放后必须立即停止广播并关闭流。新部署启用 LAN 前，应按插件完成认证、SSE/WebSocket 与真实设备验收；**HTTPS 握手成功本身不能证明插件可用**
+- 原生 TLS 保护传输，但不单独认证请求者。DSH 0.3 的 `WebRoute.auth` 默认 `required`；插件路由显式声明 `auth: "anonymous"` 保留插件自有围栏（0.3 connection 对 anonymous 路由仍做 Host/Origin 源检查）。插件 API 保留 loopback 快路径；非回环短请求实时读取 `ctx.connection`（0.2 优先 `requestRejection()`，0.3 回退 `admit()`），只有返回 `undefined`/有效 `PeerScope` 时准入，401/403/503、未知结果、异常或伪 Peer 一律 fail-closed；认证通过后才判方法错 405。校验覆盖 Host/Origin、跨站、cookie 与 API peer。非回环 SSE 等长流还必须经 `ctx.connection.admit` 取得并保留 `PeerScope`，将关闭绑定到 Peer 生命周期；Peer 释放后必须立即停止广播并关闭流。新部署启用 LAN 前，应按插件完成认证、SSE/WebSocket 与真实设备验收；**HTTPS 握手成功本身不能证明插件可用**
 - TLS 证书链、私钥配对应由使用者管理，客户端需信任对应 CA，证书 SAN 必须覆盖实际访问 authority；不要把私钥、启动令牌或会话凭据写入仓库、日志或公开报告
 - `dsh-mcp-manager` 的 stdio 子进程继承宿主权限，只配置可信的 MCP 服务器
 - 插件管理路由使用 loopback 快路径与官方身份准入；错误 Host/Origin、跨站、缺失凭据、401/403、admission 异常及长流生命周期绑定失败都保持 fail-closed，错误方法仍返回 405。
@@ -239,7 +240,7 @@ npx @deepseek-ai/dsh plugin --profile web update @wingsky-1/dsh-plugins-all
 - `@wingsky-1/dsh-worktree-sidebar`（把某个 git worktree 登记给当前会话的侧栏文件树）
   已不再维护：DSH 0.2.1-rc.2 提供不同语义的官方替代，迁移与退役说明见
   [docs/migrations/worktree-sidebar.md](docs/migrations/worktree-sidebar.md)。退役的是旧外部适配包；
-  DSH 官方可选 Git Worktrees bundle 在 `0.2.2-rc.5` 仍受支持，其 metadata 仍可按官方机制加载。
+  DSH 官方可选 Git Worktrees bundle 在 `0.3.0-rc.5` 仍受支持，其 metadata 仍可按官方机制加载。
 - `@wingsky-1/dsh-lan-proxy`（局域网 HTTP/HTTPS/WebSocket 转发、TLS、压缩与保活）
   已停止独立维护并退出当前源码树与聚合包：官方原生 LAN/TLS 覆盖了主要入口；native remote
   mux 已实际协商 `permessage-deflate`，并提供 Ping/不活跃终止，但旧包的逐路径 WS 白名单、
@@ -318,8 +319,8 @@ pnpm migrate:plugin-rows -- --home "$DSH_HOME" --apply
 <a id="开发与架构"></a><a id="user-content-开发与架构"></a>
 ## 开发与架构
 
-运行前提：DSH `0.2.2-rc.5` 要求 Node `>=24.9`。仓库开发和测试用原生 type stripping
-直跑 TS，工具门槛单独为 Node `>=23.6`；pnpm 要求 `>=11`。
+运行前提：DSH `0.3.0-rc.5` 要求 Node `^24.22.3 || >=26.13.1`。仓库开发和测试用原生
+type stripping 直跑 TS，`engines.node` 已同步该范围；pnpm 要求 `>=11`。
 
 构建 / 契约 / 测试 / 打包命令、目录结构、宿主端与客户端写法规范，统一见
 [DEVELOPMENT.md](docs/DEVELOPMENT.md)（从 §0 构建总览开始）；贡献流程见

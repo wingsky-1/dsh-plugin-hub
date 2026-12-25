@@ -156,7 +156,7 @@ let providerUnknown = false;
  *  仅前者触发立即补刷 stats，后者只刷胶囊 title。 */
 let lastDetectCurrent: string | undefined;
 /** 全局目录 default.provider 兜底缓存（官方 catalog 同款：ready 命中 +
- *  inflight 共享 + TTL 失效），避免全链投影缺失时跟随快照帧频率裸打 modelCatalog RPC。 */
+ *  inflight 共享 + TTL 失效），避免全链投影缺失时跟随快照帧频率裸打 remote.models.catalog RPC。 */
 const catalogCache = makeCatalogCache();
 /** 最近一次 /stats 响应。 */
 let lastStats: StatsResponseV2 | null = null;
@@ -836,11 +836,11 @@ export function apply(ctx: ProviderUsageClientCtx): void {
     if (document.body === null) return;
 
     // 客户端插件服务须经 inject 数组声明（"sessions"/"remote"/
-    // "remote.session"/"slots"）且经 ctx 直接属性访问——官方 dsh-client-ui-chat /
+    // "remote.models"/"slots"）且经 ctx 直接属性访问——官方 dsh-client-ui-chat /
     // model-selection 同款 ctx.sessions / ctx.remote。此前 inject 仅 locale 且误用
     // 宿主风格 ctx.get 取服务，sessions/remote 未注入导致检测恒空（胶囊不跟随会话）。
     // sessions 直接取官方 ISessions（ctx 面已按官方类型标注，无需强转）；
-    // remote 仍是本包自建窄面（仅声明实际消费的 modelCatalog），保留其断言。
+    // remote 仍是本包自建窄面（仅声明实际消费的 models.catalog），保留其断言。
     sessions = ctx.sessions;
     remote = ctx.remote as RemoteLike | undefined;
 
@@ -896,7 +896,7 @@ export function apply(ctx: ProviderUsageClientCtx): void {
 
 // ---- 客户端契约：apply/inject 由 build-client 经 factory 装配（干净模块）----
 // inject 声明 apply 消费的 ctx 服务（加载顺序 + 服务可用性）——
-// 此前只声明 locale，sessions/remote/remote.session/slots 未注入导致检测恒空、
-// 设置面板注册抛「cannot get property ... without inject」。对齐官方
-// dsh-client-ui-model-selection 的 inject 面（sessions/remote/remote.session/slots）。
-export const inject: string[] = ["locale", "sessions", "remote", "remote.session", "slots"];
+// 此前只声明 locale，sessions/remote/remote.models/slots 未注入导致检测恒空、
+// 设置面板注册抛「cannot get property ... without inject」。0.3 远端模型目录迁到
+// remote.models（与官方 dsh-client-ui-model-selection 同源的命名空间注入面）。
+export const inject: string[] = ["locale", "sessions", "remote", "remote.models", "slots"];

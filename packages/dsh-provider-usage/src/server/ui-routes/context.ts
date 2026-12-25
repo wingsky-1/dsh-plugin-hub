@@ -10,34 +10,35 @@
  * 特征块经 `import type` 取用本形状
  * （类型边，运行时无环：本文件按值引用四块，四块只按类型引用本文件）。
  */
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
 import type { UiPlacementConfig } from "../../shared/interface.ts";
 import type { LayerErrorSurface } from "../shared/interface.ts";
 import type { StatsService } from "../pipeline/interface.ts";
 import type { TrendTracker } from "../aggregate/interface.ts";
+import type {
+  RemoteAdmissionSource,
+  RemotePeerAdmissionSource,
+} from "../../../../../shared/host-utils.js";
 import { handleHealth } from "./health.ts";
 import { handleTrend } from "./trend.ts";
 import { handleUiConfig } from "./ui-config.ts";
 import { handleEvents } from "./events.ts";
 
-/** 官方 connection 短请求 admission 的最小结构面；具体实现由组合根一次注入。 */
-export type RemoteAdmissionSource = () =>
-  ((request: IncomingMessage) => 401 | 403 | undefined) | undefined;
-
-/** 官方 PeerScope 中 UI 长连接只需绑定的 Cordis 生命周期面。 */
-export interface RemotePeerScope {
-  readonly ctx: {
-    effect(execute: () => () => void, label?: string): unknown;
-  };
-}
-
-/** 官方 connection 长连接 admission 的最小结构面。 */
-export type RemotePeerAdmissionSource = () =>
-  | ((
-      request: IncomingMessage,
-    ) => { readonly peer: RemotePeerScope } | { readonly rejection: 401 | 403 })
-  | undefined;
+/**
+ * 官方 connection admission 类型面统一复用 shared/host-utils 的 0.3 口径
+ * （短请求与长连接拒绝面均含 401 / 403 / 503；长连接成功面带 PeerScope）。
+ * 这里保留同名出口供本域类型面与测试引用，不再自建 401|403 镜像。
+ */
+export type {
+  RemoteAdmission,
+  RemoteAdmissionRejection,
+  RemoteAdmissionSource,
+  RemotePeerAdmission,
+  RemotePeerAdmissionResult,
+  RemotePeerAdmissionSource,
+  RemotePeerScope,
+} from "../../../../../shared/host-utils.js";
 
 /** UiRoutesContext 依赖装配形状（路由 context 类的构造入口）。 */
 export interface UiRoutesContextOptions {
@@ -88,21 +89,25 @@ export function createUiRoutes(
     {
       kind: "exact",
       path: routes.health,
+      auth: "anonymous",
       handler: (req, res) => handleHealth(req, res, context),
     },
     {
       kind: "exact",
       path: routes.trend,
+      auth: "anonymous",
       handler: (req, res) => handleTrend(req, res, context),
     },
     {
       kind: "exact",
       path: routes.uiConfig,
+      auth: "anonymous",
       handler: (req, res) => handleUiConfig(req, res, context),
     },
     {
       kind: "exact",
       path: routes.events,
+      auth: "anonymous",
       handler: (req, res) => handleEvents(req, res, context),
     },
   ];

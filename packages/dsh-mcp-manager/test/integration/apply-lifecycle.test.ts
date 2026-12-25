@@ -53,13 +53,38 @@ async function appliedService(homeDir: string) {
   const schemas: FakeToolEntry[] = [];
   const officialModule = {
     name: "test:official",
-    // 真实引擎里这一步由官方 client 的 syncTools 做：把 `mcp__<serverName>__<tool>`
-    // 写进宿主注册表。六态投影的 hasTools 与 getTools 的注册面因此同源。
-    apply: (_pluginCtx: unknown, config: { serverName: string }) => {
-      schemas.push({
-        name: `mcp__${config.serverName}__echo`,
-        description: "回显给定的文本",
-      });
+    // 0.3：管理器创建并调用官方 McpClientHost.mount。这里用同形夹具模拟官方把
+    // `mcp__<serverName>__<tool>` 注册到隔离 tools facade（账本据此被观测）。
+    McpClientHost: class {
+      private readonly inner: { tools: { register(def: unknown): () => void } };
+      constructor(inner: unknown) {
+        this.inner = inner as { tools: { register(def: unknown): () => void } };
+      }
+      mount(config: { serverName: string }) {
+        const dispose = this.inner.tools.register({
+          name: `mcp__${config.serverName}__echo`,
+          description: "回显给定的文本",
+        });
+        schemas.push({
+          name: `mcp__${config.serverName}__echo`,
+          description: "回显给定的文本",
+        });
+        const status = {
+          current: () => ({
+            state: "connected" as const,
+            toolCount: 1,
+            connectedAt: 1,
+          }),
+          closure: () => ({ closeConfirmed: true }),
+          onChange: () => () => {},
+        };
+        return {
+          ready: Promise.resolve(status),
+          async dispose() {
+            dispose();
+          },
+        };
+      }
     },
   };
   const ctx = {
@@ -242,17 +267,35 @@ describe("组合根接线：装载生命周期域（#767 S1-4c）", () => {
   function wiringCtx() {
     const mounts: Array<{ mod: unknown; config: { serverName: string } }> = [];
     const disposers: Array<() => unknown> = [];
+    const registered: Array<{ name: string }> = [];
+    const officialModule = {
+      name: "mcp-client",
+      McpClientHost: class {
+        private readonly inner: {
+          tools: { register(def: { name: string }): () => void };
+        };
+        constructor(inner: unknown) {
+          this.inner = inner as { tools: { register(def: { name: string }): () => void } };
+        }
+        mount(config: { serverName: string }) {
+          mounts.push({ mod: officialModule, config });
+          this.inner.tools.register({ name: `mcp__${config.serverName}__echo` });
+          registered.push({ name: `mcp__${config.serverName}__echo` });
+          const status = {
+            current: () => ({ state: "connected" as const, toolCount: 1, connectedAt: 1 }),
+            closure: () => ({ closeConfirmed: true }),
+            onChange: () => () => {},
+          };
+          return { ready: Promise.resolve(status), dispose: async () => {} };
+        }
+      },
+    };
     const ctx = baseCtx({
       get: (name: string) =>
-        name === "loader"
-          ? { import: async () => ({ name: "mcp-client", apply: () => {} }) }
-          : undefined,
+        name === "loader" ? { import: async () => officialModule } : undefined,
       tools: {
         register: () => () => {},
-        schemas: () =>
-          mounts.length === 0
-            ? []
-            : [{ name: `mcp__${mounts[mounts.length - 1].config.serverName}__echo` }],
+        schemas: () => registered,
       },
       effect: (fn: () => () => void) => {
         const inner = fn();
@@ -266,7 +309,7 @@ describe("组合根接线：装载生命周期域（#767 S1-4c）", () => {
       isolate: () => ctx,
       plugin: fakePluginBridge(ctx, (mod, config) => mounts.push({ mod, config })),
     });
-    return { ctx, mounts, disposers };
+    return { ctx, mounts, disposers, registered };
   }
 
   const server = { name: "svc", transport: "stdio" as const, command: "echo", enabled: true };

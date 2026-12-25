@@ -223,6 +223,7 @@ describe("转发：只有构成通知的事件才进管线", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0]!.kind).toBe("ask");
     expect(submitted[0]!.body).toContain("修复登录");
+    expect(submitted[0]!.sessionId).toBe("a-ask");
   });
 
   it("用户在提问 → question 请求进管线", () => {
@@ -235,6 +236,7 @@ describe("转发：只有构成通知的事件才进管线", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0]!.kind).toBe("question");
     expect(submitted[0]!.body).toContain("要哪个格式？");
+    expect(submitted[0]!.sessionId).toBe("a-q");
   });
 
   it("agent 出错 → error 请求进管线，且两次独立失败各报一条（把失败去重就等于静默第二次出错）", () => {
@@ -245,6 +247,7 @@ describe("转发：只有构成通知的事件才进管线", () => {
     expect(submitted).toHaveLength(2);
     expect(submitted[0]!.kind).toBe("error");
     expect(submitted[0]!.body).toContain("连接超时");
+    expect(submitted[0]!.sessionId).toBe("a-err");
   });
 
   it("agent 消亡与会话内事件都不产出通知（清账与记账本身不是通知）", () => {
@@ -270,6 +273,7 @@ describe("完成判定：running 起记、idle 结算", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0]!.kind).toBe("done");
     expect(submitted[0]!.body).toBe("任务「跑测试」已完成\n耗时：2 秒");
+    expect(submitted[0]!.sessionId).toBe("c-done");
   });
 
   it("running 本身不产出（起记不是完成，否则每轮开始都会弹一条「完成」）", () => {
@@ -357,6 +361,7 @@ describe("子代理归属：main 与 subagent 的 kind 分流", () => {
     setStatus(events, session, "idle");
     expect(submitted[0]!.kind).toBe("subagent-done");
     expect(submitted[0]!.body).toContain("子任务「子任务」已完成");
+    expect(submitted[0]!.sessionId).toBe("s-origin");
   });
 
   it("delegationDepth > 0 的会话报 subagent-done（rc.5 的持久化谱系信号，父消亡后仍成立）", () => {
@@ -366,6 +371,7 @@ describe("子代理归属：main 与 subagent 的 kind 分流", () => {
     child.endTurn(1);
     setStatus(events, child, "idle");
     expect(submitted[0]!.kind).toBe("subagent-done");
+    expect(submitted[0]!.sessionId).toBe("s-depth");
   });
 
   it("只有 parentSession 的 header 判主任务：父在册不是谱系证据，宁多报一条 done 不静默用户 fork", () => {
@@ -388,6 +394,7 @@ describe("turn 停止边界：同一 turn 只发一次", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0]!.kind).toBe("turn-end");
     expect(submitted[0]!.body).toBe("任务「任务A」第 3 轮工作已完成");
+    expect(submitted[0]!.sessionId).toBe("t-dedupe");
 
     events.turnStopping(payload);
     expect(submitted).toHaveLength(1);
@@ -395,6 +402,7 @@ describe("turn 停止边界：同一 turn 只发一次", () => {
     events.turnStopping({ agent: session.agent, turn: 4 } as AgentTurnStoppingPayload);
     expect(submitted).toHaveLength(2);
     expect(submitted[1]!.body).toContain("第 4 轮");
+    expect(submitted[1]!.sessionId).toBe("t-dedupe");
   });
 
   it("turn 不是有限数时不写出「第 NaN 轮」，且同一 agent 的这类轮次只发一次", () => {

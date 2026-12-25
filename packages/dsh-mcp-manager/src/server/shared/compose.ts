@@ -6,8 +6,9 @@
  * 必须 import 得到它。入口仍然是组合根：B2 由它调用这里的三个函数
  * （`bindHost(ctx)` → `assemble(host, domains)` → `ctx.effect(() => () => safeDisposeAll(disposers))`）。
  */
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Fiber } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 import { isAbsolute } from "node:path";
 import type {
   AttachmentsPort,
@@ -15,7 +16,11 @@ import type {
   HostFaces,
   ModelInfoPort,
   MountedPlugin,
+  McpConnectionStatusHandle,
+  OfficialMcpServerInstance,
   OfficialPluginModule,
+  RegisteredToolView,
+  ToolsPort,
 } from "./host-faces.ts";
 import { assertMcpImageBatch } from "./constants.ts";
 
@@ -29,15 +34,128 @@ interface ResolvedLoader {
 }
 
 /**
- * `ctx.plugin` 的编译期插件面。
- *
- * 为什么必须就地收窄转型：`ctx.plugin<P extends Plugin>` 的配置形参由 `GetPluginConfig<P>` 从
- * 插件体签名反推，而 `OfficialPluginModule` 的成员全可选——推不出 `Plugin.Object` 那一支，配置位
- * 退化成 `never`，结构类型因此直接过不去。运行时官方插件的契约只有「带 `apply` 的对象」一条，
- * 所以这里只替换编译期推导，不放宽任何运行时校验。
+ * 本包自有的注册账本：0.3 的 `ToolsService` 不再暴露 `schemas()` / `getAll()` 枚举能力
+ * （PTC root 下 `getAll()` 只返回 `run_code`），故由组合根在注册入口处记账，供目录投影、
+ * 六态投影与模型可见面隐藏读取。键按宿主上下文对象存放，生命周期随装配。
  */
-interface MountablePlugin {
-  apply(ctx: Context, config: unknown): unknown;
+interface LedgerRecord {
+  readonly definition: unknown;
+}
+
+class ToolLedger {
+  private readonly records: LedgerRecord[] = [];
+
+  add(definition: unknown): () => void {
+    const record: LedgerRecord = { definition };
+    this.records.push(record);
+    let removed = false;
+    return () => {
+      if (removed) return;
+      removed = true;
+      const index = this.records.indexOf(record);
+      if (index >= 0) this.records.splice(index, 1);
+    };
+  }
+
+  lookup(name: string): ToolDefinition | undefined {
+    for (let index = this.records.length - 1; index >= 0; index -= 1) {
+      const definition = this.records[index]?.definition;
+      if (
+        typeof definition === "object" &&
+        definition !== null &&
+        (definition as { name?: unknown }).name === name
+      ) {
+        return definition as ToolDefinition;
+      }
+    }
+    return undefined;
+  }
+
+  views(): RegisteredToolView[] {
+    return this.records.map(({ definition }) => {
+      const value =
+        typeof definition === "object" && definition !== null
+          ? (definition as Record<string, unknown>)
+          : {};
+      return {
+        ...(typeof value.name === "string" ? { name: value.name } : {}),
+        ...(value.description !== undefined ? { description: value.description } : {}),
+        ...(value.parameters !== undefined ? { parameters: value.parameters } : {}),
+      };
+    });
+  }
+}
+
+const ledgersByContext = new WeakMap<object, ToolLedger>();
+
+function ledgerFor(ctx: unknown): ToolLedger {
+  if (typeof ctx !== "object" || ctx === null) return new ToolLedger();
+  let ledger = ledgersByContext.get(ctx);
+  if (ledger === undefined) {
+    ledger = new ToolLedger();
+    ledgersByContext.set(ctx, ledger);
+  }
+  return ledger;
+}
+
+/** 把一条经外部注册的工具记进上下文账本；返回撤销记账的 disposer（不撤销宿主注册）。 */
+export function trackToolRegistration(ctx: unknown, definition: unknown): () => void {
+  return ledgerFor(ctx).add(definition);
+}
+
+function asViews(value: unknown): RegisteredToolView[] {
+  return Array.isArray(value) ? (value as RegisteredToolView[]) : [];
+}
+
+/**
+ * 读本包自有注册面投影。上下文挂过账本（真实组合根）时直接读账本；单元夹具没有账本时
+ * 回退到宿主工具服务上可选的 `registered()`（新夹具）或 `schemas()`（旧夹具形状）。
+ */
+export function readRegisteredTools(ctx: unknown): RegisteredToolView[] {
+  if (typeof ctx === "object" && ctx !== null) {
+    const ledger = ledgersByContext.get(ctx);
+    if (ledger !== undefined) return ledger.views();
+  }
+  const tools = (ctx as { tools?: Record<string, unknown> } | null | undefined)?.tools;
+  if (tools !== undefined && tools !== null) {
+    if (typeof tools.registered === "function") return asViews(tools.registered.call(tools));
+    if (typeof tools.schemas === "function") return asViews(tools.schemas.call(tools));
+  }
+  return [];
+}
+
+function toolsOf(ctx: unknown): Record<string, unknown> | undefined {
+  if (typeof ctx !== "object" || ctx === null) return undefined;
+  const tools = (ctx as { tools?: unknown }).tools;
+  return typeof tools === "object" && tools !== null
+    ? (tools as Record<string, unknown>)
+    : undefined;
+}
+
+function ledgerLookup(ctx: unknown, name: string): ToolDefinition | undefined {
+  if (typeof ctx !== "object" || ctx === null) return undefined;
+  return ledgersByContext.get(ctx)?.lookup(name);
+}
+
+function lookupOnTools(tools: Record<string, unknown>, name: string): ToolDefinition | undefined {
+  if (typeof tools.lookup === "function") {
+    const found = tools.lookup.call(tools, name);
+    return (found as ToolDefinition | undefined) ?? undefined;
+  }
+  if (typeof tools.get !== "function") return undefined;
+  try {
+    return (tools.get.call(tools, name) as ToolDefinition | undefined) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 按精确工具名解析当前活的注册定义（nested 转发只认本包注册账本/夹具查表）。 */
+export function lookupRegisteredDefinition(ctx: unknown, name: string): ToolDefinition | undefined {
+  const fromLedger = ledgerLookup(ctx, name);
+  if (fromLedger !== undefined) return fromLedger;
+  const tools = toolsOf(ctx);
+  return tools === undefined ? undefined : lookupOnTools(tools, name);
 }
 
 /**
@@ -81,7 +199,148 @@ export interface DomainSpec<Host = HostFaces> {
  * 交付的是**能力**而不是装配期算好的值：算一次的快照看起来与实时读取一模一样，却在用户改了设置
  * 之后继续用旧值（E.2 实测：`webServer.register` 的摘除器、`ctx.tools` 的注册表都是活对象）。
  */
+function createToolsPort(ctx: HostContextPort, ledger: ToolLedger): ToolsPort {
+  return {
+    register: (definition) => {
+      const untrack = ledger.add(definition);
+      let dispose: () => void;
+      try {
+        dispose = ctx.tools.register(definition);
+      } catch (error) {
+        untrack();
+        throw error;
+      }
+      return () => {
+        untrack();
+        dispose();
+      };
+    },
+    // 自有账本而不是宿主枚举：0.3 的 PTC root 下 ctx.tools.getAll() 只有 run_code，
+    // 注册面投影必须从「我方见过注册的 `mcp__<id>__*`」与中间层工具取（活引用）。
+    registered: () => ledger.views(),
+  };
+}
+
+function createToolsFacade(
+  ctx: HostContextPort,
+  ledger: ToolLedger,
+): { register(definition: unknown): () => void } {
+  return {
+    register(definition: unknown) {
+      const untrack = ledger.add(definition);
+      let dispose: () => void;
+      try {
+        dispose = ctx.tools.register(definition as ToolDefinition);
+      } catch (error) {
+        untrack();
+        throw error;
+      }
+      return () => {
+        untrack();
+        dispose();
+      };
+    },
+  };
+}
+
+function mountWithClientHost(
+  ctx: HostContextPort,
+  ledger: ToolLedger,
+  module: OfficialPluginModule,
+  config: unknown,
+): MountedPlugin {
+  // 0.3 契约：管理器必须创建自己的 McpClientHost，并由它 mount 实例、拿状态句柄。
+  const Host = module.McpClientHost;
+  if (typeof Host !== "function") {
+    throw new Error(
+      "dsh-mcp-manager: 官方 @deepseek-ai/dsh-mcp-client 未导出 McpClientHost，无法按 0.3 契约装载实例",
+    );
+  }
+  // 每个官方实例独立隔离 attachments（图片落库守卫）、tools（注册账本截获）与
+  // mcpClientHost（官方 McpClientHost 构造器会注册同名 service；0.3 官方 web profile 自身
+  // 也挂载 @deepseek-ai/dsh-mcp-manager 并创建 mcpClientHost，不隔离会撞名 service 注册）。
+  const isolated = ctx.isolate("attachments").isolate("tools").isolate("mcpClientHost");
+  const toolsFacade = createToolsFacade(ctx, ledger);
+  let instance: OfficialMcpServerInstance | undefined;
+  let statusHandle: McpConnectionStatusHandle | undefined;
+  let providerFiber: Fiber | undefined;
+  const state = { disposed: false };
+  // Cordis 4.2 的 inject 严格解析只看见已就绪（state=2）的 provider。若在同一个 async apply
+  // 里 provide("tools") 后立刻 host.mount()，子插件的 tools 依赖永远等不到、await 会提前
+  // 结算且拿不到连接状态（实测 "activated without connection status"）。故拆成两步：
+  // 1) 同步 provider 插件只负责 provide attachments/tools 并完成加载；2) 其就绪后由
+  //    独立 context 上的 McpClientHost mount 实例。
+  const ready = (async (): Promise<void> => {
+    const provider = isolated.plugin({
+      name: "dsh-mcp-manager:guarded-mcp-client",
+      apply(inner: Context) {
+        inner.provide("attachments", guardedAttachments(ctx));
+        inner.provide("tools", toolsFacade);
+      },
+    });
+    providerFiber = provider;
+    await provider.await();
+    if (state.disposed) return;
+    const host = new Host(provider.ctx);
+    const mounted = host.mount(config);
+    instance = mounted;
+    statusHandle = await mounted.ready;
+  })();
+  let disposal: Promise<void> | undefined;
+  const handle: MountedPlugin = {
+    ready,
+    get connectionStatus() {
+      return statusHandle;
+    },
+    get disposed() {
+      return state.disposed;
+    },
+    dispose() {
+      state.disposed = true;
+      disposal ??= (async () => {
+        try {
+          if (instance !== undefined) await instance.dispose();
+        } finally {
+          if (providerFiber !== undefined) await providerFiber.dispose();
+        }
+      })();
+      return disposal;
+    },
+  };
+  // 兜底回收链：宿主卸载本插件时跑。某个域漏了 release，官方实例也不会活到下一次装配。
+  ctx.effect(
+    () => () => {
+      void handle.dispose();
+    },
+    "dsh-mcp-manager: loader mount",
+  );
+  return handle;
+}
+
+function createLoaderPort(ctx: HostContextPort, ledger: ToolLedger): HostFaces["loader"] {
+  return {
+    load: async (specifier) => {
+      const loader = ctx.get("loader") as ResolvedLoader | undefined;
+      if (loader === undefined || loader === null) {
+        throw new Error(
+          "dsh-mcp-manager: 宿主未提供 loader 服务，无法按包名解析官方 MCP 客户端——" +
+            "裸包名只有 loader 能解析（锚 ctx.baseUrl）",
+        );
+      }
+      return (await loader.import(specifier)) as OfficialPluginModule;
+    },
+    mount: (module, config) => mountWithClientHost(ctx, ledger, module, config),
+  };
+}
+
+/**
+ * 把宿主上下文收窄成能力面。
+ *
+ * 交付的是**能力**而不是装配期算好的值：算一次的快照看起来与实时读取一模一样，却在用户改了设置
+ * 之后继续用旧值（E.2 实测：`webServer.register` 的摘除器、`ctx.tools` 的注册表都是活对象）。
+ */
 export function bindHost(ctx: HostContextPort): HostFaces {
+  const ledger = ledgerFor(ctx);
   return {
     logger: ctx.logger,
     logs: {
@@ -103,12 +362,7 @@ export function bindHost(ctx: HostContextPort): HostFaces {
       },
     },
     register: { register: (route) => ctx.webServer.register(route) },
-    tools: {
-      register: (definition) => ctx.tools.register(definition),
-      // 现读宿主注册表而不是装配期快照：六态投影靠它判「该 id 下已有注册工具」（设计 §3.1 输入面 B）。
-      // scope 原样转交：省略 scope 是查询方的语义选择，绑定层不得替它把参数丢掉。
-      schemas: (scope) => ctx.tools.schemas(scope),
-    },
+    tools: createToolsPort(ctx, ledger),
     prompt: { section: (section) => ctx.systemPrompt.section(section) },
     expose: { provide: (name, service) => ctx.provide(name, service) },
     events: {
@@ -125,9 +379,7 @@ export function bindHost(ctx: HostContextPort): HostFaces {
       onAgentDisposed: (handler) =>
         ctx.on("agent/disposed", ({ agent }) => handler({ id: agent.id })),
       onToolsChange: (handler) => ctx.on("tools/change", handler),
-      // 装载时的全量 reconcile 用：同名服务缺席（假 ctx / 早期装配）时给空表，不抛。
       liveAgents: () => {
-        // 假 ctx 常见：`get` 本身缺席（宿主服务查询面不可用）——给空表，不抛。
         if (typeof ctx.get !== "function") return [];
         const agents = ctx.get("agents") as { list(): readonly Agent[] } | undefined;
         return (agents?.list() ?? []).map((agent) => ({ id: agent.id, tools: agent.ctx.tools }));
@@ -136,14 +388,7 @@ export function bindHost(ctx: HostContextPort): HostFaces {
     // 晚读 thunk（不是装配期快照）：attachments/llm 都是晚到服务，apply 期取恒 undefined。
     attachments: () => ctx.get("attachments") as AttachmentsPort | undefined,
     models: () => ctx.get("llm") as ModelInfoPort | undefined,
-    // 活动工作目录（#1137 语义 A）：晚读 + **逐 session** 取原始投影。
-    // 不读官方 WorkingDirectoryService.get()——它的实现是
-    // `stateOf(...) ?? this.defaultDirectory`，而 defaultDirectory 兜底 process.cwd()，
-    // 会把「投影未记录」悄悄变成进程 cwd，正是语义 A 禁止的隐式退路（F01）。
     workingDirectory: () => {
-      // 假 ctx / 早期装配常见：宿主服务查询面本身缺席。此时等价于「服务未提供」，
-      // 返回 undefined 让项目级操作 fail-closed；直接调 ctx.get 会在 apply 期抛 TypeError，
-      // 把「无活动目录」误报成插件装配失败。
       if (typeof ctx.get !== "function") return undefined;
       const projections = ctx.get("sessionProjections") as
         { stateOf(session: unknown, key: string): unknown } | undefined;
@@ -154,72 +399,16 @@ export function bindHost(ctx: HostContextPort): HostFaces {
         try {
           raw = projections.stateOf(session, "workingDirectory");
         } catch {
-          // 归属不可知（服务内部抛错）= 无有效活动目录，fail-closed。
           return undefined;
         }
         if (typeof raw !== "string") return undefined;
         const directory = raw.trim();
         if (directory === "") return undefined;
-        // 相对路径不是有效活动目录（官方投影 schema 要求 absolute）；不 resolve 到 cwd。
         if (!isAbsolute(directory)) return undefined;
         return directory;
       };
     },
-    loader: {
-      load: async (specifier) => {
-        // `loader` 不在 `Context` 类型面上，只能按名字现取；取不到就 fail closed——回落
-        // `undefined` 会把「宿主没装配 loader」表现成「这个包名不存在」，把装配错误推迟到现场。
-        const loader = ctx.get("loader") as ResolvedLoader | undefined;
-        if (loader === undefined || loader === null) {
-          throw new Error(
-            "dsh-mcp-manager: 宿主未提供 loader 服务，无法按包名解析官方 MCP 客户端——" +
-              "裸包名只有 loader 能解析（锚 ctx.baseUrl）",
-          );
-        }
-        return (await loader.import(specifier)) as OfficialPluginModule;
-      },
-      mount: (module, config) => {
-        // 每个官方 client 使用独立 label，仅替换该实例下方的 attachments；根 scope 与其他 client
-        // 保持原服务。wrapper 自身的 apply 等官方 child ready 后才结算，故 handle.ready 仍代表
-        // 官方实例 ready，而不是 facade 注册完成。wrapper fiber 同时拥有 facade 与 child，
-        // dispose 时沿同一条 Cordis ownership 链一起撤销。
-        let statusFiber: unknown;
-        const isolated = ctx.isolate("attachments");
-        const fiber = isolated.plugin({
-          name: "dsh-mcp-manager:guarded-mcp-client",
-          async apply(inner: Context) {
-            inner.provide("attachments", guardedAttachments(ctx));
-            const child = inner.plugin(module as MountablePlugin, config);
-            statusFiber = child;
-            await child.await();
-          },
-        });
-        // dispose 只置位不回滚：晚到的 ready 结算据此判断还能不能改状态。
-        const state = { disposed: false };
-        const handle: MountedPlugin = {
-          ready: fiber.await().then(() => undefined),
-          get statusFiber() {
-            return statusFiber;
-          },
-          get disposed() {
-            return state.disposed;
-          },
-          async dispose() {
-            state.disposed = true;
-            await fiber.dispose();
-          },
-        };
-        // 兜底回收链：宿主卸载本插件时跑。某个域漏了 release，官方实例也不会活到下一次装配——
-        // 它持有的子进程与 serverName 预留都随此释放。
-        ctx.effect(
-          () => () => {
-            void handle.dispose();
-          },
-          "dsh-mcp-manager: loader mount",
-        );
-        return handle;
-      },
-    },
+    loader: createLoaderPort(ctx, ledger),
   };
 }
 

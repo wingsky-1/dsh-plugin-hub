@@ -720,7 +720,7 @@ async function assembleEnabledRuntime(
    * 外层超时刷新（#935）：超时源变更后重算，变了才 dispose + 按新 max 重注册。
    *
    * 为什么是 dispose + 重注册而不是原地改值：宿主工具注册表只有 `register` /
-   * `schemas` 两样（`ToolsPort` 见 server/shared/host-faces.ts:87），没有改已注册定义
+   * 自有注册账本查询两样（`ToolsPort` 见 server/shared/host-faces.ts），没有改已注册定义
    * `timeoutMs` 的口——旧值改不动，只能重建。
    *
    * 缺席窗口与在飞调用：外层超时是注册时刻快照语义——已派发的在飞调用按旧快照的
@@ -789,11 +789,15 @@ async function assembleEnabledRuntime(
   // 交付物 A（#767 笔 1b）：把 mcp__* 从每个 agent 的模型视野摘掉。**必须在 startAll 之前**——
   // 连接（以及工具注册）发生在 startAll 期间：先挂隐藏面，初始 reconcile 才能覆盖已 live 的
   // agent，startAll 期间新注册的 mcp__* 再经 tools/change 收敛（restriction 是调用时刻快照，
-  // 后注册的名字不在旧快照里）。units 与 schemas 都是活引用，域每次现算名单。
+  // 后注册的名字不在旧快照里）。units 与自有注册账本都是活引用，域每次现算名单。
   const disposeVisibility = startAgentVisibility({
     events: faces.events,
     isOwnedServerId: (id) => mw.ownsServerId(id),
-    registeredNames: () => faces.tools.schemas().map((schema) => schema.name),
+    registeredNames: () =>
+      faces.tools
+        .registered()
+        .map((schema) => schema.name)
+        .filter((name): name is string => typeof name === "string"),
     logger: faces.logger,
   });
 

@@ -60,6 +60,9 @@ export const zh = {
   // 403 引导（accessHint）
   lanAccessHint:
     "（若为局域网直连访问：请先通过 dsh web 打印的登录地址建立官方会话，并确认 Host/Origin 与当前地址一致；仍无法访问时可用 SSH 端口转发到回环地址）",
+  // 503 认证服务不可用（不是来源拒绝，不给局域网/HTTPS 引导）
+  authUnavailableHint:
+    "（认证服务暂不可用：请稍后重试；若持续出现，请检查 dsh-client-connection 服务状态）",
   // 设置卡
   settingsLoading: "通知：加载中…",
   settingsUnavailable: "设置服务不可用",
@@ -279,7 +282,7 @@ export const zh = {
   whTimeoutHint: "秒 · 1–60（超限按边界取值，默认 10）；超时与失败均落记录，不自动重试",
   whTemplate: "消息模板（JSON body，占位符点击插入）",
   whTemplateHint:
-    "ntfy 发往服务根地址、模板内须填真实 topic；{{priority}} 由服务端按频道映射渲染（ntfy 数字：info→3 / success→2 / warning→4 / failure→5；gotify 沿用既有映射）；文本占位符 JSON-aware 转义，{{ts}} 数字直出",
+    "ntfy 发往服务根地址、模板内须填真实 topic；{{priority}} 由服务端按频道映射渲染（ntfy 数字：info→3 / success→2 / warning→4 / failure→5；gotify 沿用既有映射）；文本占位符 JSON-aware 转义，{{sessionId}} 仅在模板显式写入时外发会话 ID，{{ts}} 数字直出",
   whTemplateFailHint: "模板非法或渲染失败按该频道投递失败落记录，不阻断其他频道",
   whTplRestore: "恢复预设模板",
   // ===== 能力自检（宿主能力面读 /diagnostics，浏览器面在本页本地判定）=====
@@ -391,6 +394,8 @@ export const en: Record<NotifierLocaleKey, string> = {
   kTest: "Test",
   lanAccessHint:
     " (If you are on a LAN connection: first establish an official session through the login URL printed by dsh web, and make sure Host/Origin match the current address; an SSH tunnel to the loopback address remains a fallback)",
+  authUnavailableHint:
+    " (Authentication service unavailable: retry shortly; if it persists, check the dsh-client-connection service)",
   settingsLoading: "Notifier: loading…",
   settingsUnavailable: "Settings service unavailable",
   loadFail: "Failed to load settings: {msg}{hint}",
@@ -604,7 +609,7 @@ export const en: Record<NotifierLocaleKey, string> = {
     "seconds · 1–60 (clamped, default 10); timeouts and failures are recorded, no auto-retry",
   whTemplate: "Message template (JSON body, click to insert placeholders)",
   whTemplateHint:
-    "ntfy publishes to the service root URL with the real topic in the template; {{priority}} is rendered by the server per-channel map (ntfy numbers: info→3 / success→2 / warning→4 / failure→5; gotify keeps its existing map); text placeholders are JSON-aware escaped, {{ts}} is raw number",
+    "ntfy publishes to the service root URL with the real topic in the template; {{priority}} is rendered by the server per-channel map (ntfy numbers: info→3 / success→2 / warning→4 / failure→5; gotify keeps its existing map); text placeholders are JSON-aware escaped, {{sessionId}} sends the session ID only when the template names it explicitly, {{ts}} is raw number",
   whTemplateFailHint:
     "Invalid template or render failure counts as a failed delivery for this channel only; other channels are unaffected",
   whTplRestore: "Reset preset template",

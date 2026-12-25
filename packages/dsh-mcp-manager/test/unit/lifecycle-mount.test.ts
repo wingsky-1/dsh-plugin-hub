@@ -86,7 +86,7 @@ function fakeIdTable(idFactory: () => string = () => "idfix") {
   };
 }
 
-/** 假工具注册表：`schemas()` 每次现读同一份数组，测试用 `entries` 模拟注册 / 注销。 */
+/** 假工具注册表：`registered()` 每次现读同一份数组，测试用 `entries` 模拟注册 / 注销。 */
 function fakeTools(entries: FakeSchema[] = []) {
   let calls = 0;
   return {
@@ -94,7 +94,7 @@ function fakeTools(entries: FakeSchema[] = []) {
     get schemaCalls() {
       return calls;
     },
-    schemas() {
+    registered() {
       calls += 1;
       return entries;
     },
@@ -172,6 +172,7 @@ describe("官方 Config 映射（设计 §2.1 逐字段表）", () => {
       startupTimeoutMs: CONNECT_TIMEOUT_MS,
       reconnect: {},
       failOnStartupError: false,
+      toolLoading: "eager",
     });
   });
 
@@ -191,6 +192,7 @@ describe("官方 Config 映射（设计 §2.1 逐字段表）", () => {
       startupTimeoutMs: CONNECT_TIMEOUT_MS,
       reconnect: {},
       failOnStartupError: false,
+      toolLoading: "eager",
     });
   });
 
@@ -209,6 +211,14 @@ describe("官方 Config 映射（设计 §2.1 逐字段表）", () => {
       toolCallTimeoutMs: 1234,
       reconnect: { enabled: false },
     });
+  });
+
+  it("toolLoading：默认与显式 eager 都映射为官方 eager（不把 on-demand 交给官方）", () => {
+    expect(officialMcpConfig(STDIO_SERVER, "id8", expandServerEnv).toolLoading).toBe("eager");
+    expect(
+      officialMcpConfig({ ...STDIO_SERVER, toolLoading: "eager" }, "id9", expandServerEnv)
+        .toolLoading,
+    ).toBe("eager");
   });
 
   it("env / headers 经 config 域预展开成字面量，原配置对象仍是模板（凭据面不变量）", () => {
@@ -285,6 +295,7 @@ function registerMountSuccessPathCases() {
         startupTimeoutMs: CONNECT_TIMEOUT_MS,
         reconnect: {},
         failOnStartupError: false,
+        toolLoading: "eager",
       },
     ]);
     expect(mountLedger.get("idseed")).toBe(result.entry);
@@ -481,15 +492,27 @@ async function mountCapturingFacade(document: {
   const root = new Context();
   const faces = bindHost(root);
   let childContext: Context | undefined;
+  const status = {
+    current: () => ({ state: "connected" as const, toolCount: 0, connectedAt: 1 }),
+    closure: () => ({ closeConfirmed: true }),
+    onChange: () => () => {},
+  };
   const handle = faces.loader.mount(
     {
       name: "itest:mcp-client",
-      async apply(ctx: unknown) {
-        childContext = ctx as Context;
-        document.onApply?.(childContext);
-        await document.beforeReady;
+      McpClientHost: class {
+        constructor(ctx: unknown) {
+          childContext = ctx as Context;
+          document.onApply?.(childContext);
+        }
+        mount() {
+          return {
+            ready: Promise.resolve(document.beforeReady).then(() => status),
+            dispose: async () => {},
+          };
+        }
       },
-    },
+    } as unknown as OfficialPluginModule,
     { serverName: "itest" },
   );
   return {

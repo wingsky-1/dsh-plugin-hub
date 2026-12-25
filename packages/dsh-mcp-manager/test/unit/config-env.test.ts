@@ -167,3 +167,27 @@ describe("normalizeServer：reconnect 收紧", () => {
     expect(() => normalizeServer(withReconnect("nope"))).toThrow(/reconnect must be an object/);
   });
 });
+
+describe("normalizeServer：toolLoading（0.3 只支持默认 eager）", () => {
+  const withToolLoading = (toolLoading: unknown) => ({
+    name: "s",
+    transport: "stdio",
+    command: "c",
+    toolLoading,
+  });
+
+  it("缺省不落键（官方默认 eager，officialMcpConfig 显式补 eager）", () => {
+    const server = normalizeServer({ name: "s", transport: "stdio", command: "c" });
+    expect(server.toolLoading).toBeUndefined();
+  });
+
+  it("显式 eager 保留", () => {
+    expect(normalizeServer(withToolLoading("eager")).toolLoading).toBe("eager");
+  });
+
+  it("on-demand 在配置层明确拒绝（不静默降级）", () => {
+    expect(() => normalizeServer(withToolLoading("on-demand"))).toThrow(
+      /toolLoading must be "eager": on-demand loading is not supported/,
+    );
+  });
+});

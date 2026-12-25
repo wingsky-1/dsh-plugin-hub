@@ -140,12 +140,12 @@ export interface SessionRowProjectionValuesLike {
 }
 
 /**
- * 客户端 ctx.remote（dsh 0.1.2 Typert Remote 网关）防御式面：
- * 仅声明 provider 检测实际消费的 `session.modelCatalog`（全局目录，兜底 provider）。
+ * 客户端 ctx.remote（dsh 0.3 Typert Remote 网关）防御式面：
+ * 仅声明 provider 检测实际消费的 `models.catalog`（全局目录，兜底 provider）。
  */
 export interface RemoteLike {
-  session?: {
-    modelCatalog?(): Promise<
+  models?: {
+    catalog?(): Promise<
       { ok: true; value?: { default?: { provider?: string } } } | { ok: false; error?: unknown }
     >;
   };
@@ -269,26 +269,26 @@ function providerFromProjection(row: SessionRow | undefined): string | undefined
   return typeof sel?.provider === "string" && sel.provider.length > 0 ? sel.provider : undefined;
 }
 
-/** modelCatalog 兜底缓存 TTL：与宿主 stats 缓存同量级（30s）。
+/** catalog 兜底缓存 TTL：与宿主 stats 缓存同量级（30s）。
  *  全链投影缺失时兜底 RPC 从「跟随快照帧频率」收敛为「每 TTL 一次」。 */
 export const CATALOG_CACHE_TTL_MS = 30_000;
 
 /**
  * 全局目录 default.provider 读取器：返回 undefined = 不可用/失败。
- * 默认实现读 remote.session.modelCatalog（RemoteResult 解包）；调用方可注入带缓存的
+ * 默认实现读 remote.models.catalog（0.3 官方目录口，RemoteResult 解包）；调用方可注入带缓存的
  * 实现（makeCatalogCache），对齐官方 dsh-client-ui-model-selection 的 catalog 消费
  * 语义（ready 命中 + inflight 共享 + 显式失效，从不裸调）。
  */
 export type CatalogLoader = (remote: RemoteLike | undefined) => Promise<string | undefined>;
 
-/** 默认 catalog loader：裸调 remote.session.modelCatalog（无缓存，纯函数语义）。 */
+/** 默认 catalog loader：裸调 remote.models.catalog（无缓存，纯函数语义）。 */
 export async function defaultCatalogLoader(
   remote: RemoteLike | undefined,
 ): Promise<string | undefined> {
-  const modelCatalog = remote?.session?.modelCatalog;
-  if (typeof modelCatalog !== "function") return undefined;
+  const models = remote?.models;
+  if (models === undefined || typeof models.catalog !== "function") return undefined;
   try {
-    const res = await modelCatalog();
+    const res = await models.catalog();
     if (res?.ok === true && typeof res.value?.default?.provider === "string") {
       return res.value.default.provider;
     }
@@ -337,7 +337,7 @@ export function makeCatalogCache(ttlMs: number = CATALOG_CACHE_TTL_MS): {
  * 解析当前展示会话的 provider（检测半区，0.1.2 适配）：
  * 主判据 = 沿 parentId 上溯链（封顶 3、防环），逐会话读 per-session modelSelection 投影
  * （lastUsed/next 的 provider），首个非空者胜——与旧 models() 按会话查询语义等价；
- * 全链投影缺失 → 兜底读全局目录 default.provider（默认裸调 modelCatalog；
+ * 全链投影缺失 → 兜底读全局目录 default.provider（默认裸调 remote.models.catalog；
  * 客户端可注入缓存版 loader，避免跟随快照帧频率裸打 RPC）。
  * 全链失败返回 undefined，兜底语义由 decideProviderAfterDetect 决定
  * （保持上次检测 / 回落默认）。

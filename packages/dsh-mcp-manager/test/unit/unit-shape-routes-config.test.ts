@@ -24,7 +24,7 @@ import {
 const fixture = unitShapeRoutesFixture();
 const setup = () => unitShapeSetupRoutes(fixture);
 
-function remoteAdmission(rejection: 401 | 403 | undefined = undefined) {
+function remoteAdmission(rejection: 401 | 403 | 503 | undefined = undefined) {
   return vi.fn(() => rejection);
 }
 
@@ -102,19 +102,22 @@ describe("官方 raw route 短请求 admission", () => {
     expect(source).toHaveBeenCalledTimes(1);
   });
 
-  it.each([401, 403] as const)("/config 拒绝 %i 原样返回且先于未知方法 405", async (rejection) => {
-    const { manager } = setup();
-    const source = vi.fn(() => remoteAdmission(rejection));
-    const route = makeRoutesWithAccess(manager, process.cwd(), { remoteAdmission: source }).find(
-      (item) => item.path === ROUTES.config,
-    )!;
-    const res = await callHandler(
-      route,
-      fakeReq("PUT", ROUTES.config, undefined, { remote: "8.8.8.8" }),
-    );
-    expect(source).toHaveBeenCalledTimes(1);
-    expect(res.status).toBe(rejection);
-  });
+  it.each([401, 403, 503] as const)(
+    "/config 拒绝 %i 原样返回且先于未知方法 405",
+    async (rejection) => {
+      const { manager } = setup();
+      const source = vi.fn(() => remoteAdmission(rejection));
+      const route = makeRoutesWithAccess(manager, process.cwd(), { remoteAdmission: source }).find(
+        (item) => item.path === ROUTES.config,
+      )!;
+      const res = await callHandler(
+        route,
+        fakeReq("PUT", ROUTES.config, undefined, { remote: "8.8.8.8" }),
+      );
+      expect(source).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(rejection);
+    },
+  );
 
   it("认证通过后才判 405；缺 source 或 source 抛错时 fail-closed 403", async () => {
     const { manager } = setup();
@@ -181,6 +184,54 @@ describe("11 条 raw route 的认证与方法顺序", () => {
     }
     expect(shortSource).toHaveBeenCalledTimes(10);
     expect(peerSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("认证服务不可用 503：全部路由先回 503 + authentication unavailable，不落 405", async () => {
+    const { manager } = setup();
+    const shortSource = vi.fn(() => () => 503 as const);
+    const peerSource = vi.fn(() => () => ({ rejection: 503 }) as const);
+    const routes = makeRoutesWithAccess(manager, process.cwd(), { remoteAdmission: shortSource });
+    const events = makeEventsRouteWithAccess(manager, { remotePeerAdmission: peerSource });
+    const health = makeHealthRouteWithAccess(manager, { remoteAdmission: shortSource });
+    const cases = routeMethodOrderCases(routes, events, health);
+    for (const [path, method, run] of cases) {
+      const res = unitShapeFakeRes();
+      await run(fakeReq(method, path, undefined, { remote: "8.8.8.8" }), res);
+      expect(res.state.status, `${path} ${method}`).toBe(503);
+      expect(JSON.parse(res.state.body).error, `${path} 503 文案`).toBe(
+        "authentication unavailable",
+      );
+    }
+    expect(shortSource).toHaveBeenCalledTimes(10);
+    expect(peerSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("全部 11 条 /api/dsh-mcp 路由显式 auth: anonymous（0.3 默认 required 不拒自围栏路由）", () => {
+    const { manager } = setup();
+    const all = [
+      ...makeRoutesWithAccess(manager, process.cwd()),
+      makeEventsRouteWithAccess(manager),
+      makeHealthRouteWithAccess(manager),
+    ];
+    expect(all).toHaveLength(11);
+    for (const route of all) {
+      expect(route.auth, `${route.path} auth`).toBe("anonymous");
+    }
+    expect(all.map((route) => route.path).sort()).toEqual(
+      [
+        ROUTES.config,
+        ROUTES.servers,
+        ROUTES.session,
+        ROUTES.resume,
+        ROUTES.connect,
+        ROUTES.disconnect,
+        ROUTES.reconnect,
+        ROUTES.importJson,
+        ROUTES.toolDisable,
+        ROUTES.events,
+        ROUTES.health,
+      ].sort(),
+    );
   });
 });
 

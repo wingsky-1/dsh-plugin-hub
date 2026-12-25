@@ -21,7 +21,7 @@
  * #767 S1-4d：连接栈换成官方 @deepseek-ai/dsh-mcp-client。本类不再自建 transport / client，
  * 也不再自己排重连与防双进程探测——装载、拆卸与六态投影一律经 runtimePorts 的 lifecycle 端口
  * 交还 servers/lifecycle 的账本（官方 serverName 在应用根上活体预留，同 id 未释放就重挂当场抛）。
- * 目录仍按 `ctx.tools.schemas()` 里 `mcp__<id>__` 前缀投影（裁定 W/K）；远端执行经
+ * 目录仍按本包自有注册账本里 `mcp__<id>__` 前缀投影（裁定 W/K）；远端执行经
  * servers/dispatch 从宿主 loader 取得公开 `ToolExecutionPipeline`，并保留完整
  * `ToolRunContext` identity。
  *
@@ -32,13 +32,18 @@
  */
 
 import type {
+  ToolDefinition,
   ToolExecutionInput,
   ToolExecutionResult,
   ToolExecutionToken,
   ToolRunContext,
 } from "@deepseek-ai/dsh-tools";
 import type { ServerConfig } from "../../config/interface.ts";
-import { DEFAULT_TOOL_CALL_TIMEOUT_MS, publicToolName } from "../../shared/interface.ts";
+import {
+  DEFAULT_TOOL_CALL_TIMEOUT_MS,
+  publicToolName,
+  readRegisteredTools,
+} from "../../shared/interface.ts";
 import { CATALOG_TTL_MS } from "./limits.ts";
 import {
   MIDDLEWARE_GLOBAL_ROOT,
@@ -590,11 +595,8 @@ export class McpMiddleware {
    * 视图本身是宿主能力（入参契约），本层现取后按值递给 catalog 域的投影与读口。
    */
   private registeredSchemas(): SchemaView {
-    const tools = this.host.ctx.tools;
-    if (tools === undefined || typeof tools.schemas !== "function") return [];
     try {
-      const schemas = tools.schemas();
-      return Array.isArray(schemas) ? schemas : [];
+      return readRegisteredTools(this.host.ctx) as SchemaView;
     } catch {
       return [];
     }
@@ -664,8 +666,9 @@ export class McpMiddleware {
       agent?: unknown;
       callId: ToolExecutionInput["callId"];
       rootCallId?: ToolExecutionInput["rootCallId"];
-      parent?: ToolExecutionToken;
-      toolSet?: ToolRunContext["toolSet"];
+      parent?: ToolExecutionInput["parent"];
+      toolStep?: ToolExecutionInput["toolStep"];
+      parentDefinition?: ToolDefinition;
       deferContext?: ToolRunContext["deferContext"];
       concludeTurn?: ToolRunContext["concludeTurn"];
       onModelContent?: (content: NestedModelContent) => void;
@@ -679,13 +682,14 @@ export class McpMiddleware {
     const registeredNameFor = (id: string, tool: string): string => publicToolName(id, tool);
     // 必须箭头绑定：注册表方法裸引用会丢 this（dispatch 直接把它当能力调用）。
     const parent = identity.parent;
+    const parentToken = parent?.token;
     const agent = dispatch.nestedExecutionAgent(identity.agent);
     const execute = (input: ToolExecutionInput) =>
       dispatch.executeNestedTool(this.host.ctx, input, {
         ...identity,
-        isParentActive: () => parent !== undefined && this.forwarding.has(parent),
+        isParentActive: () => parentToken !== undefined && this.forwarding.has(parentToken),
       });
-    if (parent !== undefined) this.forwarding.add(parent);
+    if (parentToken !== undefined) this.forwarding.add(parentToken);
     try {
       return await dispatch.executeMcpCall({
         fullName,
@@ -696,7 +700,7 @@ export class McpMiddleware {
         callId: identity.callId,
         ...(identity.rootCallId === undefined ? {} : { rootCallId: identity.rootCallId }),
         ...(parent === undefined ? {} : { parent }),
-        toolSet: identity.toolSet,
+        ...(identity.toolStep === undefined ? {} : { toolStep: identity.toolStep }),
         forwarding: this.forwarding,
         registeredNameFor,
         execute,
@@ -715,7 +719,7 @@ export class McpMiddleware {
       });
     } finally {
       // finally 是硬要求（RECON 反例 1）：漏了这一步，残留 token 就是一处永久放行位。
-      if (parent !== undefined) this.forwarding.delete(parent);
+      if (parentToken !== undefined) this.forwarding.delete(parentToken);
     }
   }
 

@@ -19,18 +19,19 @@
 ```sh
 pnpm install       # 仓库根，pnpm workspace 依赖安装（必须先于一切构建）
 pnpm build         # 全仓构建 = pnpm -r build（各包：clean-lib → tsc → bundle-host）
-pnpm test          # 全包测试（Node ≥23.6 原生 type stripping 直跑；包内为 run-vitest.mjs）
+pnpm test          # 全包测试（Node ^24.22.3 || >=26.13.1 原生 type stripping 直跑；包内为 run-vitest.mjs）
 pnpm typecheck     # 全仓类型检查
 pnpm check         # 本地迭代：当前工作树改动 → 受影响包与静态检查
 pnpm check:pr      # 开 PR 前：以 origin/main 为基模拟 CI PR 计划
 pnpm check:all     # 收尾全量：动构建链 / 包结构 / 发布前
 pnpm cov           # 覆盖率采集（vitest coverage / istanbul provider，产物 coverage/）
 pnpm quality       # 质量流程本地入口：全仓检查 + 契约 + 覆盖率采集
-pnpm docs:check    # 文档相对链接与命令引用校验
+pnpm docs:check    # 文档 README/相对链接校验
 ```
 
-> Node 版本：目标 DSH `0.2.2-rc.5` 的运行前提是 **>=24.9**；本仓本地直跑 TS 的
-> type stripping 工具门槛是 **>=23.6**；CI 固定 Node 24。
+> Node 版本：目标 DSH `0.3.0-rc.5` 的运行前提是 **`^24.22.3 || >=26.13.1`**；本仓根/包
+> `engines.node` 已同步该范围，本地直跑 TS 与测试仍用原生 type stripping；CI 固定 Node 24
+>（解析到满足 `^24.22.3` 的最新 24.x）。
 > 四个时刻、命令、退出码三态与质量报告的完整说明见 [docs/ci.md](ci.md)。
 >
 > **唯一策略文件**：阈值与受保护路径只在 [ci/policy.json](../ci/policy.json)：
@@ -152,10 +153,7 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
 - **依赖纪律**：只 import `../../shared/*`（loopback / host-utils / paths / dsh-home，构建期
   内联）与 Node 内置模块；**任何第三方运行时依赖一律由 esbuild `--bundle` 内联**
   （如 mcp-manager 宿主用的 `fast-glob`），发布物不以运行时 npm 依赖形式发布。
-- **安全**：路由保留 loopback 快路径；非回环短请求使用官方 `requestRejection`，
-  401/403/异常 fail-closed，身份通过后才判方法错 405。非回环 SSE 另用官方
-  `connection.admit` 保留 `PeerScope` 并绑定释放生命周期；`/health` 必项。
-  RPC/端点做参数校验；密钥/凭据不入包。
+- **安全**：路由保留 loopback 快路径；DSH 0.3 `WebRoute.auth` 默认 `required`，插件自围栏路由须显式声明 `auth: "anonymous"`（0.3 connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection`：0.2 优先 `requestRejection()`，0.3 回退 `admit()`，401/403/503/未知结果/异常/伪 Peer 一律 fail-closed，身份通过后才判方法错 405。非回环 SSE 另用官方 `connection.admit` 保留 `PeerScope` 并绑定释放生命周期；`/health` 必项。RPC/端点做参数校验；密钥/凭据不入包。
 - **挂载**：`cordis.patch.yml`，patch **id 用 `dsh-<name>`**；声明 `dsh.client` 时必须有
   `exports["./client"]`（包产物检查与客户端契约测试断言，缺则整包拒载）。**独立包与聚合包
   禁双装**（同 id 双装 loader 报 duplicate）；改独立包 patch 后必须
@@ -299,7 +297,7 @@ export const inject: string[] = []; // 声明 apply 用到的 ctx 服务（如 [
 | 路径                | 触发                                      | 说明                                                                                                                                                                                                                             |
 | ------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 纯净 wrapper        | 干净模块、无 bare import                  | esbuild iife + 生成契约外壳；`apply/inject` 直出                                                                                                                                                                                 |
-| wrapper + externals | 干净模块 `import * as React from "react"` | 干净模块 cjs 内联进 `factory(require)`，React 由 loader 的 `require("react")` 注入（dsh web **无全局 React**）。**类型**由仓库根 devDep `@types/react` 解析（#834 起各包不再自备 `react-shim.d.ts`，那份 ambient 声明已删），运行时仍是 loader 注入，故只声明 `peerDependencies.react` + `optional` |
+| wrapper + externals | 干净模块 `import * as React from "react"` | 干净模块 cjs 内联进 `factory(require)`，React 由 loader 的 `require("react")` 注入（dsh web **无全局 React**）。**类型**由仓库根 devDep `@types/react`（`~19.3`）解析（#834 起各包不再自备 `react-shim.d.ts`，那份 ambient 声明已删），运行时仍是 loader 注入，故只声明 `peerDependencies.react` (`^19.3.1`) + `optional`；DSH 0.3 只提供 React 19.3 |
 | 第三方内联          | `dsh.client.inlineBareImports: true`      | 干净模块的 bare import（dompurify/diff2html/marked/highlight…）由 esbuild **内联进 client.js**，产物仍自包含。用于纯浏览器第三方库、无宿主注入 JS 模块的场景                                                                     |
 
 > ⚠️ **互斥**：默认「bare import = 宿主注入 external（React）」；`inlineBareImports: true`

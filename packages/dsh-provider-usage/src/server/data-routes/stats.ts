@@ -119,11 +119,13 @@ export function createStatsRoutes(
     {
       kind: "exact",
       path: routes.stats,
+      auth: "anonymous",
       handler: (req, res) => handleStats(req, res, ctx),
     },
     {
       kind: "exact",
       path: routes.history,
+      auth: "anonymous",
       handler: (req, res) => handleHistory(req, res, ctx),
     },
   ];

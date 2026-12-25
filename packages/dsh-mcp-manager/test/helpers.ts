@@ -238,6 +238,8 @@ export interface FakeLoaderScript {
   modules?: Record<string, unknown>;
   ready?: "immediate" | "deferred" | "never";
   disposeThrows?: boolean;
+  /** 0.3 状态句柄投影：假模块无真实 McpClientHost 时由夹具按 config 给句柄。 */
+  connectionStatus?: (module: unknown, config: unknown) => unknown;
 }
 
 export interface FakeMountState {
@@ -292,6 +294,9 @@ export function fakeLoaderPort(script: FakeLoaderScript = {}) {
       return {
         get disposed() {
           return state.disposed;
+        },
+        get connectionStatus() {
+          return script.connectionStatus?.(module, config);
         },
         ready: record.ready,
         async dispose() {
@@ -360,8 +365,7 @@ export function fakeToolsService(script: FakeToolsScript = {}) {
   const pipelineInputs: ToolExecutionInput[] = [];
   const pipelineSources: Array<ToolExecutionSource | undefined> = [];
 
-  function executable(name: string, scope?: unknown, toolSet?: ToolExecutionInput["toolSet"]) {
-    if (toolSet !== undefined) return toolSet.view(scope).get(name);
+  function lookup(name: string) {
     return (
       registered.find(
         (definition): definition is FakeToolEntry =>
@@ -386,12 +390,9 @@ export function fakeToolsService(script: FakeToolsScript = {}) {
       // 全局注册表，否则受控私有依赖 fixture 会比真实 pipeline 更宽。
       const definition =
         this.source?.get === undefined
-          ? executable(input.name, input.agent, input.toolSet)
-          : this.source.get(input.name, input.agent, input.toolSet);
-      const rejected =
-        definition === undefined
-          ? undefined
-          : this.source?.reject?.(input.name, input.parent !== undefined);
+          ? lookup(input.name)
+          : this.source.get(input.name, input.agent, input.toolStep);
+      const rejected = definition === undefined ? undefined : this.source?.reject?.(input);
       const exec = {
         ...input,
         rootCallId: input.rootCallId ?? input.callId,
@@ -459,16 +460,10 @@ export function fakeToolsService(script: FakeToolsScript = {}) {
     schemas() {
       return schemas;
     },
+    lookup,
     get(name: string) {
-      return registered.find(
-        (definition): definition is FakeToolEntry =>
-          typeof definition === "object" &&
-          definition !== null &&
-          "name" in definition &&
-          definition.name === name,
-      );
+      return lookup(name);
     },
-    executable,
     async execute(input: unknown) {
       return await execute(input);
     },

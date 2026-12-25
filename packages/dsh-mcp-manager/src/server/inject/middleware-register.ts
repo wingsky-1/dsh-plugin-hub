@@ -23,7 +23,7 @@ import type {
   ToolRunContext,
 } from "@deepseek-ai/dsh-tools";
 import type { McpMiddleware, ProjectUnit } from "../connection/runtime/interface.ts";
-import { LIST_DEFAULT_TOOLS_PER_SERVER } from "../shared/interface.ts";
+import { LIST_DEFAULT_TOOLS_PER_SERVER, trackToolRegistration } from "../shared/interface.ts";
 import type { ModelContentBlock } from "../shared/interface.ts";
 import { MIDDLEWARE_GLOBAL_ROOT } from "../../shared/interface.ts";
 import type { McpStatsCollector } from "../stats/interface.ts";
@@ -362,7 +362,8 @@ async function executeCall(
   if (server === "" || tool === "") throw new Error("ws_mcp_call: server 与 tool 均为必填");
   const { parsed, unit } = await assertCallableTarget(toolCtx, server, root);
   await toolCtx.mw.ensureConnected(unit.root, parsed.server);
-  // agent/toolSet/callId/rootCallId/token 共同构成 nested execution identity。远端分支必须
+  // agent/toolStep/callId/rootCallId/token 共同构成 nested execution identity（0.3 parent
+  // 为 { token, host }；外层 definition 作为 Step 准入证据一并下发）。远端分支必须
   // 原样保留，才能维持 scope、step admission、PTC parent 判定与取消语义。
   const startTime = Date.now();
   let value: unknown;
@@ -374,9 +375,10 @@ async function executeCall(
       agent: exec.agent,
       callId: exec.callId,
       ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
-      // token 即本次调用的身份：子调用以它为 parent，guard 据此区分「模型直呼」与「我方转发」。
-      ...(exec.token === undefined ? {} : { parent: exec.token }),
-      toolSet: exec.toolSet,
+      // 0.3 parent 是 ToolCallParent { token, host }；guard 按 parent.token 区分「模型直呼」与「我方转发」。
+      parent: { token: exec.token, host: exec.host },
+      toolStep: exec.toolStep,
+      parentDefinition: exec.definition,
       deferContext: exec.deferContext,
       concludeTurn: exec.concludeTurn,
       onModelContent: (content: Extract<ToolExecutionResult, { isError: false }>["content"]) => {
@@ -939,6 +941,11 @@ async function ownedMcpNameDecision(
   };
 }
 
+/** 判断一次 pre-execute 的 parent 是否指向本包在飞的转发执行（0.3 ToolCallParent.token）。 */
+function isForwardedParent(parent: ToolExecution["parent"], mw: McpMiddleware): boolean {
+  return parent !== undefined && parent.token !== undefined && mw.forwarding.has(parent.token);
+}
+
 /**
  * pre-execute 守卫的**唯一**注册点（#1014 B4）。
  *
@@ -976,7 +983,7 @@ function registerPreExecuteGuard(
       // 这个集合是 mcp__ 直呼**唯一**的放行位（#1014 B5 / I-E）：放行只认「parent 是
       // 飞行中的 ws_mcp_call token」，集合判定之外没有任何按名字或按 (root, server) 的
       // 旁路——那些键可重放，token 不可构造（宿主注册表赋予）。
-      if (exec.parent !== undefined && mw.forwarding.has(exec.parent)) return next();
+      if (isForwardedParent(exec.parent, mw)) return next();
       if (name === "ws_mcp_call") {
         const decision = handleCallGuard(exec.arguments, mw);
         if (decision !== undefined) return decision;
@@ -1066,7 +1073,17 @@ export function registerMiddlewareTools(
     buildDetailTool(toolCtx),
   ];
   for (const tool of tools) {
-    disposers.push(ctx.tools.register(tool));
+    const untrack = trackToolRegistration(ctx, tool);
+    try {
+      const dispose = ctx.tools.register(tool);
+      disposers.push(() => {
+        untrack();
+        dispose();
+      });
+    } catch (error) {
+      untrack();
+      throw error;
+    }
   }
 
   const guardDispose = registerPreExecuteGuard(ctx, mw, resolveRoot, options.resolveServerId);

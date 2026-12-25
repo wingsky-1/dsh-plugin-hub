@@ -470,7 +470,7 @@ describe("D12三 越围栏必须红（403 先于 405）", () => {
     },
   );
 
-  it("非回环 + 官方 admission undefined 放行，401/403 保持且错方法后置", async () => {
+  it("非回环 + 官方 admission undefined 放行，401/403/503 保持且错方法后置", async () => {
     const root = isolatedDir("dou-uiroutes-native-lan-");
     const allowed = stubUiCtx(root, { remoteAdmission: () => () => undefined }).ctx;
     const ok = await callStatus(
@@ -486,7 +486,12 @@ describe("D12三 越围栏必须红（403 先于 405）", () => {
     );
     expect(wrongMethod.code).toBe(405);
 
-    for (const status of [401, 403] as const) {
+    const expectedError = {
+      401: "unauthorized",
+      403: "forbidden: loopback-only",
+      503: "authentication unavailable",
+    } as const;
+    for (const status of [401, 403, 503] as const) {
       const rejected = stubUiCtx(root, { remoteAdmission: () => () => status }).ctx;
       const got = await callStatus(
         handleHealth as AnyHandler,
@@ -494,6 +499,7 @@ describe("D12三 越围栏必须红（403 先于 405）", () => {
         rejected,
       );
       expect(got.code).toBe(status);
+      expect((got.body as { error?: string }).error).toBe(expectedError[status]);
     }
   });
 });

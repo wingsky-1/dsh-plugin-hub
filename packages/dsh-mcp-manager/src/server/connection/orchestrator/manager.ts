@@ -40,7 +40,12 @@ import {
   SERVER_STATES,
 } from "../../../shared/interface.ts";
 import { orchestratorPorts } from "./impl/service/index.ts";
-import { fileMode, readTextFile, writeFileAtomic } from "../../shared/interface.ts";
+import {
+  fileMode,
+  readRegisteredTools,
+  readTextFile,
+  writeFileAtomic,
+} from "../../shared/interface.ts";
 
 /** 期望连接集合的条目：(归属 root, 裸名) 键 → 配置 + scope。 */
 type DesiredServer = { name: string; server: ServerConfig; scope: string };
@@ -263,6 +268,7 @@ export function projectBaseFieldsForSummary(server: ServerConfig): Record<string
   if (server.enabled !== undefined) projected.enabled = server.enabled;
   if (server.toolCallTimeoutMs !== undefined)
     projected.toolCallTimeoutMs = server.toolCallTimeoutMs;
+  if (server.toolLoading !== undefined) projected.toolLoading = server.toolLoading;
   if (server.reconnect !== undefined) projected.reconnect = server.reconnect;
   if (server.description !== undefined) projected.description = server.description;
   return projected;
@@ -808,11 +814,8 @@ export class McpManager {
    * （与 McpMiddleware.registeredSchemas 同口径）。
    */
   private registeredSchemas(): SchemaView {
-    const tools = this.ctx?.tools;
-    if (tools === undefined || typeof tools.schemas !== "function") return [];
     try {
-      const schemas = tools.schemas();
-      return Array.isArray(schemas) ? schemas : [];
+      return readRegisteredTools(this.ctx) as SchemaView;
     } catch {
       return [];
     }
