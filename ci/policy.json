@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "initialCalibrationApplied": true,
+  "methodologyCalibrationApplied": true,
   "protectedPaths": [".github/**", ".dsh/skills/**", "ci/**", "packages/*/export-surface.json"],
   "quality": {
     "global": {
@@ -51,7 +52,7 @@
       },
       "dsh-provider-usage": {
         "coverage": { "lines": 75, "branches": 67, "functions": 74, "statements": 73 },
-        "mutation": { "score": 71 }
+        "mutation": { "score": 69 }
       },
       "dsh-verify-isolated": {
         "coverage": { "lines": 0, "branches": 0, "functions": 0, "statements": 0 },

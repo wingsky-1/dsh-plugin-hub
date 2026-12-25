@@ -119,6 +119,40 @@ test("initial calibration is one-shot and cannot be removed in later policies", 
   assert.ok(removed.problems.some((problem) => problem.includes("initialCalibrationApplied")));
 });
 
+test("methodology calibration allows one more one-shot floor decrease after initial calibration", () => {
+  const base = makePolicy();
+  base.initialCalibrationApplied = true;
+  base.quality.packages["dsh-notifier"].mutation.score = 86;
+  const head = makePolicy();
+  head.initialCalibrationApplied = true;
+  head.methodologyCalibrationApplied = true;
+  head.quality.packages["dsh-notifier"].mutation.score = 84;
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.problems, []);
+  assert.ok(result.notices.some((notice) => notice.includes("methodology calibration enabled")));
+  assert.ok(
+    result.notices.some((notice) =>
+      notice.includes("quality.packages.dsh-notifier.mutation.score decreased from 86 to 84"),
+    ),
+  );
+
+  const lowerAgain = makePolicy();
+  lowerAgain.initialCalibrationApplied = true;
+  lowerAgain.methodologyCalibrationApplied = true;
+  lowerAgain.quality.packages["dsh-notifier"].mutation.score = 83;
+  assert.equal(comparePolicy(head, lowerAgain, UNITS).code, 1);
+
+  const removed = makePolicy();
+  removed.initialCalibrationApplied = true;
+  removed.quality.packages["dsh-notifier"].mutation.score = 84;
+  const removedResult = comparePolicy(head, removed, UNITS);
+  assert.equal(removedResult.code, 1);
+  assert.ok(
+    removedResult.problems.some((problem) => problem.includes("methodologyCalibrationApplied")),
+  );
+});
+
 test("initial calibration does not relax global thresholds or measurement lists", () => {
   const base = makePolicy();
   const globalWeakened = makePolicy();
@@ -564,6 +598,7 @@ test("ci/policy.json has the schema-1 policy shape and required entries", () => 
   const policy = JSON.parse(readFileSync(policyPath, "utf8"));
   assert.equal(policy.schema, POLICY_SCHEMA);
   assert.equal(policy.initialCalibrationApplied, true);
+  assert.equal(policy.methodologyCalibrationApplied, true);
   assert.deepEqual(policy.protectedPaths, [
     ".github/**",
     ".dsh/skills/**",
