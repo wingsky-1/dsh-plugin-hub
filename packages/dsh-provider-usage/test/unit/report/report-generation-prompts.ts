@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_DAILY_PROMPT,
   DEFAULT_WEEKLY_PROMPT,
@@ -39,7 +39,7 @@ const NEW_PROMPTS = { daily: "日模板{stats}", weekly: "周模板{stats}", mon
 
 describe("#532 per-period 提示词：prompts 新格式直读", () => {
   let n: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     n = normalizeReportConfig({ prompts: NEW_PROMPTS });
   });
 
@@ -54,7 +54,7 @@ describe("#532 per-period 提示词：prompts 新格式直读", () => {
 
 describe("#532 per-period 提示词：旧默认模板 → 升级三份新默认", () => {
   let legacyDefault: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     legacyDefault = normalizeReportConfig({ promptTemplate: LEGACY_PROMPT_TEMPLATE });
   });
 
@@ -73,7 +73,7 @@ describe("#532 per-period 提示词：旧默认模板 → 升级三份新默认"
 
 describe("#532 per-period 提示词：自定义旧模板三周期继承", () => {
   let custom: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     custom = normalizeReportConfig({ promptTemplate: "我的自定义模板 {stats}" });
   });
 
@@ -88,7 +88,7 @@ describe("#532 per-period 提示词：自定义旧模板三周期继承", () => 
 
 describe("#532 per-period 提示词：V1 旧默认（今天/本周/本月）自动升级", () => {
   let legacyV1: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     legacyV1 = normalizeReportConfig({
       prompts: {
         daily: LEGACY_DAILY_PROMPT_V1,
@@ -113,7 +113,7 @@ describe("#532 per-period 提示词：V1 旧默认（今天/本周/本月）自�
 
 describe("#532 per-period 提示词：V2 单段模板自动升级为语义块", () => {
   let legacyV2: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     legacyV2 = normalizeReportConfig({
       prompts: {
         daily: LEGACY_DAILY_PROMPT_V2,
@@ -139,7 +139,7 @@ describe("#532 per-period 提示词：V2 单段模板自动升级为语义块", 
 describe("#532 per-period 提示词：V3 无目录观察模板自动升级（复核 P1-4 盲区补齐）", () => {
   let legacyV3: ReportConfig;
   let mixedV3: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     legacyV3 = normalizeReportConfig({
       prompts: {
         daily: LEGACY_DAILY_PROMPT_V3,
@@ -224,7 +224,7 @@ describe("#532 per-period 提示词：V3 落盘 round-trip（绕过写侧归一�
 describe("#662 per-period 提示词：V4 无时段观察模板自动升级", () => {
   let legacyV4: ReportConfig;
   let mixedV4: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     legacyV4 = normalizeReportConfig({
       prompts: {
         daily: LEGACY_DAILY_PROMPT_V4,
@@ -270,7 +270,7 @@ describe("#662 per-period 提示词：V4 无时段观察模板自动升级", () 
 describe("#532 per-period 提示词：用户自定义保留 + 非法值回退", () => {
   let userCustomPrompts: ReportConfig;
   let bad: ReportConfig;
-  beforeAll(() => {
+  beforeEach(() => {
     // 若老用户对日报有自定义修改，则保留自定义内容，不被覆写
     userCustomPrompts = normalizeReportConfig({
       prompts: {

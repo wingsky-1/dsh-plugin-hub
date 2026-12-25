@@ -11,7 +11,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   judgeContained as pipeContained,
   judgePad as pad,
@@ -357,7 +357,7 @@ describe("fetchOpenCodeGoV2 成功路径（#150）", () => {
   let captured: Array<{ url: unknown; auth: unknown }>;
   const asWindows = (v: unknown): UsageWindows => v as UsageWindows;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     captured = [];
     data = asWindows(await fetchOpenCodeGoV2(baseCtx(), makeFetch(200, okBody, false, captured)));
   });
@@ -386,7 +386,7 @@ describe("fetchOpenCodeGoV2 成功路径（#150）", () => {
 describe("fetchOpenCodeGoV2 缺失窗口补默认占位（#150）", () => {
   let data: UsageWindows;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     data = asWindows(
       await fetchOpenCodeGoV2(baseCtx(), makeFetch(200, { rolling: { percent: 5 } })),
     );
@@ -404,7 +404,7 @@ describe("fetchOpenCodeGoV2 缺失窗口补默认占位（#150）", () => {
 describe("fetchOpenCodeGoV2 空 apiEndpoint 回落默认地址（#150）", () => {
   let data: UsageWindows;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     data = asWindows(await fetchOpenCodeGoV2(baseCtx({ apiEndpoint: "" }), makeFetch(200, okBody)));
   });
 
@@ -436,7 +436,7 @@ describe("miniChartSvgMarkup 结构断言（#150）", () => {
   describe("两点基础结构（含 100% 参考线）", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       svg = miniChartSvgMarkup({
         samples: [
           { x: T0, y: 10 },
@@ -489,7 +489,7 @@ describe("miniChartSvgMarkup 结构断言（#150）", () => {
   describe("hi < 100：无参考线；刻度出现小数格式", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       svg = miniChartSvgMarkup({
         samples: [
           { x: T0, y: 1 },
@@ -516,7 +516,7 @@ describe("miniChartSvgMarkup 结构断言（#150）", () => {
   describe("重置线：resetsAt 落在采样区间内", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const resetsAt = new Date(T0 + 10 * MIN).toISOString();
       svg = miniChartSvgMarkup({
         samples: [
@@ -548,7 +548,7 @@ describe("miniChartSvgMarkup 结构断言（#150）", () => {
   describe("resetsAt 在区间外（早于 t0 一个周期以上）：无重置线", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const resetsAt = new Date(T0 - 48 * 3600000).toISOString();
       svg = miniChartSvgMarkup({
         samples: [
@@ -573,7 +573,7 @@ describe("miniChartSvgMarkup 结构断言（#150）", () => {
     let short: string;
     let dateOnlySvg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       // span<1 天 → HH:mm；dateOnly → M-D
       short = miniChartSvgMarkup({
         samples: [
@@ -613,7 +613,7 @@ describe("miniChartSvgMarkup 结构断言（#150）", () => {
   describe("降采样：超过 300 点仍产出合法 SVG 并保留最后一点", () => {
     let svg: string;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const many: Array<{ x: number; y: number }> = [];
       for (let i = 0; i < 320; i += 1) {
         many.push({ x: T0 + i * MIN, y: i % 50 });
@@ -695,7 +695,7 @@ describe("openCodeGoAdapter.formatPanel（#150）", () => {
   let resetHtml: string;
   let windowedHtml: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const e = (s: unknown): string => String(s);
 
     emptyHtml = openCodeGoAdapter.formatPanel({
@@ -838,7 +838,7 @@ describe("safeFetchData 边界（#150 变异加固）", () => {
   let asyncBoom: FetchOutcome;
   let timeoutElapsed: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 成功路径：JSON 序列化管道保真——Date 经 stringify/parse 变 ISO 字符串，
     // 若删去 round-trip（直接回传 raw）则保持 Date 对象，此断言即杀该变异
     success = await safeFetchData(async () => ({ n: 3, d: new Date(0), nest: { ok: true } }));
@@ -899,7 +899,7 @@ describe("safeFormat 边界（#150 变异加固）", () => {
   let plainThrow: FormatOutcome;
   let timeoutRes: FormatOutcome;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 成功路径：字符串原样透传
     success = await safeFormat(() => "<b>ok</b>", "FmtA");
 
@@ -989,7 +989,7 @@ describe("fetchWithTimeout 边界（#150 变异加固）", () => {
   let slow: MockFetchOutcome;
   let def: MockFetchOutcome;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // mock 全局 fetch：记录入参并延迟 resolve，用 resolved 后的 signal.aborted
     // 观察超时定时器是否真的触发了 abort（不悬挂、无网络）。
     // 经 injectGlobalFetch 串行通道（#120）：与其他模块的 fetch 注入窗口互斥，
@@ -999,7 +999,18 @@ describe("fetchWithTimeout 边界（#150 变异加固）", () => {
       // fetchWithTimeout 恒传 init（含自建 signal），直接访问与原文同义（! 仅过编译面）。
       set(async (url: unknown, opts: FetchProbeInit) => {
         calls.push({ url, opts });
-        await new Promise((res) => setTimeout(res, opts.delayMs ?? 0)); // 有意延迟：fetch mock 内按 delayMs 延迟（fixture）
+        // 可中断延迟：超时 abort 后立即收束 mock 等待，避免 beforeEach 每测残留长定时器。
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, opts.delayMs ?? 0);
+          opts.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
         return { marker: "mock", aborted: opts.signal!.aborted, url, headers: opts.headers };
       });
 
@@ -1077,7 +1088,7 @@ describe("trendOf 阈值与取整边界（#150 变异加固）", () => {
   let outer: string;
   let only: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const e = (s: unknown): string => String(s);
     const panelOf = (from: number, to: number): string =>
       openCodeGoAdapter.formatPanel({
@@ -1263,7 +1274,7 @@ describe("图表纯函数分档矩阵（#150 变异加固 2/4 续）", () => {
   let svgCurve: string;
   let svgTiny: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const mk = (from: number, to: number, opts: { dateOnly?: boolean } = {}) =>
       miniChartSvgMarkup({
         samples: [

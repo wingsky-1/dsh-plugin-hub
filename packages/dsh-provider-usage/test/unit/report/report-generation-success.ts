@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   GEN,
   fakeLlm,
@@ -17,7 +17,7 @@ import {
 describe("generate：成功路径（正文拼接 / token 元数据 / 空串跟随默认路由）", () => {
   let r: ReportResult;
   let seen: LlmSeen;
-  beforeAll(async () => {
+  beforeEach(async () => {
     const f = fakeLlm();
     r = await generateReport(GEN({ llm: f.llm }));
     seen = f.seen;

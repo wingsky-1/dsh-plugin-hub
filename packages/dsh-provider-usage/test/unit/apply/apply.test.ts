@@ -15,7 +15,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 console.error("EVAL-ORDER-TAG: APPLY");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs, { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { callHandler, injectGlobalFetch, pollUntil } from "../../helpers.ts";
@@ -1332,7 +1332,7 @@ describe("fetchWithTimeout 边界（#150 二阶段）", () => {
   let slowAborted: boolean;
   let defCallsAtLeast1: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     await injectGlobalFetch(async (set) => {
       // 快路径：远小于超时的延迟 -> 正常拿到注入实现的返回值
       let fastCalls = 0;
@@ -1352,7 +1352,18 @@ describe("fetchWithTimeout 边界（#150 二阶段）", () => {
       let slowCalls = 0;
       set(async (_url: unknown, opts: { signal?: AbortSignal } | undefined) => {
         slowCalls += 1;
-        await new Promise((r) => setTimeout(r, 500)); // 有意延迟：fetch mock 慢路径（500ms，验证 abort 触发）
+        // 可中断延迟：超时 abort 后立即收束 mock 等待，避免 beforeEach 每测残留长定时器。
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 500);
+          opts?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
         return { status: 200, ok: true, aborted: opts?.signal?.aborted ?? null };
       });
       const slowRes = await fetchWithTimeout("https://gw.test/slow", 20);

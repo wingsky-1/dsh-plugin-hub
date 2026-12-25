@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   __clearReportIndexCacheForTests,
   __reportIndexCacheStatsForTests,
@@ -15,6 +15,7 @@ import {
   parseReportIndexLines,
   readReportIndex,
   renameSync,
+  rmSync,
   tmpdir,
   utimesSync,
   writeFileSync,
@@ -26,7 +27,7 @@ describe("#626 读侧投影：一行/窗口=最新版 + 坏行防御", () => {
   let d06Id: string | undefined;
   let parsedLen: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-report-proj-"));
     const reports = join(root, "reports");
     mkdirSync(reports, { recursive: true });
@@ -55,6 +56,7 @@ describe("#626 读侧投影：一行/窗口=最新版 + 坏行防御", () => {
     parsedLen = parseReportIndexLines(
       "bad\n" + JSON.stringify({ period: "weekly", key: "2026-08-31", generatedAt: 1, ok: true }),
     ).length;
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("同窗口去重为一行", () => {
@@ -91,7 +93,7 @@ describe("#629 P1 readReportIndex 解析记忆化（mtime 感知缓存）", () =
   let missHasMutated: boolean;
   let otherRootProjection: unknown;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-report-cache-"));
     const reports = join(root, "reports");
     mkdirSync(reports, { recursive: true });
@@ -169,6 +171,9 @@ describe("#629 P1 readReportIndex 解析记忆化（mtime 感知缓存）", () =
     const otherRoot = mkdtempSync(join(tmpdir(), "dou-report-cache-other-"));
     otherRootProjection = JSON.parse(JSON.stringify(await readReportIndex(otherRoot)));
     __clearReportIndexCacheForTests();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(missRoot, { recursive: true, force: true });
+    rmSync(otherRoot, { recursive: true, force: true });
   });
 
   it("index 缺失 → 空表", () => {

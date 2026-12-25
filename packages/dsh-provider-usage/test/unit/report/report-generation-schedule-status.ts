@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   ReportTaskQueue,
   __lastRunChainForTests,
@@ -111,7 +111,7 @@ function registerStatusPayloadCases(state: StatusState): void {
 describe("#629 P2 executor 复用 → 队列记录 + status 响应透传 reused", () => {
   const state = {} as StatusState;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // executor 幂等短路（返回 reused:true）→ task.done 且 task.reused=true →
     // handleReportStatus 响应携带 reused（客户端轮询路径「已复用」提示的数据源）
     const queue = new ReportTaskQueue({
