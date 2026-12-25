@@ -86,6 +86,63 @@ test("decreasing mutation score is a weakening", () => {
   );
 });
 
+test("initial calibration allows a one-time package floor decrease with a notice", () => {
+  const base = makePolicy();
+  const head = makePolicy();
+  head.initialCalibrationApplied = true;
+  head.quality.packages["dsh-notifier"].mutation.score = 86;
+  head.quality.packages.shared.coverage.lines = 40;
+  const result = comparePolicy(base, head, UNITS);
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.problems, []);
+  assert.ok(result.notices.some((notice) => notice.includes("initial calibration")));
+  assert.ok(
+    result.notices.some((notice) =>
+      notice.includes("quality.packages.dsh-notifier.mutation.score decreased from 92 to 86"),
+    ),
+  );
+});
+
+test("initial calibration is one-shot and cannot be removed in later policies", () => {
+  const calibratedBase = makePolicy();
+  calibratedBase.initialCalibrationApplied = true;
+
+  const lowerAgain = makePolicy();
+  lowerAgain.initialCalibrationApplied = true;
+  lowerAgain.quality.packages["dsh-notifier"].mutation.score = 85;
+  assert.equal(comparePolicy(calibratedBase, lowerAgain, UNITS).code, 1);
+
+  const removedFlag = makePolicy();
+  removedFlag.quality.packages["dsh-notifier"].mutation.score = 86;
+  const removed = comparePolicy(calibratedBase, removedFlag, UNITS);
+  assert.equal(removed.code, 1);
+  assert.ok(removed.problems.some((problem) => problem.includes("initialCalibrationApplied")));
+});
+
+test("initial calibration does not relax global thresholds or measurement lists", () => {
+  const base = makePolicy();
+  const globalWeakened = makePolicy();
+  globalWeakened.initialCalibrationApplied = true;
+  globalWeakened.quality.global.lintWarnings = 1;
+  assert.equal(comparePolicy(base, globalWeakened, UNITS).code, 1);
+
+  const listWeakened = makePolicy();
+  listWeakened.initialCalibrationApplied = true;
+  listWeakened.quality.mutation.exclude.push("**/generated.ts");
+  assert.equal(comparePolicy(base, listWeakened, UNITS).code, 1);
+});
+
+test("initialCalibrationApplied must be a boolean when present", () => {
+  const base = makePolicy();
+  const head = makePolicy();
+  head.initialCalibrationApplied = "true";
+  assert.equal(comparePolicy(base, head, UNITS).code, 2);
+
+  const badBase = makePolicy();
+  badBase.initialCalibrationApplied = 1;
+  assert.equal(comparePolicy(badBase, makePolicy(), UNITS).code, 2);
+});
+
 test("increasing quality floors is allowed", () => {
   const base = makePolicy();
   const head = makePolicy();
@@ -506,6 +563,7 @@ test("ci/policy.json has the schema-1 policy shape and required entries", () => 
   const policyPath = path.join(TEST_DIR, "..", "policy.json");
   const policy = JSON.parse(readFileSync(policyPath, "utf8"));
   assert.equal(policy.schema, POLICY_SCHEMA);
+  assert.equal(policy.initialCalibrationApplied, true);
   assert.deepEqual(policy.protectedPaths, [
     ".github/**",
     ".dsh/skills/**",

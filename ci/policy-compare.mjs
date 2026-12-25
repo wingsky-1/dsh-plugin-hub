@@ -139,6 +139,12 @@ function validatePolicyShape(policy) {
   }
   const faults = [];
   checkStringArray(policy.protectedPaths, "protectedPaths", faults);
+  if (
+    policy.initialCalibrationApplied !== undefined &&
+    typeof policy.initialCalibrationApplied !== "boolean"
+  ) {
+    faults.push("initialCalibrationApplied must be a boolean");
+  }
   if (!isPlainObject(policy.quality)) {
     faults.push("quality must be an object");
     return faults;
@@ -170,14 +176,21 @@ function validateHeadUnitContainers(packages, faults) {
 }
 
 function headContainerFaults(headPolicy) {
+  const faults = [];
+  if (
+    headPolicy.initialCalibrationApplied !== undefined &&
+    typeof headPolicy.initialCalibrationApplied !== "boolean"
+  ) {
+    faults.push("initialCalibrationApplied must be a boolean");
+  }
   const { quality } = headPolicy;
   if (quality === undefined) {
-    return [];
+    return faults;
   }
   if (!isPlainObject(quality)) {
-    return ["quality must be an object"];
+    faults.push("quality must be an object");
+    return faults;
   }
-  const faults = [];
   validateHeadSectionContainers(quality, faults);
   if (isPlainObject(quality.global)) {
     checkOptionalObject(quality.global.complexity, "quality.global.complexity", faults);
@@ -277,7 +290,15 @@ function weakerDirection(baseValue, headValue) {
   return headValue < baseValue;
 }
 
-function compareNumericMetric(metricPath, baseValue, headValue, problems, faults) {
+function compareNumericMetric(
+  metricPath,
+  baseValue,
+  headValue,
+  problems,
+  faults,
+  calibration,
+  notices,
+) {
   if (headValue === undefined) {
     problems.push(`${metricPath} deleted (present in base)`);
     return;
@@ -287,11 +308,17 @@ function compareNumericMetric(metricPath, baseValue, headValue, problems, faults
     return;
   }
   if (isMetric(baseValue) && weakerDirection(baseValue, headValue)) {
-    problems.push(`${metricPath} decreased from ${baseValue} to ${headValue} (weakened)`);
+    if (calibration === true) {
+      notices.push(
+        `initial calibration: ${metricPath} decreased from ${baseValue} to ${headValue}`,
+      );
+    } else {
+      problems.push(`${metricPath} decreased from ${baseValue} to ${headValue} (weakened)`);
+    }
   }
 }
 
-function compareExistingUnit(unit, baseEntry, headEntry, problems, faults) {
+function compareExistingUnit(unit, baseEntry, headEntry, problems, faults, calibration, notices) {
   for (const metric of COVERAGE_METRICS) {
     compareNumericMetric(
       `quality.packages.${unit}.coverage.${metric}`,
@@ -299,6 +326,8 @@ function compareExistingUnit(unit, baseEntry, headEntry, problems, faults) {
       headEntry.coverage?.[metric],
       problems,
       faults,
+      calibration,
+      notices,
     );
   }
   compareNumericMetric(
@@ -307,14 +336,16 @@ function compareExistingUnit(unit, baseEntry, headEntry, problems, faults) {
     headEntry.mutation?.score,
     problems,
     faults,
+    calibration,
+    notices,
   );
 }
 
-function compareExistingUnits(basePackages, headPackages, problems, faults) {
+function compareExistingUnits(basePackages, headPackages, problems, faults, calibration, notices) {
   for (const [unit, baseEntry] of Object.entries(basePackages)) {
     const headEntry = headPackages[unit];
     if (isPlainObject(headEntry)) {
-      compareExistingUnit(unit, baseEntry, headEntry, problems, faults);
+      compareExistingUnit(unit, baseEntry, headEntry, problems, faults, calibration, notices);
     }
   }
 }
@@ -363,7 +394,15 @@ function reportRetiredUnits(basePackages, headPackages, unitNames, notices) {
   }
 }
 
-function comparePackages(basePolicy, headPolicy, unitNames, problems, faults, notices) {
+function comparePackages(
+  basePolicy,
+  headPolicy,
+  unitNames,
+  problems,
+  faults,
+  notices,
+  calibration,
+) {
   const basePackages = basePolicy.quality.packages;
   const headPackages = isPlainObject(headPolicy.quality) ? headPolicy.quality.packages : undefined;
   if (headPackages === undefined) {
@@ -372,7 +411,7 @@ function comparePackages(basePolicy, headPolicy, unitNames, problems, faults, no
   const effectiveHead = headPackages ?? {};
   reportMissingUnits(basePackages, effectiveHead, unitNames, problems);
   reportRetiredUnits(basePackages, effectiveHead, unitNames, notices);
-  compareExistingUnits(basePackages, effectiveHead, problems, faults);
+  compareExistingUnits(basePackages, effectiveHead, problems, faults, calibration, notices);
   compareNewUnits(basePackages, effectiveHead, faults);
 }
 
@@ -428,10 +467,21 @@ function comparePresentPolicies(basePolicy, headPolicy, units, notices) {
   }
   const problems = [];
   const faults = [];
+  const calibration =
+    basePolicy.initialCalibrationApplied !== true && headPolicy.initialCalibrationApplied === true;
+  if (
+    basePolicy.initialCalibrationApplied === true &&
+    headPolicy.initialCalibrationApplied !== true
+  ) {
+    problems.push("initialCalibrationApplied cannot be removed (one-shot baseline calibration)");
+  }
+  if (calibration) {
+    notices.push("initial baseline calibration enabled");
+  }
   compareProtectedPaths(basePolicy, headPolicy, problems, faults);
   compareGlobalThresholds(basePolicy, headPolicy, problems, faults);
   compareRequiredLists(basePolicy, headPolicy, problems, faults);
-  comparePackages(basePolicy, headPolicy, units, problems, faults, notices);
+  comparePackages(basePolicy, headPolicy, units, problems, faults, notices, calibration);
   if (faults.length > 0) {
     return { code: 2, problems: [...faults, ...problems], notices };
   }
