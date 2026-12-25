@@ -20,9 +20,11 @@ on:
         type: boolean
         default: false
 
+# 最小权限：顶层只读。只有 publish job 需要 contents: write 来创建 GitHub Release
+# （softprops/action-gh-release）；npm publish 认证走 NPM_TOKEN secret，不依赖 GITHUB_TOKEN。
+# quality 可复用工作流在调用点显式声明自己的 permissions（contents: read, issues: write）。
 permissions:
-  contents: write
-  issues: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -58,6 +60,9 @@ jobs:
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # 仅发布 job 需要写 contents（创建 GitHub Release）；其余沿用顶层 contents: read。
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
