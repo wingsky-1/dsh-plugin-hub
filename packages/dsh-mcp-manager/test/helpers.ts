@@ -529,8 +529,19 @@ import {
   releaseOrchestrator,
 } from "../src/server/connection/orchestrator/interface.ts";
 
+let testIsolatedDshHome: string | undefined;
+let previousDshHomeForTest: string | undefined;
+
 /** 按组合根顶层的同实参、同顺序装齐六张静态端口表。 */
 export function installCompositionPorts(): void {
+  // 测试隔离：未显式声明 DSH_HOME 的测试（如 managerFixture / catalog 落盘用例）
+  // 此前会把 user-state/catalog 写到真实 ~/.dsh（违反「产物零污染」与隔离契约）。
+  // 装配端口时统一提供临时 DSH_HOME；用例内自行打桩的 DSH_HOME 会覆盖它并按原逻辑还原。
+  if (process.env.DSH_HOME === undefined || process.env.DSH_HOME.trim() === "") {
+    previousDshHomeForTest = process.env.DSH_HOME;
+    testIsolatedDshHome = mkdtempSync(join(markerFreeTempParent(), "dsh-mcp-test-home-"));
+    process.env.DSH_HOME = testIsolatedDshHome;
+  }
   catalogApi.installCatalog({ store: storeApi, connection: runtimeApi, workspace: workspaceApi });
   pipelineApi.installPipeline({ workspace: workspaceApi });
   installInject({
@@ -576,5 +587,12 @@ export function releaseCompositionPorts(): void {
     } catch {
       // 未装配的域忽略：清理面必须对「本例没装过」幂等。
     }
+  }
+  if (testIsolatedDshHome !== undefined) {
+    if (previousDshHomeForTest === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousDshHomeForTest;
+    rmSync(testIsolatedDshHome, { recursive: true, force: true });
+    testIsolatedDshHome = undefined;
+    previousDshHomeForTest = undefined;
   }
 }
