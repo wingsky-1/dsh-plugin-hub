@@ -5,9 +5,14 @@
  * 工具禁用、resume），与 SSE 帧/心跳/health/围栏等读面无共享断言面。原与读面同处一个
  * 799 行文件（挂账 max-lines 一条），故整块迁到本文件；describe 标题沿用原名，fullName 不变。
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { callHandler, installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
+import {
+  callHandler,
+  drainPendingAsync,
+  installCompositionPorts,
+  releaseCompositionPorts,
+} from "../helpers.ts";
 import {
   ROUTES,
   makeEventsRouteWithAccess,
@@ -71,12 +76,13 @@ function routeMethodOrderCases(
   ];
 }
 
-beforeAll(() => {
+beforeEach(() => {
   installCompositionPorts();
 });
 
-afterAll(() => {
+afterEach(async () => {
   releaseCompositionPorts();
+  await drainPendingAsync();
 });
 
 afterEach(() => {

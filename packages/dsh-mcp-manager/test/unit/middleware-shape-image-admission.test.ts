@@ -3,7 +3,7 @@
  *
  * 组合端口在本文件显式装卸；fixture、池清理与临时资源由 middleware-shape-support.ts 收口。
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createMiddlewareShapeSupport,
   installMiddlewareShapeComposition,
@@ -32,9 +32,9 @@ import type { ServerConfig } from "../../src/server/config/interface.ts";
 const { McpMiddleware } = await import("../../src/server/connection/runtime/interface.ts");
 const { registerMiddlewareTools } = await import("../../src/server/inject/interface.ts");
 
-beforeAll(installMiddlewareShapeComposition);
+beforeEach(installMiddlewareShapeComposition);
 
-afterAll(releaseMiddlewareShapeComposition);
+afterEach(releaseMiddlewareShapeComposition);
 const { fullServerName } = await import("../../src/server/workspace/interface.ts");
 const middlewareShape = createMiddlewareShapeSupport();
 const ROOT = middlewareShape.root;

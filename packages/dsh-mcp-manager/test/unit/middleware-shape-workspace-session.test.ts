@@ -6,7 +6,7 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
 import {
   createMiddlewareShapeSupport,
@@ -25,9 +25,9 @@ import type { ServerConfig } from "../../src/server/config/interface.ts";
 // I8①：单元层不得值引组合根 src/index.ts——中间层类与注册入口改经各自域门面直取，
 // 组合根顶层那六张静态端口表由 helpers 以同实参、同顺序手装，不经组合根求值装配。
 const { McpMiddleware } = await import("../../src/server/connection/runtime/interface.ts");
-beforeAll(installMiddlewareShapeComposition);
+beforeEach(installMiddlewareShapeComposition);
 
-afterAll(releaseMiddlewareShapeComposition);
+afterEach(releaseMiddlewareShapeComposition);
 const { fullServerName, parseFullServerName, normalizeToolName } =
   await import("../../src/server/workspace/interface.ts");
 const { loadUserState, saveUserState, loadDisabledTools, saveDisabledTools } =

@@ -3,7 +3,7 @@
  *
  * 组合端口在本文件显式装卸；fixture、池清理与临时资源由 middleware-shape-support.ts 收口。
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
 import {
   createMiddlewareShapeSupport,
@@ -18,9 +18,9 @@ import type { ProjectUnit } from "../../src/server/connection/runtime/interface.
 import type { ListCatalogResult } from "../../src/server/catalog/interface.ts";
 // I8①：单元层不得值引组合根 src/index.ts——中间层类与注册入口改经各自域门面直取，
 // 组合根顶层那六张静态端口表由 helpers 以同实参、同顺序手装，不经组合根求值装配。
-beforeAll(installMiddlewareShapeComposition);
+beforeEach(installMiddlewareShapeComposition);
 
-afterAll(releaseMiddlewareShapeComposition);
+afterEach(releaseMiddlewareShapeComposition);
 const { fullServerName } = await import("../../src/server/workspace/interface.ts");
 const {
   searchCatalog,

@@ -31,11 +31,19 @@ import {
   fakePluginBridge,
   makeTempDir,
   releaseTempDirs,
+  trackEffect,
 } from "./remaining-apply-support.ts";
 
 // apply 与 resolveDebugConfig 都是组合根内就地定义、单元层无合法导入面的符号——本层经包入口取
 // 它们（§8 矩阵：包产物入口是集成层的许可导入面）。
-const { apply, resolveDebugConfig } = await import("../../src/index.ts");
+let apply!: typeof import("../../src/index.ts").apply;
+let resolveDebugConfig!: typeof import("../../src/index.ts").resolveDebugConfig;
+
+beforeEach(async () => {
+  const entry = await import("../../src/index.ts");
+  apply = entry.apply;
+  resolveDebugConfig = entry.resolveDebugConfig;
+});
 const { McpManager } = await import("../../src/server/connection/orchestrator/interface.ts");
 import type { McpMiddleware } from "../../src/server/connection/runtime/interface.ts";
 import type { McpManagerService } from "../../src/shared/interface.ts";
@@ -94,7 +102,7 @@ async function appliedService(homeDir: string) {
     systemPrompt: { section: () => () => {} },
     inject: () => () => {},
     on: () => () => {},
-    effect: (fn: () => unknown) => fn(),
+    effect: (fn: () => () => void) => trackEffect(fn),
     provide: (serviceName: string, service: unknown) => {
       providedNames.push(serviceName);
       provided.set(serviceName, service);
@@ -137,8 +145,8 @@ async function connectedService(svc: McpManagerService) {
   await pollUntil("池内条目拿到 id 且注册面命中", () => svc.getTools("g1").length > 0);
 }
 
-afterEach(() => {
-  releaseTempDirs();
+afterEach(async () => {
+  await releaseTempDirs();
 });
 
 describe("D8：mcp__ 直呼命中禁用表 → deny", () => {
@@ -298,7 +306,7 @@ describe("组合根接线：装载生命周期域（#767 S1-4c）", () => {
         schemas: () => registered,
       },
       effect: (fn: () => () => void) => {
-        const inner = fn();
+        const inner = trackEffect(fn);
         disposers.push(inner);
         return () => {
           void inner();

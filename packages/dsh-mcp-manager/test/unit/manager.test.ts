@@ -10,24 +10,30 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpStore } from "../../src/server/store/interface.ts";
 import { SCOPE_PROJECT } from "../../src/shared/interface.ts";
 import { normalizeServer } from "../../src/server/config/interface.ts";
 import { stripMcpPrefix } from "../../src/server/connection/orchestrator/tool-names.ts";
 import { McpManager } from "../../src/server/connection/orchestrator/interface.ts";
-import { fakeManagerCtx, installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
+import {
+  drainPendingAsync,
+  fakeManagerCtx,
+  installCompositionPorts,
+  releaseCompositionPorts,
+} from "../helpers.ts";
 
 // I8①：单元层不得值引组合根 src/index.ts——McpManager 改经编排子层门面直取，
 // 组合根顶层那六张静态端口表由 helpers 以同实参、同顺序手装，不经组合根求值装配。
 // 驱动 apply() 的那组用例（installSettingsNamespace 降级三分支）已整段迁至
 // test/integration/apply-lifecycle.test.ts（§8 矩阵：apply 是集成层的许可导入面）。
-beforeAll(() => {
+beforeEach(() => {
   installCompositionPorts();
 });
 
-afterAll(() => {
+afterEach(async () => {
   releaseCompositionPorts();
+  await drainPendingAsync();
 });
 
 let tempDirs: string[] = [];

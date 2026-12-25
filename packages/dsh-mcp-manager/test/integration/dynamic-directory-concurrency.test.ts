@@ -14,7 +14,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
@@ -30,6 +30,7 @@ const { makeResolveRoot } = await import("../../src/server/workspace/interface.t
 const { publicToolName } = await import("../../src/server/shared/interface.ts");
 const { McpStore } = await import("../../src/server/store/interface.ts");
 const {
+  drainPendingAsync,
   fakeLogsPort,
   fakeLoaderPort,
   fakeManagerCtx,
@@ -60,17 +61,17 @@ function makeFixtureWorkspaceIds() {
 /** 当前 fixture 的注册面视图：装载钩子按公开名派生规则注入 `tool` 的注册名。 */
 let currentToolSchemas: Array<{ name: string; description?: string; parameters?: unknown }> = [];
 
-// 组合根六张静态端口表在整个文件内只装一次（重复装会抛）。
+// 组合根六张静态端口表每例重装、afterEach 释放（静态端口装配不可落在 beforeAll/afterAll）。
 // 生命周期域则每例重装：afterEach 的 releaseLifecycle() 会复位端口表。
 
 let fixtureWorkspaceIds = makeFixtureWorkspaceIds();
 
-beforeAll(() => {
+beforeEach(() => {
   installCompositionPorts();
 });
 
 // releaseLifecycle() 同时复位生命周期端口表，故每个用例都要重新装配；
-// 组合根六张静态端口表则整个文件只装一次，afterAll 统一释放。
+// 组合根六张静态端口表同用 beforeEach/afterEach 配对释放。
 beforeEach(() => {
   fixtureWorkspaceIds = makeFixtureWorkspaceIds();
   currentToolSchemas = [];
@@ -97,8 +98,9 @@ beforeEach(() => {
   });
 });
 
-afterAll(() => {
+afterEach(async () => {
   releaseCompositionPorts();
+  await drainPendingAsync();
 });
 
 /** 双向握手 barrier：`entered` 在目标点 resolve，`release()` 放行被挂起的那一步。 */

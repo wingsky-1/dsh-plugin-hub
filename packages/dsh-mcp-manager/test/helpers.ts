@@ -511,7 +511,8 @@ export function fakeLogsPort() {
 // 顶层那六张全量**收成一处，供「原本靠 import 包根顺带完成装配」的测试改直连域门面后调用。
 //
 // 实参与 src/index.ts 顶层逐项同源（全是静态模块引用，不需要宿主 ctx 或配置），调用顺序亦同——
-// 故装配结果与经包根求值完全一致，而单元层不再触碰组合根。重复装配当场抛错，故每个文件只装一次。
+// 故装配结果与经包根求值完全一致，而单元层不再触碰组合根。重复装配当场抛错，故须按 beforeEach/afterEach
+// 逐例配对（或由调用方在同一用例内装后即释放）。
 import * as apiApi from "../src/server/api/interface.ts";
 import * as catalogApi from "../src/server/catalog/interface.ts";
 import * as configModelApi from "../src/server/config/interface.ts";
@@ -594,5 +595,16 @@ export function releaseCompositionPorts(): void {
     rmSync(testIsolatedDshHome, { recursive: true, force: true });
     testIsolatedDshHome = undefined;
     previousDshHomeForTest = undefined;
+  }
+}
+
+/**
+ * 排空挂起的微任务 / 立即回调 / 本轮 I/O 续体（afterEach 内以当前用例身份收口）：
+ * 组合端口复位或 apply effect 处置后，后台任务若在静态阶段（无当前用例标记）才落定，
+ * 会对生产路径形成静态变异命中。清理后等待事件循环转空，确保这些续体仍归属本用例。
+ */
+export async function drainPendingAsync(): Promise<void> {
+  for (let i = 0; i < 2; i += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }

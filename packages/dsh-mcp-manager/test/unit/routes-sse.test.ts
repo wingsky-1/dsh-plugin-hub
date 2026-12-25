@@ -11,7 +11,7 @@
  * - session 路由：body 校验 400、cwd 切换 200
  * - import/json：缺 json 字段 400、同名 skip 与 overwrite 更新
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ServerResponse } from "node:http";
 import type { McpMiddleware as McpMiddlewareType } from "../../src/server/connection/runtime/interface.ts";
 import type { MiddlewareHost } from "../../src/server/connection/runtime/deps.ts";
@@ -20,6 +20,7 @@ import type { ServerConfig } from "../../src/server/config/interface.ts";
 import {
   assertNoGrowth,
   callHandler,
+  drainPendingAsync,
   fakeToolsService,
   installCompositionPorts,
   pollUntil,
@@ -50,12 +51,13 @@ const {
 const { McpMiddleware } = await import("../../src/server/connection/runtime/interface.ts");
 const { sseData } = await import("../../../../shared/host-utils.js");
 
-beforeAll(() => {
+beforeEach(() => {
   installCompositionPorts();
 });
 
-afterAll(() => {
+afterEach(async () => {
   releaseCompositionPorts();
+  await drainPendingAsync();
 });
 
 const fixture = unitShapeRoutesFixture();

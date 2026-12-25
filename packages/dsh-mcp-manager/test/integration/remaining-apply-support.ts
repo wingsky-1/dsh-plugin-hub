@@ -16,20 +16,58 @@ import { join } from "node:path";
 /** 临时目录账本：与原子文件 apply-lifecycle.test.ts 的 tempDirs 同形态（同 mkdtemp 隔离、同 afterEach 回收）。 */
 const tempDirs: string[] = [];
 
+/** 本测试文件内经 ctx.effect 注册的清理句柄（apply 装配的 watcher / disposer 收口）。 */
+const appliedEffects: Array<() => void> = [];
+
+/** 登记一次 effect 清理：返回的函数幂等（重复触发/收尾回收都不抛），收尾统一逆序执行。 */
+export function trackEffect(fn: () => (() => void) | undefined): () => void {
+  const raw = fn();
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (typeof raw === "function") raw();
+  };
+  appliedEffects.push(dispose);
+  return dispose;
+}
+
+/** 逆序执行所有已登记 effect 清理（失败不掩盖用例结论）。 */
+export function releaseAppliedEffects(): void {
+  for (const dispose of appliedEffects.splice(0).reverse()) {
+    try {
+      dispose();
+    } catch {
+      // 清理失败不掩盖用例结论
+    }
+  }
+}
+
 export function makeTempDir(prefix: string) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
 
-/** afterEach 回收面：逐字保留原实现的 rmSync 实参与清空顺序。 */
-export function releaseTempDirs() {
+/** afterEach 回收面：先收 apply effect（watcher/manager），排空挂起续体，再逐字保留原实现的目录回收。 */
+export async function releaseTempDirs(): Promise<void> {
+  releaseAppliedEffects();
+  // 让 manager.dispose / flushDisposals / 事件回调的续体在本用例标记仍有效时落定。
+  for (let i = 0; i < 2; i += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
   tempDirs.length = 0;
 }
 
 /** apply 通用 fakeCtx 底座（各分支按需覆盖）。逐字保留原实现，含 exporter 日志面。 */
 export function baseCtx(overrides: Record<string, unknown> = {}) {
+  const { effect: overrideEffect, ...rest } = overrides;
+  const effectImpl = (
+    typeof overrideEffect === "function"
+      ? overrideEffect
+      : (fn: () => (() => void) | undefined) => fn()
+  ) as (fn: () => (() => void) | undefined) => (() => void) | undefined;
   return {
     logger: {
       warn: () => {},
@@ -44,18 +82,13 @@ export function baseCtx(overrides: Record<string, unknown> = {}) {
     systemPrompt: { section: () => () => {} },
     inject: () => () => {},
     on: () => () => {},
-    effect: (fn: () => () => void) => {
-      const disposer = fn();
-      return () => {
-        disposer();
-      };
-    },
+    ...rest,
+    effect: (fn: () => (() => void) | undefined) => trackEffect(() => effectImpl(fn)),
     // Cordis 4.1 的公开服务隔离口。结构夹具只记录挂载调用，不执行 wrapper apply，
     // 因而复用自身作为子 Context 即可保持既有 apply 接线测试的观测面。
     isolate() {
       return this;
     },
-    ...overrides,
   };
 }
 

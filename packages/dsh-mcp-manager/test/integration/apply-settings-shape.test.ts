@@ -10,19 +10,23 @@
  */
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Context } from "@deepseek-ai/cordis";
 import { callHandler, fakeRes } from "../helpers.ts";
-import { baseCtx, makeTempDir, releaseTempDirs } from "./remaining-apply-support.ts";
+import { baseCtx, makeTempDir, releaseTempDirs, trackEffect } from "./remaining-apply-support.ts";
 
 // apply 是组合根内就地定义、单元层无合法导入面的符号——本层经包入口取它
 // （§8 矩阵：包产物入口是集成层的许可导入面）。
-const { apply } = await import("../../src/index.ts");
+let apply!: typeof import("../../src/index.ts").apply;
+
+beforeEach(async () => {
+  ({ apply } = await import("../../src/index.ts"));
+});
 const { ROUTES } = await import("../../src/server/api/interface.ts");
 const { MCP_MANAGER_IDENTITY } = await import("../../src/shared/interface.ts");
 
-afterEach(() => {
-  releaseTempDirs();
+afterEach(async () => {
+  await releaseTempDirs();
 });
 
 describe("apply 的 settings 注入（uiUpdate 写入路径）", () => {
@@ -252,12 +256,7 @@ describe("apply 的 settings 注入（uiUpdate 写入路径）", () => {
         return () => {};
       },
       on: () => () => {},
-      effect: (fn: () => () => void) => {
-        const d = fn();
-        return () => {
-          d();
-        };
-      },
+      effect: (fn: () => () => void) => trackEffect(fn),
     };
 
     await apply(ctx as unknown as Context, { enabled: true, storePath: join(dir, "mcp.json") });
@@ -311,12 +310,7 @@ describe("apply 完整 settings 生命周期（isUnloading 覆盖）", () => {
         return () => {};
       },
       on: () => () => {},
-      effect: (fn: () => () => void) => {
-        const d = fn();
-        return () => {
-          d();
-        };
-      },
+      effect: (fn: () => () => void) => trackEffect(fn),
     };
 
     await apply(ctx as unknown as Context, { enabled: true, storePath: join(dir, "mcp.json") });
