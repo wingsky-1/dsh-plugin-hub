@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ReportTaskQueue,
   __lastRunChainForTests,
@@ -35,7 +35,7 @@ describe("#629 P2 updateLastRun：并发风暴（10 并发各写各字段）", (
   let keptCount: number;
   let schema: unknown;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root3 = mkdtempSync(join(tmpdir(), "dou-report-lrstorm-"));
     const writes = Array.from({ length: 10 }, (_, i) =>
       updateLastRun(root3, (cur) => ({ ...cur, [`f${i}`]: `v${i}` })),

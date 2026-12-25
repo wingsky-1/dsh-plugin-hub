@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs, { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { injectGlobalFetch, pollUntil } from "../../helpers.ts";
+import { callHandler, injectGlobalFetch, pollUntil } from "../../helpers.ts";
 import { apply, ROUTES } from "../../../src/apply/index.ts";
 // 白盒直连深路径（#768 B波）：OpenCode 双值经适配器域门面，不走组合根转发。
 import {
@@ -85,10 +85,10 @@ function makeRes(): {
  * 尽力拆除：逆序跑完所有 disposer，单个抛错不连坐（一个挂了就漏掉后面的会假失败）。
  * 本文件多处挂载-断言-拆除复用同一段，抄三遍只会让 teardown 漏改。
  */
-function disposeAll(disposers: Array<() => void>): void {
+async function disposeAll(disposers: Array<() => unknown>): Promise<void> {
   for (const dispose of [...disposers].reverse()) {
     try {
-      dispose();
+      await dispose();
     } catch {}
   }
 }
@@ -169,6 +169,26 @@ export function formatPanel() { return "<p>${name}</p>"; }
 const routeOf = (routes: Array<Record<string, unknown>>, path: string) =>
   routes.find((r) => r.path === path) as
     { handler: (req: unknown, res: unknown) => Promise<void> | void } | undefined;
+
+/**
+ * 收束 apply 的 fire-and-forget 预热：逐 provider 调 stats 路由，
+ * 经 per-provider 串行锁排在预热取数之后返回，避免测试结束后异步命中成为静态变异。
+ */
+async function settleWarmup(routes: Array<Record<string, unknown>>): Promise<void> {
+  const adapters = routeOf(routes, ROUTES.adapters);
+  const stats = routeOf(routes, ROUTES.stats);
+  if (adapters === undefined || stats === undefined) return;
+  const meta = await callHandler<{ enabled?: Record<string, string> }>(
+    adapters,
+    fakeReq({ url: ROUTES.adapters }),
+  );
+  for (const provider of Object.keys(meta?.enabled ?? {})) {
+    await callHandler(
+      stats,
+      fakeReq({ url: `${ROUTES.stats}?provider=${encodeURIComponent(provider)}` }),
+    );
+  }
+}
 
 // ---------------------------------------------------------------- 1) inject 回调：settings 正常注册
 
@@ -684,7 +704,7 @@ describe("#301：apply 内部恢复隔离坏状态且诊断单次可见", () => 
         );
       backupFound.push(backup !== undefined);
       backups.push(backup ?? "missing");
-      disposeAll(disposers);
+      await disposeAll(disposers);
     }
     for (const [index, backup] of backups.entries()) {
       backupRaw.push(readFileSync(join(historyDir, backup), "utf8") === cases[index]?.raw);
@@ -1000,7 +1020,7 @@ describe.skipIf(process.platform === "win32")(
       writeErrList = writeErrors.filter((line) => line.includes("启用选择落盘失败"));
       healthPolluted = healthErrors().some((entry) => entry.message.includes("启用选择落盘失败"));
 
-      disposeAll(disposers);
+      await disposeAll(disposers);
     });
 
     it("内存中的显式停用仍成功响应", () => {
@@ -1240,11 +1260,10 @@ export function formatPanel() { return "<p>f</p>"; }
       );
       bNoEn = await askStats("prov-slow");
 
-      for (const d of [...disposers].reverse()) {
-        try {
-          d();
-        } catch {}
-      }
+      // 选择清空触发的落盘链与预热后台链在测试上下文内收束
+      await pollUntil(() => existsSync(adapterStateFile(join(dir, "hist"))));
+      await settleWarmup(routes);
+      await disposeAll(disposers);
     } finally {
       if (savedDshHome === undefined) delete process.env.DSH_HOME;
       else process.env.DSH_HOME = savedDshHome;
@@ -1420,25 +1439,30 @@ describe("#534：通知类型注入（可选 notifier 探测 + 动态 kind 注�
       const { ctx, routes, disposers } = makeCtx();
       await apply(ctx, baseCfg);
       noNotifierMounted = routes.some((r) => r.path === ROUTES.health);
-      disposeAll(disposers);
+      await settleWarmup(routes);
+      await disposeAll(disposers);
     }
 
     // 2) ctx.get 命中 wingsky.notifier（notifier 已加载）：挂载即注册 provider-usage:report
     {
       const kinds: Array<{ id: string; label: string }> = [];
-      const { ctx, disposers } = makeCtx({ get: fakeNotifier(kinds) });
+      const { ctx, routes, disposers } = makeCtx({ get: fakeNotifier(kinds) });
       await apply(ctx, baseCfg);
       mountedKinds = kinds.length;
       mountedKindsId = kinds[0]?.id;
       mountedKindsLabel = kinds[0]?.label;
-      disposeAll(disposers);
+      await settleWarmup(routes);
+      await disposeAll(disposers);
     }
 
     // 3) internal/service 事件补注册：notifier 后加载/HMR 重建后 kindRegistry 为空，
     //    事件触发 → 重新注册（挂载 1 次 + 事件触发 1 次 = 2 次，幂等无害）
     {
       const kinds: Array<{ id: string; label: string }> = [];
-      const { ctx, disposers, listeners } = makeCtx({ get: fakeNotifier(kinds), recordOn: true });
+      const { ctx, routes, disposers, listeners } = makeCtx({
+        get: fakeNotifier(kinds),
+        recordOn: true,
+      });
       await apply(ctx, baseCfg);
       preEventKindCount = kinds.length;
       const svcListeners = listeners.get("internal/service") ?? [];
@@ -1449,7 +1473,8 @@ describe("#534：通知类型注入（可选 notifier 探测 + 动态 kind 注�
       }
       postEventKindCount = kinds.length;
       reRegisteredId = kinds[1]?.id;
-      disposeAll(disposers);
+      await settleWarmup(routes);
+      await disposeAll(disposers);
     }
   });
 
