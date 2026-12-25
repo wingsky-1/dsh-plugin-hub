@@ -68,9 +68,11 @@ IIFE 工厂、Symbol.toStringTag 装配、**load id === 包名** define 注入�
   （bundle-host 经 `__DSH_ROUTES__` define 注入客户端）。
 - 只 import `../../shared/*` 与 Node 内置；第三方运行时依赖一律由 esbuild `--bundle`
   内联（发布物零运行时 npm 依赖）。
-- 路由保留 loopback 快路径；非回环短请求经官方 `requestRejection`，401/403/异常
-  fail-closed，通过后才判方法错 405。非回环 SSE 还须经 `connection.admit` 保留
-  PeerScope 并绑定释放生命周期；`/health` 必项。
+- 路由保留 loopback 快路径；DSH 0.3 `WebRoute.auth` 默认 `required`，自围栏路由显式
+  `auth: "anonymous"`（0.3 connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求
+  实时读取 `ctx.connection`：0.2 优先 `requestRejection()`，0.3 回退 `admit()`，401/403/503
+  与伪 Peer/异常 fail-closed，通过后才判方法错 405。非回环 SSE 还须经 `connection.admit`
+  保留 PeerScope 并绑定释放生命周期；`/health` 必项。
 - patch id `dsh-<name>`；声明 `dsh.client` 必须有 `exports["./client"]`。
 
 ## 4. 目录 / 共享模块

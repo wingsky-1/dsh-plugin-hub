@@ -21,9 +21,9 @@
 
 ## 1. curl 类检核（宿主路由/围栏/长度/安全头）
 
-- 路由围栏：loopback 快路径正常；非回环短请求按官方 `requestRejection` 记录
-  401/403/undefined，异常 fail-closed，认证通过后才检查 405；非回环长流还要验证
-  admitted PeerScope 释放后不再广播。
+- 路由围栏：loopback 快路径正常；路由显式 `auth: "anonymous"`；非回环短请求按官方
+  `requestRejection`（0.2）/ `admit`（0.3）记录 401/403/503/undefined 与伪 Peer fail-closed，
+  认证通过后才检查 405；非回环长流还要验证 admitted PeerScope 释放后不再广播。
 - 请求体/路径长度边界：长路径实测命中真实失败码（如 Node 431@~16KB）——**以实测为准，
   不凭文档或推理**。
 - 安全头/响应体：敏感面响应无意外泄漏（token/绝对路径/内部信息）。
