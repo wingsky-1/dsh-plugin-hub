@@ -33,6 +33,7 @@ beforeEach(() => {
   installCompositionPorts();
 });
 afterEach(async () => {
+  await drainPendingAsync();
   releaseCompositionPorts();
   await drainPendingAsync();
 });
