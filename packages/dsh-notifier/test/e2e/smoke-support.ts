@@ -217,6 +217,8 @@ export async function mount(options: MountOptions = {}): Promise<Mounted> {
     });
   }
   root.provide("settings", { describe: () => [] });
+  // 插件 inject 声明 connection.authentication（非回环 admission 的 Cordis 4.2 前提）。
+  root.provide("connection.authentication", {});
   if (options.connection !== undefined) root.provide("connection", options.connection);
   const webServer: Fiber = await root.plugin(WebServer, { host: "127.0.0.1", port: 0 });
   // 组合根的 `inject = ["webServer", "settings"]` 由 cordis 兜住，`await()` 返回时 7 条路由已经挂上。

@@ -91,11 +91,11 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 
 | 包 | 端 | inject 值 | peer（@deepseek-ai/*） | 出处 |
 | --- | --- | --- | --- | --- |
-| dsh-mcp-manager | 宿主 | tools， webServer， systemPrompt | cordis， dsh-host-webserver， dsh-agent， dsh-tools， dsh-system-prompt， dsh-client-ui-slots， dsh-llm， dsh-api-session-controller， dsh-client-ui-session， dsh-client-store， dsh-client-locale， dsh-client-ui-renderer， dsh-client-ui-settings， dsh-client-ui-plugin-manager | | packages/dsh-mcp-manager/src/index.ts |
+| dsh-mcp-manager | 宿主 | tools， webServer， systemPrompt， connection.authentication | cordis， dsh-host-webserver， dsh-agent， dsh-tools， dsh-system-prompt， dsh-client-ui-slots， dsh-llm， dsh-api-session-controller， dsh-client-ui-session， dsh-client-store， dsh-client-locale， dsh-client-ui-renderer， dsh-client-ui-settings， dsh-client-ui-plugin-manager | | packages/dsh-mcp-manager/src/index.ts |
 | dsh-mcp-manager | 客户端 | sessions， slots， configForms， locale | （同上） | | packages/dsh-mcp-manager/src/client/index.ts |
-| dsh-notifier | 宿主 | webServer， settings（经 `SETTINGS_SERVICE` 常量，`src/index.ts:35`） | cordis， dsh-agent， dsh-host-webserver， dsh-session， dsh-session-title， dsh-settings， dsh-user-approval， dsh-user-questions， dsh-client-ui-slots， dsh-client-locale， dsh-client-ui-renderer | | packages/dsh-notifier/src/index.ts:44 |
+| dsh-notifier | 宿主 | webServer， settings（经 `SETTINGS_SERVICE` 常量）， connection.authentication | cordis， dsh-agent， dsh-host-webserver， dsh-session， dsh-session-title， dsh-settings， dsh-user-approval， dsh-user-questions， dsh-client-ui-slots， dsh-client-locale， dsh-client-ui-renderer | | packages/dsh-notifier/src/index.ts:44 |
 | dsh-notifier | 客户端 | slots， locale | （同上） | | packages/dsh-notifier/src/client/index.tsx:1849 |
-| dsh-provider-usage | 宿主 | webServer， llm， sessions（`src/apply/index.ts:115`） | cordis， dsh-host-webserver， dsh-llm， dsh-session， dsh-client-ui-slots， dsh-api-session-controller， dsh-client-ui-session | | packages/dsh-provider-usage/src/apply/index.ts:115 |
+| dsh-provider-usage | 宿主 | webServer， llm， sessions， connection.authentication（`src/apply/index.ts:119`） | cordis， dsh-host-webserver， dsh-llm， dsh-session， dsh-client-ui-slots， dsh-api-session-controller， dsh-client-ui-session | | packages/dsh-provider-usage/src/apply/index.ts:115 |
 | dsh-provider-usage | 客户端 | locale， sessions， remote， remote.models， slots | （同上） | | packages/dsh-provider-usage/src/client/index.tsx:828 |
 | dsh-verify-isolated | 宿主 | （无服务访问） | dsh-skill-filesystem | | packages/dsh-verify-isolated/src 下无 `export const inject` |
 | dsh-verify-isolated | 客户端 | （无客户端面） | （同上） | | （同上） |
@@ -122,7 +122,9 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 
 形态为路由（本仓暴露面）、官方身份准入与方法白名单。DSH 0.3 `WebRoute.auth` 默认 `required`；
 插件路由显式声明 `auth: "anonymous"` 保留插件自有围栏（0.3 connection 对 anonymous 路由仍做
-Host/Origin 源检查）。loopback 走快路径；非回环短请求实时读取 `ctx.connection`：0.2 优先
+Host/Origin 源检查）。三个宿主插件的 `export const inject` 均声明 `connection.authentication`
+（Cordis 4.2 调用官方 `connection.admit()` 时其内部子服务访问要求调用方已注入该服务，缺它会让
+已认证 LAN 请求误判 403）。loopback 走快路径；非回环短请求实时读取 `ctx.connection`：0.2 优先
 `requestRejection()`，0.3 回退 `admit()`，401/403/503/未知结果/异常/伪 Peer fail-closed，认证通过后才判
 方法错 405。非回环 SSE 另经 `ctx.connection.admit` 保留 admitted PeerScope，并绑定释放
 生命周期；释放后不得继续广播或写入。

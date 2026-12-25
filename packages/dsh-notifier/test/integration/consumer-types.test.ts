@@ -131,6 +131,7 @@ describe("运行时护栏：导出面确实可从包入口取到", () => {
 
   it("宿主依赖清单由运行时值锁定（类型只管它是 string[]，管不到内容）", () => {
     expect(inject).toContain("webServer");
+    expect(inject).toContain("connection.authentication");
   });
 
   it("每个导出面类型导出都有一条 <名字>Shape 类型体锚（逐个覆盖不变式）", () => {

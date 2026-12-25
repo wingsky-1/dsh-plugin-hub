@@ -1741,12 +1741,21 @@ describe("客户端契约", () => {
     expect(clientContractObs.injectIncludesSessions).toBeTruthy();
   });
 
-  it.each(["webServer", "llm"])("inject 保留既有声明 %s", (required) => {
-    expect(inject.includes(required)).toBeTruthy();
-  });
+  it.each(["webServer", "llm", "connection.authentication"])(
+    "inject 保留既有声明 %s",
+    (required) => {
+      expect(inject.includes(required)).toBeTruthy();
+    },
+  );
 
   it("lib 产物 inject 声明含 sessions", () => {
     expect(clientContractObs.hostCode as string).toMatch(/var inject = \[[^\]]*"sessions"[^\]]*\]/);
+  });
+
+  it("lib 产物 inject 声明含 connection.authentication", () => {
+    expect(clientContractObs.hostCode as string).toMatch(
+      /var inject = \[[^\]]*"connection\.authentication"[^\]]*\]/,
+    );
   });
 
   it("客户端产物路由字面量必须与 ROUTES 全集严格完全一致（无缺失、无多余）", () => {

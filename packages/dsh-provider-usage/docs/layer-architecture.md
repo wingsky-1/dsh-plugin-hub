@@ -46,7 +46,7 @@
 - 浏览器进程：`src/client/*`（4239 行）——胶囊/面板/设置页五 tab/趋势/报告 UI
 - **经 HTTP 消费宿主**（C6/E5 路由），**不 import 宿主运行时**
 - 与宿主共享源码契约：contracts/charts/placement-math 等**构建期双端共用同一份源码**（client/core.ts、trend-math.ts、index.tsx），非运行时依赖
-- 宿主 inject（src/apply/apply.ts）`["webServer","llm","sessions"]` vs 客户端 inject（client/index.tsx）`["locale","sessions","remote","remote.models","slots"]` —— **两码事，勿混**
+- 宿主 inject（src/apply/index.ts）`["webServer","llm","sessions","connection.authentication"]` vs 客户端 inject（client/index.tsx）`["locale","sessions","remote","remote.models","slots"]` —— **两码事，勿混**
 
 ### 装配层与共享底座
 | 组件 | 职责 | 文件 |

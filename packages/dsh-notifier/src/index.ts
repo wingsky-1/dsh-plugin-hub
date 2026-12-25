@@ -54,8 +54,10 @@ export const name = "notifier";
 /**
  * 依赖的宿主服务。`settings` 是**必需**依赖而不是可选探测：0.2.3 把配置存在它那里，装配期要读一次存量。
  * 声明成依赖之后，宿主保证服务就绪才装配本插件——顺序由框架保证，比「先试一次、再监听晚到的」可靠。
+ * `connection.authentication` 也是必需依赖：路由围栏在非回环请求上调用官方 `connection.admit()`，
+ * Cordis 4.2 的可追踪服务调用要求调用方已注入该子服务，否则内部读取会被拒并导致已认证 LAN 请求误判 403。
  */
-export const inject = ["webServer", SETTINGS_SERVICE];
+export const inject = ["webServer", SETTINGS_SERVICE, "connection.authentication"];
 
 /**
  * 组合层入口配置（插件挂载点传入）。只有总开关：设置项全部住在本插件自己的配置文件里，
