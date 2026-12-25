@@ -1,7 +1,7 @@
 /** dsh-provider-usage — unit: 目录 round-trip 与查询。 */
 import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TREND_ROW_VERSION, TREND_UNIDENTIFIED } from "../../../src/server/shared/interface.ts";
 import { TrendAggregator, TrendStore } from "../../../src/server/aggregate/interface.ts";
@@ -216,7 +216,7 @@ let cellR2Calls: number;
 let finalKinds: string[];
 
 describe("#633 A4(e)：混存 round-trip（压实→重启→迟到行二次压实→再重启）", () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     ({
       round1Kinds,
       round1Hours,
@@ -348,7 +348,7 @@ describe("#633 A4(f)：查询面零变化（dir 记账/rebuild 不影响 buckets
   let seriesValues: Array<number | null>;
   let dirSnapshot: TrendDirRow[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     ({ buckets, seriesValues, dirSnapshot } = loadQueryFixture());
   });
 
@@ -430,7 +430,7 @@ describe("#633 A4(g)：量级留痕（1000 事件 / 5 session）", () => {
   let diskRowCount: number;
   let s1DirsAllCorrect: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // A4(g)：量级留痕——1000 事件 / 5 session：resolveCwd 恰 5 次（per-session 惰性
     // 单查缓存，与事件量无关）；start+dispose 耗时基线 stderr 一行注明取数时点。
     const root = createRoot("dou-trend-a4-scale-");

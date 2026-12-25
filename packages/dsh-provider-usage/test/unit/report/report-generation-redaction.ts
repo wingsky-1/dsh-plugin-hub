@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CFG,
   GEN,
@@ -39,20 +39,36 @@ type RedactionState = {
   pushBody: string;
 };
 
+/** Expected sanitized dir keys (titles + per-key assertions); actual values come from state.allDirs. */
+const EXPECTED_REDACTION_DIRS = [
+  "secret-project",
+  "repo",
+  `x${"y".repeat(79)}`,
+  "proj",
+  TREND_UNIDENTIFIED,
+];
+
 function registerRedactionDirCases(state: RedactionState): void {
-  for (const [, d] of state.allDirs.entries()) {
-    it(`注入 JSON 目录键无路径分隔符：${JSON.stringify(d)}`, () => {
+  for (const [index, expectedDir] of EXPECTED_REDACTION_DIRS.entries()) {
+    it(`注入 JSON 目录键无路径分隔符：${JSON.stringify(expectedDir)}`, () => {
+      const d = state.allDirs[index];
       expect(!d.includes("/") && !d.includes("\\")).toBeTruthy();
     });
 
-    it(`注入 JSON 目录键无 C0+DEL+C1 控制字符：${JSON.stringify(d)}`, () => {
+    it(`注入 JSON 目录键无 C0+DEL+C1 控制字符：${JSON.stringify(expectedDir)}`, () => {
+      const d = state.allDirs[index];
       expect(/[\u0000-\u001f\u007f-\u009f]/.test(d)).toBeFalsy();
     });
 
-    it(`注入 JSON 目录键 ≤80 字符（实际 ${d.length}）`, () => {
+    it(`注入 JSON 目录键 ≤80 字符（实际 ${expectedDir.length}）`, () => {
+      const d = state.allDirs[index];
       expect(d.length <= 80).toBeTruthy();
     });
   }
+
+  it("净化后目录条数与输入一致（逐条断言不丢不增）", () => {
+    expect(state.allDirs).toHaveLength(EXPECTED_REDACTION_DIRS.length);
+  });
 
   it("POSIX 绝对路径出口 = basename", () => {
     expect(state.allDirs.includes("secret-project")).toBeTruthy();
@@ -154,37 +170,38 @@ describe("#633 分片 b C2：脱敏出口逐条断言（basename 化 + 三出口
     TREND_UNIDENTIFIED,
   ];
   const MALICIOUS_INPUTS = [100, 50, 10, 3, 5];
-  const snap = buildStatsSnapshot({
-    period: "daily",
-    startDay: "2026-09-03",
-    endDay: "2026-09-03",
-    buckets: [],
-    dirRows: MALICIOUS_DIRS.map((dir, i): TrendDirRow => ({
-      v: TREND_ROW_VERSION,
-      kind: "dir",
-      day: "2026-09-03",
-      dir,
-      input: MALICIOUS_INPUTS[i],
-      output: null,
-      cacheRead: null,
-      cacheWrite: null,
-      calls: 1,
-      turns: 0,
-      toolCalls: 0,
-    })),
-    prevTotal: null,
-  });
-  state.allDirs = snap.byDirectory.map((r) => r.dir);
-  state.injected = applyPromptTemplate("统计：{stats}", JSON.stringify(snap));
-  state.noDirSnap = buildStatsSnapshot({
-    period: "daily",
-    startDay: "2026-09-03",
-    endDay: "2026-09-03",
-    buckets: [],
-    prevTotal: null,
-  });
 
-  beforeAll(async () => {
+  beforeEach(async () => {
+    const snap = buildStatsSnapshot({
+      period: "daily",
+      startDay: "2026-09-03",
+      endDay: "2026-09-03",
+      buckets: [],
+      dirRows: MALICIOUS_DIRS.map((dir, i): TrendDirRow => ({
+        v: TREND_ROW_VERSION,
+        kind: "dir",
+        day: "2026-09-03",
+        dir,
+        input: MALICIOUS_INPUTS[i],
+        output: null,
+        cacheRead: null,
+        cacheWrite: null,
+        calls: 1,
+        turns: 0,
+        toolCalls: 0,
+      })),
+      prevTotal: null,
+    });
+    state.allDirs = snap.byDirectory.map((r) => r.dir);
+    state.injected = applyPromptTemplate("统计：{stats}", JSON.stringify(snap));
+    state.noDirSnap = buildStatsSnapshot({
+      period: "daily",
+      startDay: "2026-09-03",
+      endDay: "2026-09-03",
+      buckets: [],
+      prevTotal: null,
+    });
+
     // 出口 2：报告产物正文（fake llm 回显目录 basename 的叙事正文；正文为 LLM 叙事——
     // 断言落盘链路 HTML 文档 + meta 不含路径形态，正文载体经 format 净化）
     const { llm, seen } = fakeLlm([

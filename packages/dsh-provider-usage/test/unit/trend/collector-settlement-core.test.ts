@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { TrendCallRecord } from "../../../src/server/collect/interface.ts";
 import {
   HEADER,
@@ -16,7 +16,7 @@ describe("collector：定稿主信号——usage 到达即定稿", () => {
   let calls: TrendCallRecord[];
   let correctCount: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     const s = { id: "s1" };
     send(s, ev("request/header", HEADER(), T0, 1));
@@ -66,7 +66,7 @@ describe("collector：定稿主信号——usage 到达即定稿", () => {
 describe("collector：结算事件防双计——两处 usage 同时在场只记一份", () => {
   let calls: TrendCallRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     const s = { id: "s1" };
     const tokens = { inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -104,7 +104,7 @@ describe("collector：结算事件防双计——两处 usage 同时在场只记
 describe("collector：retry 逐次计", () => {
   let calls: TrendCallRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     const s = { id: "s1" };
     send(s, ev("request/header", HEADER(), T0, 1));
@@ -136,7 +136,7 @@ describe("collector：message 补记/校正/interrupted", () => {
   describe("补记：usage chunk 缺失，message.usage 到达", () => {
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -160,7 +160,7 @@ describe("collector：message 补记/校正/interrupted", () => {
   describe("补记：无 usage（零 usage 语义）", () => {
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -180,7 +180,7 @@ describe("collector：message 补记/校正/interrupted", () => {
   describe("interrupted 补记", () => {
     let interrupted: boolean | undefined;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -205,7 +205,7 @@ describe("collector：message 补记/校正/interrupted", () => {
     let calls: TrendCallRecord[];
     let correctCount: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));

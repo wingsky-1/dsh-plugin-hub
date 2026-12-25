@@ -13,7 +13,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 console.error("EVAL-ORDER-TAG: HISTORY");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pickWindow } from "../../../src/server/adapters/interface.ts";
 // 白盒直连深路径（#768 B波续批）：历史存储与纯面经域门面，不走组合根转发。
 import {
@@ -1000,12 +1000,6 @@ describe("DST 纯函数锁定：秋季 25h 日（2026-11-01）+ 春季 23h 日�
   const SPRING_NOON = new Date(2026, 2, 8, 12, 0, 0, 0).getTime(); // 2026-03-08 12:00 本地（美国 DST 开始日，23h）
   const FALL_NEXT_NOON = new Date(2026, 10, 2, 12, 0, 0, 0).getTime();
   const SPRING_NEXT_NOON = new Date(2026, 2, 9, 12, 0, 0, 0).getTime();
-  const CFG = normalizeReportConfig({
-    daily: { enabled: true, time: "22:00" },
-    weekly: { enabled: true, time: "09:00", weekStartsOn: 1 },
-    monthly: { enabled: true, time: "09:00", dayOfMonth: 1 },
-  });
-
   let fallDay: string;
   let springDay: string;
   let fallStart: number;
@@ -1023,7 +1017,12 @@ describe("DST 纯函数锁定：秋季 25h 日（2026-11-01）+ 春季 23h 日�
   let fallYesterday: string;
   let springYesterday: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
+    const CFG = normalizeReportConfig({
+      daily: { enabled: true, time: "22:00" },
+      weekly: { enabled: true, time: "09:00", weekStartsOn: 1 },
+      monthly: { enabled: true, time: "09:00", dayOfMonth: 1 },
+    });
     fallDay = dayKey(FALL_NOON);
     springDay = dayKey(SPRING_NOON);
     fallStart = startOfDay(FALL_NOON);

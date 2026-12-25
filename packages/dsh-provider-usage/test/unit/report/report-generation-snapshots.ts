@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   TREND_ROW_VERSION,
   buildStatsSnapshot,
@@ -15,7 +15,7 @@ import {
 
 describe("buildStatsSnapshot：窗口过滤 / totals 聚合 / byProvider 降序 / 环比基准", () => {
   let s: StatsSnapshot;
-  beforeAll(() => {
+  beforeEach(() => {
     const cell = (calls: number, input: number | null): TrendCell => ({
       input,
       output: null,
@@ -121,7 +121,7 @@ describe("#532 派生维度：空窗口 / 除零 / 跨月连续 / 名称防御",
   let crossMonth: StatsSnapshot;
   let hostile: StatsSnapshot;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const cell = (calls: number, input: number | null): TrendCell => ({
       input,
       output: null,
@@ -233,7 +233,7 @@ describe("#532 派生维度：空窗口 / 除零 / 跨月连续 / 名称防御",
 
 describe("#662 时段维度：全量覆盖 → 时段字段注入", () => {
   let full: ReturnType<typeof buildStatsSnapshot>;
-  beforeAll(() => {
+  beforeEach(() => {
     const hourRow = (
       day: string,
       hour: number,
@@ -317,7 +317,7 @@ describe("#662 时段维度：全量覆盖 → 时段字段注入", () => {
 describe("#662 时段维度：覆盖不足 → 整段降级 null（防「1/7 天代表整周」误导）", () => {
   let partial: ReturnType<typeof buildStatsSnapshot>;
   let none: ReturnType<typeof buildStatsSnapshot>;
-  beforeAll(() => {
+  beforeEach(() => {
     const hourRow = (
       day: string,
       hour: number,

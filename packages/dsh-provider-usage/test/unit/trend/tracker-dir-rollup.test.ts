@@ -1,7 +1,7 @@
 /** dsh-provider-usage — unit: 目录归并与 rollup。 */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TREND_ROW_VERSION, TREND_UNIDENTIFIED } from "../../../src/server/shared/interface.ts";
 import {
@@ -86,7 +86,7 @@ describe("#633 A3(a)：内存态归并（tracker 全链路压实产物）", () =
   }>;
   let detailShardDeleted: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     ({ shardKinds, shardHours, shardDirs, shardAggCells, detailShardDeleted } =
       await loadRollupFixture());
   }, 60_000);
@@ -178,7 +178,7 @@ describe("#633 A3(b)：rebuild 混存行（dir 行不进 cells / 不进 pending�
   };
   let pendingRows: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // A3(b)：rebuild 混存行——agg 行 + dir 行 + 当日 detail/counter 行重放：dir 行
     // 只进目录维度桶（dirDays），不进 cells（防双计）、不进 pending（不二次落盘）。
     const agg = new TrendAggregator();
@@ -279,7 +279,7 @@ describe("#633 A4(c)：rollup 产物字段值（agg + dir + hour 同源折算）
   let hourRows: TrendHourRow[];
   let secondRollup: Array<TrendAggRow | TrendDirRow | TrendHourRow>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // A4(c)：rollup 产物字段值 deepEqual——rollupDay 返回 [...aggRows, ...dirRows]，
     // dir 行十字段（v/kind/day/dir/input/output/cacheRead/cacheWrite/calls/turns/toolCalls）
     // 值与 pending 折算一致；tokens null 的行 null-aware 归并；消费后不重复产出。
@@ -403,7 +403,7 @@ describe("#633 A4(c)：rollup 产物字段值（agg + dir + hour 同源折算）
 describe("#633 A4(d)：mergeDirRows 纯函数（同键累加、null-aware、保序）", () => {
   let merged: TrendDirRow[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     // A4(d)：mergeDirRows 纯函数——同 dir 键累加（null-aware）、异 dir 独立、
     // 输出保序（base 在前：对应分片内既有 dir 行位置约定）。
     merged = snapshot(

@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { TrendStore } from "../../../src/server/aggregate/interface.ts";
 import { HistoryStore } from "../../../src/server/history/interface.ts";
 import type { TrendDetailRow } from "../../../src/server/shared/interface.ts";
@@ -37,7 +37,7 @@ describe("评审修复 P0-1 交叉：HistoryStore.pruneAll 不误删 trend 分�
   let removed: number;
   let trendShardsGoneAfterPrune: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // P0-1 交叉：HistoryStore.pruneAll（默认 30 天 retention）不得误删 trend 目录分片——
     // trend 留存由 TrendTracker.prune 按自身 cutoff 独立管理（分片名日期恰好命中
     // pruneAll 的日期启发，漏排会被 30 天 retention 静默误删）。
@@ -128,7 +128,7 @@ describe("评审修复 P1-3（store 级）：部分失败日不进成功集、�
   let failedDayLinesAfter: number;
   const pastDayKey = "2026-09-03";
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // P1-3 store 级：失败日 details/<day>.jsonl 预创建为目录 → appendFile 得 EISDIR，
     // appendRows 返回成功日集合只含成功日；移除障碍重试后失败日进入成功集。
     const root = createStoreRoot("dou-trend-partial-");
@@ -193,7 +193,7 @@ describe("评审修复 P2-7：writeAggDay 清理同日残留 tmp", () => {
   let otherDayTmpKept: boolean;
   let aggShardLength: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // P2-7：writeAggDay 写 tmp 前清理同日 rename 前崩溃残留 tmp（前缀 `${day}.jsonl.` 且
     // 后缀 `.tmp`）；他日残留不受影响，主流程正常。
     const root = createStoreRoot("dou-trend-tmp-");
@@ -240,7 +240,7 @@ describe("评审 #934：writeAggDay 多残留清理失败全量 warn", () => {
   let leakRoot = "";
   let aggShardLength934 = 0;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // #934：多个同日残留 tmp 删除失败时，一条 warn 列出全部失败文件 basename＋原因，
     // 主写照常推进。rm（无 recursive）删非空目录必 reject——以此构造确定性多失败。
     warns = [];

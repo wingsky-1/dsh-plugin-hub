@@ -15,7 +15,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 console.error("EVAL-ORDER-TAG: APPLY");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs, { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { injectGlobalFetch, pollUntil } from "../../helpers.ts";
@@ -175,7 +175,7 @@ const routeOf = (routes: Array<Record<string, unknown>>, path: string) =>
 describe("1) inject 回调：settings 正常注册", () => {
   let settingsEvents: string[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     settingsEvents = [];
     const routes: Array<Record<string, unknown>> = [];
     const ctx = {
@@ -248,7 +248,7 @@ describe("1) inject 回调：settings 正常注册", () => {
 describe("2) inject 回调：settings.register 抛错", () => {
   let warns: string[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     warns = [];
     const routes: Array<Record<string, unknown>> = [];
     const ctx = {
@@ -307,7 +307,7 @@ describe("2) inject 回调：settings.register 抛错", () => {
 describe("3) inject 回调：settings 服务缺 register", () => {
   let warns: string[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     warns = [];
     const routes: Array<Record<string, unknown>> = [];
     const ctx = {
@@ -363,7 +363,7 @@ describe("6a) 合法用户适配器文件 → onReload ok:true", () => {
   let applied: boolean;
   let dir: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), "dou-hr-"));
     const goodFile = join(dir, "good.mjs");
     writeFileSync(
@@ -428,7 +428,7 @@ export function formatPanel() { return "<p>p</p>"; }
 describe("6b) 非法适配器文件 → onReload ok:false", () => {
   let applied: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-hr-bad-"));
     const badFile = join(dir, "bad.mjs");
     writeFileSync(badFile, `export const version = 2; export const name = "bad";`, "utf8");
@@ -630,7 +630,7 @@ describe("#301：apply 内部恢复隔离坏状态且诊断单次可见", () => 
   let backupFound: boolean[];
   let backupRaw: boolean[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-state-301-quarantine-apply-"));
     const historyDir = join(dir, "history");
     mkdirSync(historyDir, { recursive: true });
@@ -729,7 +729,7 @@ describe("#301：恢复缺失候选可见 + 写入失败可见且串行链可恢
   let writeErrOnce: number;
   let recovered: boolean | undefined;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-state-301-apply-"));
     const historyDir = join(dir, "history");
     mkdirSync(historyDir, { recursive: true });
@@ -913,7 +913,7 @@ describe.skipIf(process.platform === "win32")(
     let writeErrList: string[];
     let healthPolluted: boolean;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const dir = mkdtempSync(join(tmpdir(), "dou-state-301-post-rename-"));
       const historyDir = join(dir, "history");
       const stateFile = adapterStateFile(historyDir);
@@ -1046,7 +1046,7 @@ describe("history 数据面（围栏经 integration+smoke 覆盖）", () => {
   let noAdpBody: { reason: unknown; panelHtml: unknown };
   let okBody: { plugin: unknown; adapterName: unknown; range: { start: unknown } };
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-stats-"));
     const goodFile = join(dir, "good.mjs");
     writeFileSync(goodFile, adapterMjs("stats-adp"), "utf8");
@@ -1111,10 +1111,10 @@ describe("getStats：跨 provider 并行 / 锁内二次校验 / 未配置", () =
   let landed: boolean | undefined;
   let bNoEn: Record<string, unknown>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-getstats-"));
     // 隔离 DSH_HOME：避免读到真实环境的 user-adapters.json / adapter-state.json
-    savedDshHome = process.env.DSH_HOME;
+    if (savedDshHome === undefined) savedDshHome = process.env.DSH_HOME;
     process.env.DSH_HOME = join(dir, "dshhome");
     mkdirSync(process.env.DSH_HOME!, { recursive: true });
 
@@ -1400,11 +1400,11 @@ describe("#534：通知类型注入（可选 notifier 探测 + 动态 kind 注�
     };
   }
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 落盘隔离（#218 零污染纪律）：DSH_HOME 指向临时目录，不碰真实环境与仓库
     const dir = mkdtempSync(join(tmpdir(), "dou-kind-534-"));
     const historyDir = join(dir, "history");
-    savedDshHome = process.env.DSH_HOME;
+    if (savedDshHome === undefined) savedDshHome = process.env.DSH_HOME;
     process.env.DSH_HOME = join(dir, "dshhome");
     mkdirSync(process.env.DSH_HOME!, { recursive: true });
 

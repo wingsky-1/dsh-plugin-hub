@@ -1,7 +1,7 @@
 /** dsh-provider-usage — unit: 目录恢复、prune 与校正。 */
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import { TREND_ROW_VERSION } from "../../../src/server/shared/interface.ts";
@@ -185,7 +185,7 @@ describe("复核 M1(a)：混存分片重启重建后 dirDays 恢复（dir 行真
   };
   let pendingRows: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // M1(a)：复核 M1 修复——混存分片（agg+dir）重启重建后内存 dirDays 恢复：
     // rebuildFromDisk 走 readAggDayShard 真读回 dir 行（经 rebuild dir 分支进
     // dirDays，该分支由死分支变可达）；dir 行不进 cells/pending（防双计语义不变）。
@@ -293,7 +293,7 @@ describe("复核 M1(b)：自愈压实 dir 行 + pruneDays 联动删除 dirDays",
   let dirRowsForDay: TrendDirRow[];
   let healedCells: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     ({ healedDirRows, healDirDayCell, dirRowsForDay, healedCells } = await loadRecoveryFixture());
   }, 60_000);
 
@@ -357,7 +357,7 @@ describe("复核 M1(b)：自愈压实 dir 行 + pruneDays 联动删除 dirDays",
     let dirDaysHasDay1: boolean;
     let keptDirInput: number | null | undefined;
 
-    beforeAll(() => {
+    beforeEach(() => {
       ({ prunedDays, daysHasDay1, dirDaysHasDay1, keptDirInput } = loadPruneFixture());
     });
 
@@ -384,7 +384,7 @@ describe("复核 P1-1(a)：常驻运行期跨天（压实后 Day0 目录面保�
   let stackedDay0: TrendStackPoint | undefined;
   let stackedTodayParts: TrendStackPart[] | undefined;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 复核 P1-1(a)：常驻运行期跨天——Day0 写入并压实（flushInner 日切）→ 不重启
     // 继续 Day1 apply → byDir 面（dirStacked）Day0 柱非 null 且数值正确。
     // 修复前：dropPending 联动删除过去日 dirDays，dirRows 纯内存无分片回读 →
@@ -465,7 +465,7 @@ describe("复核 P1-1(b)：重启恢复后同日继续 apply（dirRows 当日 = 
   let dirRows: TrendDirRow[];
   let stackedTotal: number | null;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 复核 P1-1(b)：重启恢复后同日继续 apply——dirRows()/dirStacked 当日数值 =
     // 真实值（重启前 10 + 重启后 7 = 17，非 2× 非丢数）。
     // 修复前：重启后当日重建明细行（persisted=true）与 dirDays（apply 事实）并存
@@ -528,7 +528,7 @@ describe("复核 P1-1(c)：correct 校正双面同步（dirDays 不漂移）", (
   let cellPair: { input: number | null; output: number | null };
   let dirDayCell: TrendCell | undefined;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 复核 P1-1(c)：correct 校正双面同步——dirDays 随 retokenCell 修正，目录查询
     // 面与 cells/落盘明细一致（旧实现只修 cells、靠折算侧取 pending 新值掩盖漂移，
     // 单源化后不同步即固化错值）。

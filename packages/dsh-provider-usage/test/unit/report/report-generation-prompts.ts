@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_DAILY_PROMPT,
   DEFAULT_WEEKLY_PROMPT,
@@ -184,7 +184,7 @@ describe("#532 per-period 提示词：V3 无目录观察模板自动升级（复
 
 describe("#532 per-period 提示词：V3 落盘 round-trip（绕过写侧归一化直读磁盘形态）", () => {
   let loaded: ReportConfig;
-  beforeAll(async () => {
+  beforeEach(async () => {
     const v3Root = mkdtempSync(join(tmpdir(), "dou-report-v3-migrate-"));
     const reportsDir = join(v3Root, "reports");
     mkdirSync(reportsDir, { recursive: true });

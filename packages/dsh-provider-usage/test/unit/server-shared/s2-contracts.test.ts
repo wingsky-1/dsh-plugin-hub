@@ -14,7 +14,7 @@
  */
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   makeLayerErrorSurface,
   makeNoopLayerErrorSurface,
@@ -189,7 +189,7 @@ describe("sumToken null 语义", () => {
   let nullPlusNumber: number | null;
   let nullPlusNull: number | null;
 
-  beforeAll(() => {
+  beforeEach(() => {
     nullPlusNumber = sumToken(null, 5);
     nullPlusNull = sumToken(null, null);
   });

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { TrendCallRecord, TrendCounterRecord } from "../../../src/server/collect/interface.ts";
 import {
   HEADER,
@@ -17,7 +17,7 @@ describe("collector：turn/end 与计数", () => {
     let counters: TrendCounterRecord[];
     let callCount: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -52,7 +52,7 @@ describe("collector：turn/end 与计数", () => {
     let calls: TrendCallRecord[];
     let turnCounters: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -84,7 +84,7 @@ describe("collector：TTL 与销毁", () => {
   describe("会话状态未到龄：序数记忆保留 → retry 连续", () => {
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       let nowMs = T0;
       const { emitted, send } = makeCollector(() => nowMs);
       const s = { id: "s1" };
@@ -109,7 +109,7 @@ describe("collector：TTL 与销毁", () => {
     let afterSecond: number;
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       let nowMs = T0;
       const { emitted, send } = makeCollector(() => nowMs);
       const s1 = { id: "s1" };
@@ -147,7 +147,7 @@ describe("collector：TTL 与销毁", () => {
   describe("非法 payload 防御", () => {
     let callCount: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -170,7 +170,7 @@ describe("collector：TTL 与销毁", () => {
 describe("collector：非结算事件走 default 忽略", () => {
   let lens: number[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     const s = { id: "s-default" };
     const snap: number[] = [];
@@ -261,7 +261,7 @@ describe("collector：fork 口径——仅计 live 新增", () => {
     stream: [],
   });
 
-  beforeAll(() => {
+  beforeEach(() => {
     const { emitted, send } = makeCollector();
     // 父会话 live 结算（turn=1 step=1）：计入
     const p = { id: "s-fork-parent" };

@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { TrendStore } from "../../../src/server/aggregate/interface.ts";
 import type { TrendAggRow, TrendHourRow } from "../../../src/server/collect/interface.ts";
 import {
@@ -38,7 +38,7 @@ describe("store：明细/聚合分片读写与 prune", () => {
   let removed: number;
   let oldAggFileExists: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = createStoreRoot("dou-trend-store-");
     const store = new TrendStore({ root });
     const rows: Array<TrendDetailRow | TrendCounterRow> = [
@@ -145,7 +145,7 @@ describe("store：明细/聚合分片读写与 prune", () => {
 describe("store：坏行跳过", () => {
   let rows: Array<TrendAggRow | TrendDirRow | TrendHourRow>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = createStoreRoot("dou-trend-badline-");
     const store = new TrendStore({ root, warn: () => {} });
     mkdirSync(join(root, "agg"), { recursive: true });
@@ -173,7 +173,7 @@ describe("评审修复 P2-4：分片行校验补强（坏行拒收 + 逐行告�
   let aggShardLength: number;
   let warnsLength: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // P2-4：token 字符串 "x" / model 数字 / day 非零填充格式（"2026-9-4"）→
     // isValidShardRow 拒收、readDetailShard/readAggShard 跳过并逐行告警
     //（防垃圾值进 sumToken 拼接、垃圾日键进内存桶）。

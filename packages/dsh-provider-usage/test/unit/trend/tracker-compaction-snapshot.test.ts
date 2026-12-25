@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { dayKey } from "../../../src/shared/interface.ts";
 import { TrendTracker } from "../../../src/server/aggregate/interface.ts";
 import type { PendingEntry } from "../../../src/server/aggregate/aggregator.ts";
@@ -39,7 +39,7 @@ describe("tracker：日切压实与重启不双算（含迟到旧日行合并）
   let restartInput: number | null;
   let restartTurns: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 日切压实：跨天后旧日压实为聚合分片、明细分片删除、重启不双算
     const root = createTrackerRoot("dou-trend-rollup-");
     let nowMs = T0; // 09-04
@@ -160,7 +160,7 @@ describe("#654 单元级：rollupSnapshot 折算与消费严格同源", () => {
   let pendingAfterSecondConsume: number;
   let pendingAfterNoopConsume: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 单元级：rollupSnapshot 的 consumed 与折算行严格同源；consume 只删快照内 entry。
     const agg = new TrendAggregator();
     const past = T0 - 24 * HOUR;
@@ -237,7 +237,7 @@ describe("#654 集成级：压实 await 窗口内到达的过去日行不被连�
   let aggRowValues: { calls: number; input: number | null; output: number | null };
   let pendingAfterSecondFlush: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 集成级（#654 竞态）：压实 await 窗口内到达的过去日行不得被连带消费。
     // 用 gate 卡住 readAggDayShard 的返回，把「迟到行」精确插入 await 窗口内。
     // #771：窗口开启改由被测代码自己兑现（markEntered 在 readAggDayShard 的 promise
@@ -335,7 +335,7 @@ describe("#654 同域：deleteDetailShard 失败不得导致下一轮磁盘双�
   let pendingAfterFailedDelete: number;
   let aggRowsAfterSecondFlush: Array<{ calls: number; input: number | null }>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // #654 同域：deleteDetailShard 失败不得导致下一轮磁盘双算。
     // 消费提前到删除之前——聚合事实落盘即消费，残留明细分片留待重启的「聚合权威」自愈。
     const root = createTrackerRoot("dou-trend-654-del-");

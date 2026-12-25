@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { TrendAggregator } from "../../../src/server/aggregate/interface.ts";
 import { TREND_DONE_MAX, type TrendCallRecord } from "../../../src/server/collect/interface.ts";
 import {
@@ -18,7 +18,7 @@ describe("collector：attempt 口径（Q1/Q2）", () => {
   describe("Q1：attempt 的 usage 只在 stream 里（无顶层 usage 字段）", () => {
     let calls: TrendCallRecord[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -51,7 +51,7 @@ describe("collector：attempt 口径（Q1/Q2）", () => {
   describe("Q2：无 usage 的 attempt 不入账（packed run 形态也不承载 usage）", () => {
     let callCount: number;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const { emitted, send } = makeCollector();
       const s = { id: "s1" };
       send(s, ev("request/header", HEADER(), T0, 1));
@@ -83,7 +83,7 @@ describe("0.1.5 迁移：校正路径退役（同键两次结算 = 两次尝试�
   let cellCalls: number;
   let cellInput: number | null;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // message 结算 + 同键后续结算 = 两次尝试（token 不互相覆盖）
     const { emitted, send } = makeCollector();
     const agg = new TrendAggregator();
@@ -127,7 +127,7 @@ describe("0.1.5 迁移：校正路径退役（同键两次结算 = 两次尝试�
 describe("done 记忆语义：结算序数跨 header 与 TTL 连续", () => {
   let calls: TrendCallRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 序数记忆跨 header 与宽松 TTL 保持连续：三次同键结算 → retry 1/2/3
     let nowMs = T0;
     const { emitted, send } = makeCollector(() => nowMs);
@@ -160,7 +160,7 @@ describe("done 记忆语义：超 TREND_DONE_MAX 按插入序淘汰最旧键", (
   let evictedRetry: number;
   let notEvictedRetry: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // done 超 TREND_DONE_MAX 按插入序淘汰最旧键（长命会话防无界增长）。
     // 序数语义下的可观测行为：被淘汰键的后续结算 retry 从 1 重启，未淘汰键继续递增。
     doneMax = TREND_DONE_MAX;
@@ -211,7 +211,7 @@ describe("#655：同键多次尝试陆续结算（token 各自入账）", () => 
   let calls: TrendCallRecord[];
   let correctCount: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 真实数据形态：同一 (session,turn,step) 的多次尝试陆续结算，token 各自入账
     let nowT = new Date(2026, 8, 8, 4, 22, 7).getTime();
     const { emitted, send } = makeCollector(() => nowT);
@@ -263,7 +263,7 @@ describe("#655：同键多次尝试陆续结算（token 各自入账）", () => 
 describe("#655：同键结算中途新 header 仍按结算序数递增", () => {
   let calls: TrendCallRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 同键结算中途出现新 header：仍按结算序数递增（header 只影响归属，不影响序数）
     let nowT = T0;
     const { emitted, send } = makeCollector(() => nowT);

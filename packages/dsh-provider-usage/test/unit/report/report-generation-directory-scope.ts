@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CHUNKS,
   T0,
@@ -103,7 +103,7 @@ describe("#633 分片 b B4：目录范围持久化 round-trip 与存量配置兼
   let reloadedDirs: string[];
   let reloadedIntact: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const rootDir = mkdtempSync(join(tmpdir(), "dou-report-b4-"));
     const saved = normalizeReportConfig({
       directories: ["proj", "repo"],
@@ -140,7 +140,7 @@ describe("#633 分片 b B4：口径影响（reportCfg.directories 非空 → 快
   let scopedDirs: string[];
   let scopedInput: number | null;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-report-b4-scope-"));
     const nowMs = T0;
     const tracker = await TrendTracker.start({
