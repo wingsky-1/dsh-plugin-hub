@@ -221,7 +221,7 @@ session touch (existing behavior).
 - **Discovery rules**: from the active directory, walk up to the nearest `.git` (directory
   or a worktree's `.git` **file**) / `.dsh` / `.mcp.json` marker; the nearest hit wins, and
   a markerless active directory is its own root. The search keeps the existing 16-level cap,
-  and the DSH global home's `.dsh` never counts as a project marker.
+  and the DSH global home's `.dsh` never counts as a project marker (both the active `DSH_HOME` and the default `~/.dsh` are excluded, so an isolated run or custom `DSH_HOME` never treats the real `~/.dsh` as a project marker and reads global config into project-level MCP).
 - **Path normalization**: the same project reached through a symlink is normalized to its
   real path, so the connection pool never splits on path spelling.
 - **Fail closed**: when the active directory is missing / blank / relative / inaccessible /
