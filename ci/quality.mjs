@@ -24,6 +24,8 @@ const KNOWN_MUTANT_STATUSES = new Map([
   ["survived", "survived"],
   ["nocoverage", "noCoverage"],
 ]);
+// Known Stryker statuses excluded from its covered mutation score (like ignored mutants).
+const INVALID_MUTANT_STATUSES = new Set(["runtimeerror", "compileerror"]);
 const ISSUE_TITLE = "chore(quality): 质量棘轮未达标";
 
 class CliError extends Error {
@@ -224,6 +226,7 @@ function isExcludedMutationIgnored(mutant) {
 function tallyMutant(counts, mutant, context) {
   const status = typeof mutant?.status === "string" ? mutant.status.toLowerCase() : "";
   if (status === "ignored" && isExcludedMutationIgnored(mutant)) return;
+  if (INVALID_MUTANT_STATUSES.has(status)) return;
   const key = KNOWN_MUTANT_STATUSES.get(status);
   if (key === undefined) {
     throw new Error(
@@ -242,35 +245,26 @@ function reportFileEntries(report, shardId, root) {
   );
 }
 
-function validateReportMutants(files, shardId) {
+function verifyReportFiles(files, shard, root, counts) {
+  const expected = new Set((shard.mutateFiles ?? []).map((rel) => repoRelativePath(root, rel)));
   for (const [rel, file] of files) {
-    if (!Array.isArray(file?.mutants)) {
-      throw new Error(`shard ${shardId}: mutation report file ${rel} has no mutants`);
+    if (!expected.has(rel)) {
+      throw new Error(`shard ${shard.id}: mutation report includes unexpected file ${rel}`);
     }
-  }
-}
-
-function verifyShardCoverage(files, shard, root, counts) {
-  for (const rel of shard.mutateFiles ?? []) {
-    const expected = repoRelativePath(root, rel);
-    const file = files.get(expected);
-    if (file === undefined) {
-      throw new Error(`shard ${shard.id}: mutation report missing file ${rel}`);
+    if (!Array.isArray(file?.mutants)) {
+      throw new Error(`shard ${shard.id}: mutation report file ${rel} has no mutants`);
     }
     if (file.mutants.length === 0) {
       throw new Error(`shard ${shard.id}: mutation report file ${rel} has no mutants`);
     }
-  }
-  for (const [rel, file] of files) {
     for (const mutant of file.mutants) tallyMutant(counts, mutant, `shard ${shard.id}: ${rel}`);
   }
 }
 
 function tallyMutationReport(report, shard, root) {
   const files = reportFileEntries(report, shard.id, root);
-  validateReportMutants(files, shard.id);
   const counts = emptyMutationCounts();
-  verifyShardCoverage(files, shard, root, counts);
+  verifyReportFiles(files, shard, root, counts);
   return counts;
 }
 
@@ -282,9 +276,11 @@ function mutationScore(counts) {
 /**
  * Tally Stryker JSON reports into per-unit mutation scores.
  *
- * Report file keys are normalized to repo-relative POSIX paths; every shard
- * mutate file must be present with at least one mutant, and unknown mutant
- * statuses are faults instead of silently ignored counts.
+ * Report file keys are normalized to repo-relative POSIX paths. Source files
+ * without mutable syntax (types, pure re-exports) are legitimately omitted by
+ * Stryker and contribute zero mutants; report entries outside the shard are
+ * faults, as are unknown mutant statuses. Ignored excluded mutations and known
+ * Stryker invalid-status mutants are excluded from the covered mutation score.
  */
 export function scoreMutationReports(reportByPath, shards, root = process.cwd()) {
   const totals = new Map();
@@ -362,7 +358,9 @@ export function evaluateQuality(policy, coverage, mutation) {
  * Build the Stryker configuration object for one shard.
  *
  * Deliberately omits incremental cache keys and thresholds: measurements are
- * always full runs and floors are enforced by evaluateQuality.
+ * always full runs and floors are enforced by evaluateQuality. Related mode
+ * narrows each mutant run to tests that import the mutated source; running
+ * the whole package suite for static mutants exceeds the shard timeout.
  */
 export function buildStrykerConfig(shard, policy, jsonReportPath, vitestConfigPath) {
   const excludePatterns = mutationExcludePatterns(policy);
@@ -378,7 +376,7 @@ export function buildStrykerConfig(shard, policy, jsonReportPath, vitestConfigPa
     coverageAnalysis: "perTest",
     tempDirName: ".stryker-tmp",
     cleanTempDir: true,
-    vitest: { related: false, configFile: vitestConfigPath },
+    vitest: { related: true, configFile: vitestConfigPath },
     jsonReporter: { fileName: jsonReportPath },
   };
 }

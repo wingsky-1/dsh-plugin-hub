@@ -287,29 +287,46 @@ test("scoreMutationReports normalizes absolute and backslash report file keys", 
   assert.equal(scores["dsh-notifier"].survived, 1);
 });
 
-test("scoreMutationReports throws when a shard mutate file is missing or empty", () => {
+test("scoreMutationReports accepts zero-mutant source files omitted by Stryker", () => {
   const shard = {
     id: "dsh-notifier-core",
     unit: "dsh-notifier",
-    mutateFiles: ["a.ts", "b.ts"],
+    mutateFiles: ["a.ts", "types.ts"],
   };
   const onlyA = { files: { "a.ts": { mutants: [{ status: "Killed" }] } } };
-  assert.throws(() => scoreMutationReports({ [shard.id]: onlyA }, [shard]), /missing file b\.ts/);
-  const partial = {
+  assert.equal(scoreMutationReports({ [shard.id]: onlyA }, [shard])["dsh-notifier"].score, 100);
+  const empty = { files: {} };
+  assert.deepEqual(scoreMutationReports({ [shard.id]: empty }, [shard])["dsh-notifier"], {
+    score: 0,
+    killed: 0,
+    timeout: 0,
+    survived: 0,
+    noCoverage: 0,
+  });
+});
+
+test("scoreMutationReports faults on unexpected report files or empty mutant lists", () => {
+  const shard = { id: "dsh-notifier-core", unit: "dsh-notifier", mutateFiles: ["a.ts"] };
+  const unexpected = {
     files: {
       "a.ts": { mutants: [{ status: "Killed" }] },
-      "b.ts": { mutants: [] },
+      "b.ts": { mutants: [{ status: "Killed" }] },
     },
   };
   assert.throws(
-    () => scoreMutationReports({ [shard.id]: partial }, [shard]),
-    /b\.ts has no mutants/,
+    () => scoreMutationReports({ [shard.id]: unexpected }, [shard]),
+    /unexpected file b\.ts/,
+  );
+  const emptyList = { files: { "a.ts": { mutants: [] } } };
+  assert.throws(
+    () => scoreMutationReports({ [shard.id]: emptyList }, [shard]),
+    /a\.ts has no mutants/,
   );
 });
 
 test("scoreMutationReports faults on unexpected mutant statuses", () => {
   const shard = { id: "dsh-notifier-core", unit: "dsh-notifier", mutateFiles: ["a.ts"] };
-  for (const status of ["CompileError", "RuntimeError", "Pending", undefined]) {
+  for (const status of ["Pending", "Unknown", undefined]) {
     const report = { files: { "a.ts": { mutants: [{ status }] } } };
     assert.throws(
       () => scoreMutationReports({ [shard.id]: report }, [shard]),
@@ -327,6 +344,24 @@ test("scoreMutationReports faults on unexpected mutant statuses", () => {
       String(statusReason),
     );
   }
+});
+
+test("scoreMutationReports excludes known Stryker invalid-status mutants", () => {
+  const shard = { id: "dsh-notifier-core", unit: "dsh-notifier", mutateFiles: ["a.ts"] };
+  const report = {
+    files: {
+      "a.ts": {
+        mutants: [{ status: "Killed" }, { status: "RuntimeError" }, { status: "CompileError" }],
+      },
+    },
+  };
+  assert.deepEqual(scoreMutationReports({ [shard.id]: report }, [shard])["dsh-notifier"], {
+    score: 100,
+    killed: 1,
+    timeout: 0,
+    survived: 0,
+    noCoverage: 0,
+  });
 });
 
 test("scoreMutationReports throws when a shard report is missing", () => {
@@ -412,7 +447,7 @@ test("buildStrykerConfig emits required fields and no incremental or thresholds"
   assert.equal(config.tempDirName, ".stryker-tmp");
   assert.equal(config.cleanTempDir, true);
   assert.deepEqual(config.vitest, {
-    related: false,
+    related: true,
     configFile: "coverage/stryker/dsh-notifier-field.vitest.config.ts",
   });
   assert.deepEqual(config.jsonReporter, {
@@ -573,23 +608,21 @@ test("CLI report writes report/status and maps floors and faults to exit codes",
       missingStatus.problems.some((problem) => problem.includes("missing mutation report")),
     );
 
-    const partialMutationDir = writeMutationReports(dir, shards, () => [{ status: "Killed" }]);
+    const badMutationDir = writeMutationReports(dir, shards, () => [{ status: "Killed" }]);
     const targetShard = shards[0];
-    const partialFiles = {};
-    for (const file of targetShard.mutateFiles.slice(1)) {
-      partialFiles[file] = { mutants: [{ status: "Killed" }] };
-    }
     writeFileSync(
-      path.join(partialMutationDir, `${targetShard.id}.json`),
-      JSON.stringify({ files: partialFiles }),
+      path.join(badMutationDir, `${targetShard.id}.json`),
+      JSON.stringify({
+        files: { "not-in-shard.ts": { mutants: [{ status: "Killed" }] } },
+      }),
       "utf8",
     );
-    const partial = runReport("success", partialMutationDir);
-    assert.equal(partial.status, 2);
-    const partialStatus = JSON.parse(readFileSync(statusFile, "utf8"));
+    const badReport = runReport("success", badMutationDir);
+    assert.equal(badReport.status, 2);
+    const badStatus = JSON.parse(readFileSync(statusFile, "utf8"));
     assert.ok(
-      partialStatus.problems.some((problem) => problem.includes("missing file")),
-      JSON.stringify(partialStatus.problems),
+      badStatus.problems.some((problem) => problem.includes("unexpected file")),
+      JSON.stringify(badStatus.problems),
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
