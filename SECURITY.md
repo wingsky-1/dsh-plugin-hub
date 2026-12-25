@@ -6,9 +6,9 @@
 
 ## 支持的版本（Supported Versions）
 
-> 本文件描述 `0.2.13` 的 rc.5 基线；npm 已发布的 `0.2.12` 锚定 rc.3 基线，`0.2.11` 锚定 rc.1 基线，`0.2.10` 属于旧 rc.2 基线。源码版本号为 `0.2.13`，实际发布状态以 registry 与维护者 tag 为准。
+> 本文件描述 `0.2.14` 的 rc.5 基线；npm 已发布的 `0.2.13` 锚定旧 `0.2.2-rc.5` 基线，`0.2.12` 锚定旧 rc.3 基线，`0.2.11` 锚定旧 rc.1 基线，`0.2.10` 属于旧 rc.2 基线。源码版本号为 `0.2.14`，实际发布状态以 registry 与维护者 tag 为准。
 
-本插件集 `0.2.13` 面向 DeepSeek Harness `0.2.2-rc.5`（Cordis `4.1.0`）。适配基线的权威版本事实源是
+本插件集 `0.2.14` 面向 DeepSeek Harness `0.3.0-rc.5`（Cordis `4.2.1`）。适配基线的权威版本事实源是
 `pnpm-workspace.yaml` 的 catalog；各包 peerDependencies 是由维护流程生成的精确版本投影；
 catalog 更新前，不承诺 alpha、旧 runtime 或其他 DSH 版本的兼容与安全修复。
 
@@ -43,13 +43,15 @@ HTTP(S) 根地址，不授予请求信任；`--trusted-host` 只扩展接受的 
 证书 SAN 必须覆盖实际访问 authority。TLS 不提供调用者认证，不会自动管理本地 CA、
 证书续期、ACME 或替客户端分发信任材料。
 
-插件原始 HTTP API 保留 loopback 快路径；非回环短请求只有在官方
-`ctx.connection.requestRejection(req)` 返回 `undefined` 时才可准入。该官方验证面覆盖
-Host/Origin、跨站、cookie 与 API peer；缺失、抛错或返回 401/403 均须 fail-closed。
+插件原始 HTTP API 保留 loopback 快路径；非回环短请求实时读取 `ctx.connection`：
+0.2 兼容路径优先 `requestRejection(req)`，DSH 0.3 使用 `admit(req)`，只有返回 `undefined`
+或有效 `PeerScope` 时才可准入。该官方验证面覆盖 Host/Origin、跨站、cookie 与 API peer；
+缺失、抛错、401/403/503 或伪 Peer 均须 fail-closed。宿主插件 inject 声明
+`connection.authentication`，满足 Cordis 4.2 调用 `connection.admit` 时子服务访问的注入前提。
 非回环 SSE 等长流还必须经 `ctx.connection.admit` 保留 admitted `PeerScope`，并将关闭
-绑定到 Peer 生命周期；释放后必须停止广播、从连接表移除并关闭响应。逐插件安全适配与
-隔离验证仍在进行，不能把当前设计当成已完成兼容承诺。不得把 LAN 地址、TLS 成功或可
-伪造的 forwarded-address 头当作认证信号，也不得删除既有 401/403/405 反例。
+绑定到 Peer 生命周期；释放后必须停止广播、从连接表移除并关闭响应。真实 LAN 部署仍须
+按插件逐项验收，不能把当前设计或 TLS 成功当成已完成兼容承诺。不得把 LAN 地址、TLS 成功
+或可伪造的 forwarded-address 头当作认证信号，也不得删除既有 401/403/405 反例。
 
 本仓不承诺“卸载 `dsh-lan-proxy` 后所有插件在 native LAN 下均可用”。部署者必须按插件
 分别验证 HTTP API、SSE/WebSocket、Host/Origin、token/cookie 与无凭据、错 Host、跨站、

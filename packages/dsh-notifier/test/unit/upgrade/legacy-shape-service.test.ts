@@ -209,7 +209,7 @@ function registerLegacyConfigMigrations() {
 
 registerLegacyConfigMigrations();
 
-describe("升级链版本锁步与 0.2.13 刻度", () => {
+describe("升级链版本锁步与 0.2.14 刻度", () => {
   it("步骤表最高目标与包版本锁步：漏加版本刻度即红", () => {
     expect(newestTargetVersion(STEPS)).toBe(pluginVersion(import.meta.dirname));
   });
@@ -236,19 +236,41 @@ describe("升级链版本锁步与 0.2.13 刻度", () => {
    *
    * 判据：种子 0.2.12 → 跑链 → 刻度到 0.2.13，且存量数据正文逐字不变、重复启动可重入。
    */
-  it("0.2.12 → 0.2.13 只推进刻度并可重复启动（判据：存储正文逐字不变，漏步或误写必须红）", async () => {
+  it("0.2.12 历史刻度跨链推进到最新并可重复启动（判据：存储正文逐字不变）", async () => {
     const storedData = '{"notifyAsk":false,"channels":[],"release":"0.2.12"}\n';
     seedStoredVersion("0.2.12");
     mkdirSync(dirname(notifierFile(CONFIG_FILE_NAME)), { recursive: true });
     writeFileSync(notifierFile(CONFIG_FILE_NAME), storedData, "utf8");
 
     await assemble();
-    expect(storedVersionOnDisk()).toBe("0.2.13");
+    expect(storedVersionOnDisk()).toBe(newestTarget());
     expect(readFileSync(notifierFile(CONFIG_FILE_NAME), "utf8")).toBe(storedData);
 
     releaseUpgrade();
     await assemble();
-    expect(storedVersionOnDisk()).toBe("0.2.13");
+    expect(storedVersionOnDisk()).toBe(newestTarget());
+    expect(readFileSync(notifierFile(CONFIG_FILE_NAME), "utf8")).toBe(storedData);
+  });
+
+  /**
+   * 空步登记：0.2.13 → 0.2.14 没有数据形态变化，但必须占一步刻度——0.3 LAN admission 修复不能让
+   * 存量安装的存储刻度停在 0.2.13。
+   *
+   * 判据：种子 0.2.13 → 跑链 → 刻度到 0.2.14，且存量数据正文逐字不变、重复启动可重入。
+   */
+  it("0.2.13 → 0.2.14 只推进刻度并可重复启动（判据：存储正文逐字不变，漏步或误写必须红）", async () => {
+    const storedData = '{"notifyAsk":false,"channels":[],"release":"0.2.13"}\n';
+    seedStoredVersion("0.2.13");
+    mkdirSync(dirname(notifierFile(CONFIG_FILE_NAME)), { recursive: true });
+    writeFileSync(notifierFile(CONFIG_FILE_NAME), storedData, "utf8");
+
+    await assemble();
+    expect(storedVersionOnDisk()).toBe("0.2.14");
+    expect(readFileSync(notifierFile(CONFIG_FILE_NAME), "utf8")).toBe(storedData);
+
+    releaseUpgrade();
+    await assemble();
+    expect(storedVersionOnDisk()).toBe("0.2.14");
     expect(readFileSync(notifierFile(CONFIG_FILE_NAME), "utf8")).toBe(storedData);
   });
 });
