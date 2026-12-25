@@ -92,7 +92,7 @@ const GLOBAL_LISTEN = { global: true } as const;
 
 /**
  * 对外名字的声明合并。必须写在包入口：`declare module` 是全局增强，入口声明面不可达时
- * `lib/index.d.ts` 里就没有它（`pack:check` 的「声明合并可达性」判据盯这条）；键引用 sdk 域的
+ * `lib/index.d.ts` 里就没有它（包测试/评审需检查声明合并可达性）；键引用 sdk 域的
  * 常量，服务名只留一个物理定义——抄一份字面量同样能编译，改名漏改时只会在运行时的另一头暴露。
  */
 declare module "@deepseek-ai/cordis" {

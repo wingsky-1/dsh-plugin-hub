@@ -2,7 +2,7 @@
  * dsh-provider-usage — server/ui-routes 域依赖声明（#768 D12 注入面）。
  *
  * 本文件是纯类型面（import type 零运行时）：转译后无可杀止变异体，
- * 变异面按 type-only 口径排除（routes 段 excludes 已含 server 各域 deps.ts）；
+ * 变异面按 type-only 口径排除（ci/policy.json 的 mutation exclude 已含 server 各域 deps.ts）；
  * 窄面形状（运行时零出口 + 可装配性）由
  * test/integration/ui-routes/composition-root.test.ts 锁定。
  *
@@ -25,7 +25,7 @@
  * - server/collect 的 TREND_DIR_MAX 经 server/collect/interface.ts 以值复用
  *   （目录范围口径与数据层同源；标识符常量在值层存在、类型表达不了它，
  *   故走门面复用而非注入，与 server/config|server/collect 边同形，
- *   边 server/ui-routes|server/collect，见 gate-exemptions 长期条目）；
+ *   边 server/ui-routes|server/collect）；
  * - server/shared 的 LayerErrorSurface 经 server/shared/interface.ts 以 type
  *   复用（health per-layer 段数据源；实例由组合根构造、经参数传递）；
  * - shared 的 guardLoopbackMethod/readJsonBodyOutcome/writeJson 经

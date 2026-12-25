@@ -8,7 +8,7 @@
  *
  * 为什么连带删 tsconfig.tsbuildinfo（#1028 后续重构）：包构建改用 tsc -b 后 tsc 带增量状态。
  * 若只清 lib/ 而留下陈旧 tsbuildinfo，tsc 会判「已是最新」而**跳过 emit**——于是 lib/ 是空的、
- * 构建却 exit 0，产物缺失要到下游（esbuild 内联 / d.ts X1 / pack:check）才炸，失败信号离病因很远。
+ * 构建却 exit 0，产物缺失要到下游（esbuild 内联 / d.ts X1 / 包产物检查）才炸，失败信号离病因很远。
  * 清产物必须连同「产物是否已生成」的判据一起清，否则 clean 与增量两个机制互相抵消。
  */
 import { existsSync, rmSync } from "node:fs";

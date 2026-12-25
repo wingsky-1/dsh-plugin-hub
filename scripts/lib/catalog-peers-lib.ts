@@ -48,8 +48,35 @@ import { relative, sep, join } from "node:path";
 import { transformSync, type Loader } from "esbuild";
 import * as acorn from "acorn";
 import { AGGREGATE_NAME, loadManifest } from "./plugins-manifest-lib.ts";
-import { collectSrcFiles } from "./exemption-gate.ts";
 import { scanSource, skippedImportRisks, type SourceScan, type SourceToken } from "./ts-lex.ts";
+
+/** 扫描面文件过滤：.ts/.tsx/.mts/.mjs，排除 .d.ts/.d.mts 声明与 *.test.*。 */
+function isScannedSourceFile(name: string): boolean {
+  return /\.(ts|tsx|mts|mjs)$/.test(name) && !/\.d\.(ts|mts)$/.test(name) && !/\.test\./.test(name);
+}
+
+/** 收集扫描面内全部源文件的绝对路径（含未跟踪文件）；目录不存在时静默跳过。 */
+function collectSrcFiles(root: string, packageNames: string[]): string[] {
+  const hits: string[] = [];
+  for (const pkg of packageNames) {
+    const srcDir = join(root, "packages", pkg, "src");
+    const walk = (dir: string): void => {
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.isFile() && isScannedSourceFile(e.name)) hits.push(p);
+      }
+    };
+    walk(srcDir);
+  }
+  return hits;
+}
 
 const OFFICIAL_SCOPE = "@deepseek-ai/";
 const DEP_FIELDS = ["peerDependencies", "devDependencies", "dependencies"];
@@ -441,7 +468,7 @@ function fileOfficialRefs(
 /**
  * peer 反推判据：src 里引用了官方包却没登记为 peerDependencies 的成员即判红。
  *
- * 面 = 该包 src 下的 .ts/.tsx/.mts/.mjs（.d.ts 与 *.test.* 跳过，与 exemption-gate 的扫描面
+ * 面 = 该包 src 下的 .ts/.tsx/.mts/.mjs（.d.ts 与 *.test.* 跳过，与本文件扫描面
  * 同一形态）：peerDependencies 是**发布物运行面**的声明，test/** 走 devDependencies 解析，
  * 不在本判据的分母里。
  *

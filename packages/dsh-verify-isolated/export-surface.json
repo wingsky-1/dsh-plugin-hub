@@ -1,0 +1,15 @@
+{
+  "package": "dsh-verify-isolated",
+  "entries": {
+    ".": [
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "name",
+        "isType": false
+      }
+    ]
+  }
+}

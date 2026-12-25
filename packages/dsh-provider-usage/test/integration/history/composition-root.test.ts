@@ -41,7 +41,6 @@ const historyImpl = await import("../../../src/server/history/history.ts");
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
 const pkgDir = join(here, "..", "..", "..");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const applySrc = readFileSync(join(srcDir, "apply", "apply.ts"), "utf8");
 const applyFaceSrc = readFileSync(join(srcDir, "apply", "index.ts"), "utf8");
 const statsServiceSrc = readFileSync(
@@ -52,10 +51,6 @@ const pipelineV2Src = readFileSync(join(srcDir, "server", "pipeline", "v2.ts"), 
 const historyFaceSrc = readFileSync(join(srcDir, "server", "history", "interface.ts"), "utf8");
 const statsServiceTestSrc = readFileSync(
   join(pkgDir, "test", "unit", "pipeline", "stats-service.test.ts"),
-  "utf8",
-);
-const topologySrc = readFileSync(
-  join(repoRoot, "scripts", "data", "mutation-topology.json"),
   "utf8",
 );
 
@@ -107,11 +102,6 @@ describe("D5一 经 server/history 域门面装配", () => {
       .split(String.fromCharCode(10))
       .filter((l) => !l.trim().startsWith("*"));
     expect(hasExportStar(codeLines)).toBe(false);
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    expect(topologySrc.includes("src/domain1/history/history.ts")).toBe(false);
-    expect(topologySrc.includes("src/server/history/history.ts")).toBe(true);
   });
 });
 

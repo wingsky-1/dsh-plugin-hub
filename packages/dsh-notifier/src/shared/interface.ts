@@ -10,8 +10,8 @@
  *   - 值引 node:* → 客户端构建硬失败；
  *   - 值引 bare 第三方包 → **静默内联**进浏览器产物（无报错，最危险的一种）；
  *   - 跨目录相对引用会把别的代码拖进客户端产物。
- * 这条约束由 scripts/test/shared-leaf-imports.test.ts 机械守着（本包客户端走本门面，
- * 故在扫描面内）。反例见 packages/dsh-provider-usage/src/shared/interface.ts：那个包的
+ * 这条约束由评审与客户端构建把关（值引 node:* 构建失败、值引 bare 包静默内联）。
+ * 反例见 packages/dsh-provider-usage/src/shared/interface.ts：那个包的
  * 客户端**不走**门面，正因为它的转出目标里有 node:fs 这类宿主专属模块。
  */
 export { FOLLOW_SYSTEM_TONE, TONES } from "./tones.ts";

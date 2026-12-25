@@ -206,7 +206,7 @@ Host/Origin 或方法检查。该接缝仍须对 notifier 隔离实测；历史�
 
 包 test 脚本 run-vitest.mjs --min 64 是下限契约，不是本文宣称的实际数量。现有 test/unit、integration、client-unit、client-dom、e2e 覆盖域判据、组合/服务契约、纯逻辑、DOM 生命周期与 smoke；测试文件的存在不代表验证通过，实际执行范围与退出码应记录在对应 PR 中。
 
-结构门禁守跨域 interface/deps、值依赖环与变异拓扑；模块状态门禁不等于对象内部无状态。pack:check 守声明合并可达性，contract/export-surface-snapshot 守公开面，forbid-src-tests 守测试布局。新增文档链接的最终门禁按 [AGENTS.md](../../AGENTS.md) 执行 gate:pr；验证记录应区分本地门禁结果与 CI 状态，不以其中一项代替另一项。
+源码规则与包测试守跨域 interface/deps 与宿主端模块状态（`ci/checks/source-rules.mjs`）；导出面基线由 `ci/checks/export-surface.mjs` 守公开面，`ci/checks/package-artifacts.mjs` 守构建产物与声明目标，`no-src-tests` 守测试布局。新增文档链接的最终门禁按 [AGENTS.md](../../AGENTS.md) 执行 `pnpm check:pr`；验证记录应区分本地门禁结果与 CI 状态，不以其中一项代替另一项。
 
 待核：真实多标签租约竞态、刷新重放体验、跨进程 seq 回退、真实网络 SSE 半开、三平台音频与 HMR 资源收口。实现明确边界还包括 history.clear 竞争、Bark 排队无上限、status 未落盘尾窗。这些边界应在相关实现变更时同步复核。
 

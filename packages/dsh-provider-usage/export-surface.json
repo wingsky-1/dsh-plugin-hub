@@ -1,0 +1,181 @@
+{
+  "package": "dsh-provider-usage",
+  "entries": {
+    ".": [
+      {
+        "name": "AdapterErrorCode",
+        "isType": true
+      },
+      {
+        "name": "AdapterErrorInfo",
+        "isType": true
+      },
+      {
+        "name": "AdapterInfo",
+        "isType": true
+      },
+      {
+        "name": "AdapterRegistry",
+        "isType": true
+      },
+      {
+        "name": "AdapterSource",
+        "isType": true
+      },
+      {
+        "name": "AdapterUtils",
+        "isType": true
+      },
+      {
+        "name": "CapsuleInput",
+        "isType": true
+      },
+      {
+        "name": "DayRecord",
+        "isType": true
+      },
+      {
+        "name": "FetchContext",
+        "isType": true
+      },
+      {
+        "name": "HistoryEntry",
+        "isType": true
+      },
+      {
+        "name": "HotReloadableAdapter",
+        "isType": false
+      },
+      {
+        "name": "LastRunRecord",
+        "isType": true
+      },
+      {
+        "name": "NormalizedConfig",
+        "isType": true
+      },
+      {
+        "name": "PanelInput",
+        "isType": true
+      },
+      {
+        "name": "ProviderConfigInput",
+        "isType": true
+      },
+      {
+        "name": "ROUTES",
+        "isType": false
+      },
+      {
+        "name": "ReportConfig",
+        "isType": true
+      },
+      {
+        "name": "ReportConfigServiceOptions",
+        "isType": true
+      },
+      {
+        "name": "ReportLlmService",
+        "isType": true
+      },
+      {
+        "name": "ReportMeta",
+        "isType": true
+      },
+      {
+        "name": "ReportPeriod",
+        "isType": true
+      },
+      {
+        "name": "ReportPeriodConfig",
+        "isType": true
+      },
+      {
+        "name": "ReportPrompts",
+        "isType": true
+      },
+      {
+        "name": "ResolvedProviderConfig",
+        "isType": true
+      },
+      {
+        "name": "SamplePoint",
+        "isType": true
+      },
+      {
+        "name": "TrendAggRow",
+        "isType": true
+      },
+      {
+        "name": "TrendCounterRow",
+        "isType": true
+      },
+      {
+        "name": "TrendDetailRow",
+        "isType": true
+      },
+      {
+        "name": "TrendDirRow",
+        "isType": true
+      },
+      {
+        "name": "TrendGranularity",
+        "isType": true
+      },
+      {
+        "name": "TrendHourRow",
+        "isType": true
+      },
+      {
+        "name": "TrendMetric",
+        "isType": true
+      },
+      {
+        "name": "TrendStackPart",
+        "isType": true
+      },
+      {
+        "name": "TrendStackPoint",
+        "isType": true
+      },
+      {
+        "name": "TrendWindowSummary",
+        "isType": true
+      },
+      {
+        "name": "UiPlacementConfig",
+        "isType": true
+      },
+      {
+        "name": "UsageStatsAdapter",
+        "isType": true
+      },
+      {
+        "name": "UserAdapterRecord",
+        "isType": true
+      },
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "inject",
+        "isType": false
+      },
+      {
+        "name": "name",
+        "isType": false
+      }
+    ],
+    "./client": [
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "inject",
+        "isType": false
+      }
+    ]
+  }
+}

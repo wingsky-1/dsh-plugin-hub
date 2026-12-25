@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "protectedPaths": [".github/**", ".dsh/skills/**", "ci/**", "packages/*/export-surface.json"],
+  "quality": {
+    "global": {
+      "lintWarnings": 0,
+      "complexity": { "cyclomatic": 10, "cognitive": 15 }
+    },
+    "coverage": {
+      "include": [
+        "packages/*/src/**/*.{ts,tsx,mjs}",
+        "shared/*.ts",
+        "shared/client/*.ts",
+        "shared/client/**/*.{ts,tsx}"
+      ],
+      "exclude": [
+        "**/*.d.ts",
+        "**/*.d.mts",
+        "**/*.ps1",
+        "**/*.md",
+        "**/*.css",
+        "shared/**/*.js",
+        "shared/*.tsbuildinfo",
+        "shared/package.json"
+      ]
+    },
+    "mutation": {
+      "excludedMutations": ["StringLiteral", "ArrayLiteral", "ObjectLiteral", "TemplateLiteral"],
+      "exclude": [
+        "**/interface.ts",
+        "**/deps.ts",
+        "**/*.d.ts",
+        "**/*.d.mts",
+        "**/*.ps1",
+        "packages/dsh-provider-usage/src/server/adapters/*.mjs"
+      ]
+    },
+    "packages": {
+      "shared": {
+        "coverage": { "lines": 39, "branches": 41, "functions": 41, "statements": 39 },
+        "mutation": { "score": 0 }
+      },
+      "dsh-mcp-manager": {
+        "coverage": { "lines": 93, "branches": 85, "functions": 90, "statements": 92 },
+        "mutation": { "score": 74 }
+      },
+      "dsh-notifier": {
+        "coverage": { "lines": 81, "branches": 75, "functions": 75, "statements": 81 },
+        "mutation": { "score": 92 }
+      },
+      "dsh-provider-usage": {
+        "coverage": { "lines": 75, "branches": 67, "functions": 74, "statements": 73 },
+        "mutation": { "score": 71 }
+      },
+      "dsh-verify-isolated": {
+        "coverage": { "lines": 0, "branches": 0, "functions": 0, "statements": 0 },
+        "mutation": { "score": 0 }
+      }
+    }
+  }
+}

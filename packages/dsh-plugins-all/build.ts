@@ -1,13 +1,15 @@
-// @ts-nocheck
 // 聚合包构建：生成最小宿主入口 lib/index.js（聚合包本身无业务逻辑，
 // 职责 = dependencies 拉齐子包 + cordis.patch.yml 激活）。
 // lib/ 是构建产物，不入库（.gitignore），发布前由 prepare/build 生成。
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "lib");
+const pkgDir = dirname(fileURLToPath(import.meta.url));
+const root = join(pkgDir, "lib");
 mkdirSync(root, { recursive: true });
+// 复制仓库根 LICENSE 进包（与 bundle-host 同款发布物要求）
+cpSync(join(pkgDir, "..", "..", "LICENSE"), join(pkgDir, "LICENSE"));
 
 const content = `"use strict";
 /**

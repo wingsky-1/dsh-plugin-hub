@@ -28,11 +28,11 @@
 ```sh
 pnpm install
 pnpm --filter @wingsky-1/<插件> build && pnpm --filter @wingsky-1/<插件> test
-node scripts/gate/contract-check.ts && node scripts/gate/pack-check.ts
+pnpm check      # 工作树改动 → 受影响包与静态检查
+pnpm check:pr   # 开 PR 前以 origin/main 为基复现 CI 计划
 ```
 
-  这是**单包快跑**（可选最小集，比门禁矩阵更弱，仅本地冒烟）；仓库完整的门禁清单与「改动类型 → 追加门禁」对照表
-  以 [docs/GATE.md 归属矩阵](docs/GATE.md) 为单一事实源（AGENTS.md 门禁节只定决策），提交前请按其跑全。
+  单包命令是本地冒烟；完整说明（四个时刻、命令、退出码三态与质量报告）见 [docs/ci.md](docs/ci.md)。
 
 4. 推分支 → 开 PR（描述动机 + 改动 + 验证结果）
 5. CI 全绿后 review → squash merge

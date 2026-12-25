@@ -23,7 +23,7 @@
   ```text
   重构前：cicada.ts 210 行 / 循环复杂度 14 / 重复块 3
   重构后：cicada.ts 150 行 / 循环复杂度 7  / 重复块 0
-  门禁：`gate:pr` 全绿（退出码 0）
+  门禁：`check:pr` 全绿（退出码 0）
   ```
 
   上例同时体现「行为不变」：重构后同一断言集原样全绿。
@@ -32,8 +32,8 @@
 
 - **行为不得变化**：smoke 断言不许改语义；
 - **客户端改动保持干净模块契约**：build-client 契约校验必须仍过；
-- **门禁**：重构完成后本地 `pnpm gate:pr` 全绿（改构建链 / 发版面按归属层升级 `pnpm gate:full`；
-  完成定义见根 [AGENTS.md 门禁矩阵](../AGENTS.md)，与 coder 同一事实源）。
+- **门禁**：重构完成后本地 `pnpm check:pr` 全绿（改构建链 / 包结构 / 发版前升级 `pnpm check:all`；
+  完成定义见根 [AGENTS.md 门禁](../AGENTS.md)，与 coder 同一事实源）。
 
 ## 输出格式（Type）
 
@@ -42,8 +42,6 @@
 
 ## 额外说明（Extras）
 
-- **委派时机**：`coverage/crap-report.json` 标记的超阈热点自动触发
-  （oss-pipeline 收敛环中核对）；评审 / 复审发现复杂度热点时亦可人工委派。
-  无热点 / 小任务可跳过本角色。
-- CRAP 阈值当前为观察期记录模式，经 `scripts/data/gauntlet.config.json`
-  校准并启用 strict 后升级为硬性指标驱动（监控侧见 oss-report「数据采集」质量指标）。
+- **委派时机**：复杂度/维护性热点由 `pnpm lint`、评审 / 复审发现，或质量流程报告中的
+  指标触发（`ci/policy.json` 下限）；无热点 / 小任务可跳过本角色。
+- 质量指标口径以 `ci/policy.json` 与 `docs/ci.md` 为准；旧的 CRAP 观察期检查已退役。

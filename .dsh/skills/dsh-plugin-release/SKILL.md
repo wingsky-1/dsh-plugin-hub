@@ -16,20 +16,19 @@ description: >
 
 ## 0. 发版链路
 
-`.github/workflows/release.yml`：推 `vX.Y.Z` tag → ① 校验**全包**版本 == tag
-（`scripts/release/verify-version.ts`）→ ② 全量门禁 → ③ `pnpm publish` →
-④ 创建 GitHub Release（**优先引用 `docs/release-notes/vX.Y.Z.md`**，缺失则回退 GitHub 自动 notes）。
+`.github/workflows/release.yml`：推 `vX.Y.Z` tag → ① ref 守卫 → ② Quality 流程全量实测
+（`workflow_call`：全仓检查 + 覆盖率/变异对照 `ci/policy.json`）→ ③ 校验**全包**版本 == tag
+（`scripts/release/verify-version.ts`）→ ④ 构建、发布证据与 `pnpm publish` →
+⑤ 创建 GitHub Release（**优先引用 `docs/release-notes/vX.Y.Z.md`**，缺失则回退 GitHub 自动 notes）。
 
 因此 release notes 必须在打 tag 前入库；版本号由发版提交统一 bump，**不要**在日常 PR 里
 顺手改版本号绕过 tag 校验。
 
 ## 1. 发版步骤（维护者执行，agent 只做 1–3）
 
-1. 全量门禁绿：`pnpm gate:pr`（全仓口径）+ `pnpm aggregate:check && pnpm verify:npmlayout`（发版涉及全部包）。
-   > 旧写法 `pnpm build && pnpm test && pnpm contract && pnpm pack:check && pnpm typecheck` 自审计 P0-1 起已更弱
-   > （目录门面 / 导出面快照 / 跨包扇入三闸不再由 `pnpm contract` 执行）。
-   > 该清单属根 [AGENTS.md 门禁矩阵](../../../AGENTS.md) 的**收尾（发版）档**（全仓口径）；
-   > 完整收尾口径以该矩阵为准，本清单只作发版前逐项核对。
+1. 全量门禁绿：`pnpm check:all`；聚合 patch 一致：`pnpm aggregate:check`。
+   > 说明见根 [AGENTS.md 门禁](../../../AGENTS.md) 与 [docs/ci.md](../../../docs/ci.md)；
+   > tag 管线会再次调用 Quality 流程做发布前质量实测（不达标不发布）。
 2. bump 全部包版本到目标 `vX.Y.Z`（含 peer 与 catalog 的锁步检查）。
    同笔处理 upgrade 链（`packages/<pkg>/src/server/upgrade/` 存在的包才有）：
    - 每个包在步骤表（`impl/steps/index.ts`）追加一步 `{ fromVersion: "旧版", targetVersion: "新版" }`——

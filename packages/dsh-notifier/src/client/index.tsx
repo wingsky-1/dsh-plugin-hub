@@ -93,7 +93,7 @@ import type {
 // 两端共享面 src/shared/interface.ts：音色白名单、通知类型表、频道 id 归一化、webhook 预设
 // （模板 / 认证白名单）与理由 code 的事实源都在这里，客户端只消费，不再各写一份副本——跨端
 // 漂移的症状是「设置页选得到、宿主拒收」与「勾了频道却收不到」。该目录的模块必须零 import
-// （或同目录相对），判据见 scripts/test/shared-leaf-imports.test.ts。
+// （或同目录相对）；旧静态门禁已退役，约束由评审与构建检查把关。
 import {
   KIND_SEVERITY,
   channelIdOf,

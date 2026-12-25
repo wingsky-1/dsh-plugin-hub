@@ -3,7 +3,7 @@
  *
  * 白盒直连 src（经 server/report-routes 门面活装配 + 实现直引同一性）；落盘一律进
  * mkdtemp 隔离目录（产物零污染；路径禁令：本文件无家目录调用，走 dshHome 接缝检查由
- * gate:homedir 门禁覆盖）。离线：桩队列/配置服务/ctx 全内存，不起端口、不触 DSH_HOME、
+ * source-rules 的 no-direct-home 规则覆盖）。离线：桩队列/配置服务/ctx 全内存，不起端口、不触 DSH_HOME、
  * 不读真实凭据。
  * 四维度 + 一验收：
  * - D11一 经 server/report-routes 域门面装配：六 handler + create + 三白名单只经
@@ -38,7 +38,6 @@ import { registerReportRoutesFenceCases } from "./report-routes-composition-fenc
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const readText = (p: string): string => readFileSync(p, "utf8");
 const applySrc = readText(join(srcDir, "apply", "apply.ts"));
 const applyFaceSrc = readText(join(srcDir, "apply", "index.ts"));
@@ -48,10 +47,6 @@ const reportDepsSrc = readText(join(srcDir, "server", "report-routes", "deps.ts"
 const reportsSrc = readText(join(srcDir, "server", "report-routes", "reports.ts"));
 // host-seams R2 收敛后客户端字面量只留 client/shared/contract.ts 一份（core/report 改经具名表 import）。
 const clientContractSrc = readText(join(srcDir, "client", "shared", "contract.ts"));
-const topologySrc = readText(join(repoRoot, "scripts", "data", "mutation-topology.json"));
-const strykerRoutesSrc = readText(
-  join(repoRoot, "stryker.conf.d", "dsh-provider-usage-routes.json"),
-);
 
 registerReportRoutesWiringCases({
   applySrc,
@@ -59,8 +54,6 @@ registerReportRoutesWiringCases({
   reportFaceSrc,
   reportDepsSrc,
   reportsSrc,
-  topologySrc,
-  strykerRoutesSrc,
   srcDir,
 });
 

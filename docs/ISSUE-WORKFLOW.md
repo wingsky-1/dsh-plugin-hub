@@ -69,7 +69,7 @@
    为什么必须放在**开 PR 之前**而不是合并前：分支保护是 `strict: true`，落后主干时
    `mergeStateStatus` 会是 `BEHIND`，合并按钮被禁——最终仍要 rebase 一次，但那次 rebase
    会让**已经跑完的 CI 作废**。本仓 PR 上按命中切片强制跑变异（#742），命中全局面时是
-   数十个矩阵实例（段数见 `scripts/data/mutation-topology.json`，不复述数字），白跑一轮的代价远高于一次秒级 rebase。
+   数十个矩阵实例（段数由 `ci/quality.mjs` 实时派生，不复述数字），白跑一轮的代价远高于一次秒级 rebase。
    与下方第 8 条的冲突路径的关系：第 8 条是**已经落后/冲突**时的补救，本条是预防。
 7. **PR 关联 issue**（二选一，推荐前者）：
    - PR 正文写 `Fixes #<编号>` —— merge 后 GitHub 自动关闭 issue；

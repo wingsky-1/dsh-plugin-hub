@@ -157,9 +157,8 @@ export interface ConsumerDeps {
 1. **先接缝，再抽函数**。热点常常不是「写得太绕」而是「不可达」：平台分支只有本机那条能跑到、
    失败路径没有注入面。这时给块加一个端口（`impl/<块>/deps.ts`）把进程事实收进去，让几条分支
    都可达——覆盖率与 CRAP 会一起降下来。只为数字拆函数，是把成本推给下一个读者。
-2. **口径分清**：`pnpm crap` 的阈值（`scripts/data/gauntlet.config.json`，覆盖满时 CRAP ≡ 圈复杂度）
-   与 `tools/lint` 的 ESLint `complexity` 棘轮值是**两件事**——后者是「只拦新增劣化」的全仓上限，
-   不是你的目标。验收必须用与门禁同源的规则量，并且**在 HEAD 版上把改前读数复现一遍**，
+2. **口径分清**：复杂度验收以 `tools/lint` 的 ESLint `complexity` 规则与 `ci/policy.json` 的
+   `quality.global.complexity` 阈值为准（`pnpm lint`）；旧的 CRAP 检查已退役。验收必须用与门禁同源的规则量，并且**在 HEAD 版上把改前读数复现一遍**，
    否则「从 23 降到 13」只是自述：
 
    ```sh
@@ -178,8 +177,8 @@ export interface ConsumerDeps {
      判别式**，要么用**写出去风格**：助手收到目标对象、返回 `void`，把结果写进去
      （先例：`assignText` / `assignAuth` / `assignAuthHeader`）。可选**参数**用 `?:`。
    - **助手私有**，不进导出面。只有某个口径确实从外面读不出来时（例如 clamp 的产物只落在
-     `AbortSignal` 的 deadline 上），才提成块内导出纯函数，并跑 `export-surface-snapshot`
-     证明包入口零漂移。
+     `AbortSignal` 的 deadline 上），才提成块内导出纯函数，并跑 `node ci/checks/export-surface.mjs`
+     证明包入口零漂移（需要更新基线时用 `--snapshot` 写入 `packages/<pkg>/export-surface.json`）。
 4. **等价性证据分三级，交付里必须标级**：`A 差分实测`（旧实现与新实现喂同一组输入比较输出）
    > `B 定向变异`（改坏新实现的那一行，既有用例只红对应那一条）> `C 读代码论证`。
    只给得出 C 级的地方要写明「升到 A 级还缺什么」。值得做 A 级差分的几处：可选键的「有/无」、

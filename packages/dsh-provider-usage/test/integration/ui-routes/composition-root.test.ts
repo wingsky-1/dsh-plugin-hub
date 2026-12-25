@@ -3,13 +3,13 @@
  *
  * 白盒直连 src（经 server/ui-routes 门面活装配 + 实现直引同一性）；落盘一律进
  * mkdtemp 隔离目录（产物零污染；路径禁令：本文件无家目录调用，走 dshHome 接缝检查由
- * gate:homedir 门禁覆盖）。离线：桩服务/趋势/ctx 全内存，不起端口、不触 DSH_HOME、
+ * ci/checks/source-rules.mjs 的 no-direct-home 规则覆盖）。离线：桩服务/趋势/ctx 全内存，不起端口、不触 DSH_HOME、
  * 不读真实凭据。
  * 四维度：
  * - D12一 经 server/ui-routes 域门面装配：一域四块（health/trend/ui-config/events）
  *   + 跨块装配形状（context）只经 server/ui-routes/interface.ts，不走旧
  *   domain2/routes 入口；apply/apply.ts 的路由消费收口新门面；旧 domain2 面已删除
- *   （#768 D13 删空锚点：dir-imports 基线 + gate-exemptions 台账 +
+ *   （#768 D13 删空锚点：旧目录导入基线/豁免台账已随新 CI 删除，
  *   本文件 D12一存在性断言已同步更新）；门面禁整文件 re-export；
  *   创建面不进包导出面。
  * - D12二 广播窄面 + 实例经参数传递：context 广播字段为 deps.ts 窄口
@@ -65,7 +65,6 @@ import type { RemoteAdmissionSource } from "../../../../../shared/host-utils.js"
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
-const repoRoot = join(here, "..", "..", "..", "..", "..");
 const readText = (p: string): string => readFileSync(p, "utf8");
 const applySrc = readText(join(srcDir, "apply", "apply.ts"));
 const applyFaceSrc = readText(join(srcDir, "apply", "index.ts"));
@@ -79,10 +78,6 @@ const uiConfigSrc = readText(join(srcDir, "server", "ui-routes", "ui-config.ts")
 const eventsSrc = readText(join(srcDir, "server", "ui-routes", "events.ts"));
 // host-seams R2 收敛后客户端字面量只留 client/shared/contract.ts 一份（core.ts 改经具名表 import）。
 const clientContractSrc = readText(join(srcDir, "client", "shared", "contract.ts"));
-const topologySrc = readText(join(repoRoot, "scripts", "data", "mutation-topology.json"));
-const strykerRoutesSrc = readText(
-  join(repoRoot, "stryker.conf.d", "dsh-provider-usage-routes.json"),
-);
 
 /**
  * 旧门面判据：旧 domain2 门面入口、旧深相对路径或已删装配面残留即红（针脚为域事实，命中循环见 helpers）。
@@ -369,21 +364,6 @@ describe("D12一 经 server/ui-routes 域门面装配", () => {
     ]) {
       expect(applyFaceSrc.includes(sym)).toBe(false);
     }
-  });
-
-  it("变异面登记随域改址（旧路径残留即红）", () => {
-    expect(topologySrc.includes("src/domain2/routes/ui.ts")).toBe(false);
-    for (const p of [
-      "src/server/ui-routes/context.ts",
-      "src/server/ui-routes/health.ts",
-      "src/server/ui-routes/trend.ts",
-      "src/server/ui-routes/ui-config.ts",
-      "src/server/ui-routes/events.ts",
-    ]) {
-      expect(topologySrc.includes(p)).toBe(true);
-      expect(strykerRoutesSrc.includes(p)).toBe(true);
-    }
-    expect(strykerRoutesSrc.includes("src/domain2/routes/ui.ts")).toBe(false);
   });
 });
 

@@ -20,7 +20,7 @@
  *   本域不自建临界区，不新建 file-io 叶（S2 禁令）。
  *
  * 本文件是纯类型面（无 import、无运行时代码）：转译后无可杀灭变异体，
- * 变异面按 type-only 口径排除（见 mutation-topology.json）。
+ * 变异面按 type-only 口径排除（见 ci/policy.json 的 quality.mutation.exclude）。
  */
 
 /** 升级链的诊断出口（本域只用到 warn：版本落差与迁移动作在此出声）。 */

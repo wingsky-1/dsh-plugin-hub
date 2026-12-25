@@ -86,19 +86,19 @@ IIFE 工厂、Symbol.toStringTag 装配、**load id === 包名** define 注入�
 
 ## 5. 门禁与阶段提交（改动提交前全跑，在仓库根执行）
 
-> 完成定义以根 [docs/GATE.md 归属矩阵](../../../docs/GATE.md) 为**单一事实源**（AGENTS.md 门禁节只定决策）：`pnpm gate:pr` 就是该矩阵
-> 的 pr 档（本地本就全仓口径，只少 full 的「豁免到期台账」收集），本清单只作迭代内自查，
-> 不替代该矩阵的分层门槛。
-> 旧写法 `pnpm build && pnpm test && pnpm contract && pnpm pack:check && pnpm typecheck` 自审计
-> P0-1 起已是**更弱**的口径：目录门面 / 导出面快照 / 跨包扇入三闸已迁成 ci.yml 与本地档位的
-> 直接步骤，不再由 `pnpm contract` 执行。
+> 完成定义以根 [AGENTS.md 门禁](../../../AGENTS.md) 与 [docs/ci.md](../../../docs/ci.md) 为
+> **单一事实源**：开 PR 前跑 `pnpm check:pr`（以 `origin/main` 为基模拟 CI 计划），迭代中
+> 用 `pnpm check`，收尾/发版前用 `pnpm check:all`。
 
 ```sh
-pnpm gate:pr
+pnpm check:pr
 ```
 
-- `contract`：load id === 包名、`src/client/index.ts ⇒ lib/client.js` 产物、
-  arrive 可解析、`exports.apply/inject` 装配。
+- 必过检查由 `ci/manifest.mjs` 定义：受影响包的 build/test/typecheck/导出面/产物检查 +
+  受影响静态检查（lint/format/source-rules/aggregate/docs/ci-self-test）；PR 不跑覆盖率与变异。
+- 契约断言：load id === 包名、`src/client/index.ts ⇒ lib/client.js` 产物、
+  `exports.apply/inject` 装配（由包测试与客户端产物契约断言覆盖；导出面基线在
+  `packages/<pkg>/export-surface.json`）。
 - 测试文件（`test/**/*.test.ts`，由包内 `pnpm test` → `run-vitest.mjs` 以 vitest
   直跑）用 `assertClientSourceContract`/`assertClientProductContract`（兼容三种产物
   形态）；loopback 快路径、官方认证 401/403/undefined、405 与长流 Peer 生命周期用例；

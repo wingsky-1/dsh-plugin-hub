@@ -18,188 +18,48 @@
 
 ```sh
 pnpm install       # 仓库根，pnpm workspace 依赖安装（必须先于一切构建）
-pnpm build        # 全仓构建 = pnpm -r build（各包：clean-lib → tsc → bundle-host）
-pnpm contract     # 客户端契约（node scripts/gate/contract-check.ts）
-pnpm test         # 全量 smoke（Node ^24.22.3 || >=26.13.1 原生 type stripping 直跑）
-pnpm cov          # 覆盖率采集 + 阈值判分（vitest coverage / istanbul provider，只跑 unit + integration）
-pnpm crap         # 单函数 CRAP 检查（阈值唯一事实源 scripts/data/gauntlet.config.json 的 crap.threshold / crap.strict）
-                  # src 口径（#722 阶段五重建）；crap.strict=false 为观察期语义，见下方引用块
-pnpm pack:check   # tarball 完整性（含聚合包）
-pnpm typecheck    # 全仓类型检查
+pnpm build         # 全仓构建 = pnpm -r build（各包：clean-lib → tsc → bundle-host）
+pnpm test          # 全包测试（Node ^24.22.3 || >=26.13.1 原生 type stripping 直跑；包内为 run-vitest.mjs）
+pnpm typecheck     # 全仓类型检查
+pnpm check         # 本地迭代：当前工作树改动 → 受影响包与静态检查
+pnpm check:pr      # 开 PR 前：以 origin/main 为基模拟 CI PR 计划
+pnpm check:all     # 收尾全量：动构建链 / 包结构 / 发布前
+pnpm cov           # 覆盖率采集（vitest coverage / istanbul provider，产物 coverage/）
+pnpm quality       # 质量流程本地入口：全仓检查 + 契约 + 覆盖率采集
+pnpm docs:check    # 文档 README/相对链接校验
 ```
 
 > Node 版本：目标 DSH `0.3.0-rc.5` 的运行前提是 **`^24.22.3 || >=26.13.1`**；本仓根/包
 > `engines.node` 已同步该范围，本地直跑 TS 与测试仍用原生 type stripping；CI 固定 Node 24
 >（解析到满足 `^24.22.3` 的最新 24.x）。
-> 阈值事实源分处两处，按维度划分：**覆盖率**在 `scripts/data/coverage.config.json`
-> 的 `thresholds`（#733 计划项 3.4 起；`vitest.config.ts` 只 import 它，不得再内联
-> `include`/`exclude`/`thresholds`——降线由 `scripts/gate/threshold-monotonic.mjs` 对比
-> `origin/main` 守护，面完整性由 `pnpm verify:coverage-scope` 守）；
-> **变异与 CRAP**在 `scripts/data/gauntlet.config.json`。
+> 四个时刻、命令、退出码三态与质量报告的完整说明见 [docs/ci.md](ci.md)。
 >
-> **覆盖率口径（#722 阶段三 / #769 收窄）**：`pnpm cov` = vitest 的 istanbul provider，
-> 跑 unit + integration + client-unit + client-dom（四层都**直连 `src/`**）。分母是
-> `scripts/data/coverage.config.json` 的
-> `include`：`packages/*/src/**/*.{ts,tsx}` + `packages/*/src/**/*.mjs`（#733 3.4 补入的 3 个
-> 适配器实现，1756 行）+ `shared/**/*.js` 的**源文件**——零 vendor、零 lib 产物，且未加载的
-> 源文件按 0% 计入分母（分母不随「加载了什么」变化）。排除项是**结构化条目**（pattern +
-> reason + kind），`verify:coverage-scope` 保证 src 下没有任何文件既不在 include 也不在
-> exclude 里（静默逃逸即判红）。e2e（不可复现）与 contract（测 lib
-> 产物）不进覆盖率，仍由 `pnpm test` 全量执行。阈值判分就是 `pnpm cov` 的退出码，
-> 不再有独立判分步骤；PR 的 `gate:full` 标签与 `observe.yml` 夜间班次共用这一执行点。
+> **唯一策略文件**：阈值与受保护路径只在 [ci/policy.json](../ci/policy.json)：
+> `quality.coverage`（`include` / `exclude`，`vitest.config.ts` 直接读取）、
+> `quality.mutation`（排除模式与排除算子）、`quality.global`（`lintWarnings` 与
+> `complexity` 阈值）以及 `quality.packages` 内每个质量单元的覆盖率/变异得分下限。
+> 下限只许升不许降，由 [ci/policy-compare.mjs](../ci/policy-compare.mjs) 对比
+> `origin/main` 执行；受保护路径改动须维护者 `approved` 标签。没有 per-file 豁免、
+> pending 名单、soft 开关、override 参数或第二份登记表。
 >
-> **client 面按包按面收窄（#769）**：此前是一条 `**/client/**` 整体排除，理由是「这些文件
-> 没有直连 src 的判据，计入分母只会稀释阈值」。那条理由对**一部分**文件成立、对另一部分不成立：
-> notifier 的 15 个纯 `.ts` 客户端模块里 12 个有直连判据（另有 2 个 DOM 面判据），它们计入分母
-> 后实测全局 lines 82.48 → 81.76、functions 83.17 → 81.99，四项仍在阈值之上。故拆成 5 条
-> `pending-project` 条目：notifier 只排除 `.tsx` 渲染面（等组件级渲染判据），另外 3 个包
-> 各自的整个 client 面仍排除（尚未重写、没有直连判据），`shared/client/**` 排除（其测试在
-> `scripts/test` 下、不属于任何 vitest project）；#840 退役 dsh-web-file-preview 后它那条随之删除。
-> 全部带 `reviewBy` 与 `exitCriteria`，进 `collect-exemptions` 的到期台账；条目腐烂由
-> `verify:coverage-scope` 判红。
-> **某个包的客户端有了直连判据就删掉它自己那一条——不要等「全部重写完」再一次性解绑。**
+> **覆盖率口径**：`pnpm cov` = vitest 的 istanbul provider，project 集合由
+> `ci/test-layers.mjs` 的 `COVERAGE_PROJECTS`（unit / integration / client-unit /
+> client-dom / shared-mutation）决定；测试直连 `src/`，分母按 policy 的
+> `quality.coverage.include` 与 `exclude` 计算，未加载的源文件按 0% 计入分母。
+> `e2e` 与 `bundle`（contract）不进覆盖率，仍由 `pnpm test` 全量执行。
 >
-> **`pnpm crap` 现状（#722 阶段五已重建为 src 口径）**：圈复杂度取 ESLint 内置
-> `complexity` 规则，覆盖率取同一份 src 口径产物（`coverage/coverage-final.json`），
-> 两者同源——此前「复杂度取自 lib 产物、与 src 口径行号不可比 → 入口自检 exit 2」的
-> 停用态**已不成立**。`crap.strict=false` 是**观察期**语义：超阈热点只落盘
-> `coverage/crap-report.json` 并 exit 0，置 true 才判红；数据源缺失或解析失败仍
-> fail-closed `exit 2`。执行点：夜间 `observe.yml` 与 `gate:full --with-coverage`。
-
-### 变异测试与增量链路（#178 / #187）
-
-变异配置集中在 `stryker.conf.d/dsh-<pkg>.json`（未拆分包）与 `stryker.conf.d/dsh-<pkg>-<段名>.json`
-（拆分包，段名=功能域，如 `dsh-notifier-server.json`；数字段号已弃用）。mutate 区间、
-变异面测试清单、阈值口径与 `gauntlet.config.json` 三方一致，由 workflow-assert 自测锚定。增量链路：
-
-**全量分工总述**：PR 门管变更切片；夜间 observe 门管主干全量；发版前
-release.yml tag 管线跑全量门禁——全量只在这三处语义中的后两处真实执行。
-
-- **observe 调度（#433 / #572 / #718）**：每日全量班（observe.yml，北京次日 04:00 = UTC
-  20:00，cron `0 20 * * *`）刷新基线——刻意不 restore 任何缓存——无 incremental
-  基线即天然全量。基线存**孤立分支** `refs/heads/baseline/mutation`（单 commit 纯文本树，
-  #572：彻底剥离 main 分支代码树与自动 PR 噪音；旧 #204 方案 A 的「收进仓库目录
-  `scripts/gate/baseline/` + 自动开 PR」已废除）。班次结构为三段式（#718 S1.1/S1.5）：
-  `mutation-plan` 派生段清单与逐段超时 → `quality`（cov/契约/打包闸）∥ `mutation-shards`
-  （逐段矩阵，`max-parallel: 8`、`fail-fast: false`、单段超时按实测校准）→
-  `mutation-collect`（判分 + **单点并集入档** + 报告 + 工单，`if: always()` 收口）。
-  逐包容错记账：单段失败不连坐，结尾统一非零退出。
-  入档是**并集语义**（#718 S1.2）：先取回远端再叠加本次产物，本次未产出的段沿用远端文件，
-  日志逐项记账「新算/沿用/缺/退役」——段被失败实例吃掉因而在物理上不可能再发生。
-  **增量班（observe-incremental.yml）已于 #718 S2.2 退役**：其唯一独有价值是修复整树替换
-  丢掉的段，而并集入档后该职责消失；基线新鲜度由「PR 合入即 overlay
-  （baseline-overlay.yml，秒级复用该 PR CI 产出的 incremental 产物，不重跑变异）」+
-  「夜间并集入档」两条路径承担。
-  **基线陈旧可被观测（#718 验收判据）**：health-report.yml 周报（独立班次）在数据采集前读基线分支
-  **最后提交时间**这一事实，超 48 h（连续两夜未入档）即输出 `::error::` 注解并按稳定标题幂等
-  建/追工单，未超阈则在周报正文留一行基线龄；判定与阈值见 `scripts/release/baseline-staleness.mjs`。
-  **发现与失败分开判**：stale（检查做成了）由工单承接、run 保持绿；unknown（gh api 失败 / 分支被改名
-  或删除 / 响应缺字段，含状态文件缺失或状态文件缺 `status` 字段）由本 job **最末**的 verdict 步骤
-  判红（白名单：只有 fresh|stale 绿，其余落兜底）——「环境失败不得静默降级」，放最末才不会连坐吞掉
-  周报与陈旧工单两份留痕。
-  **判据口径（勿说大）**：基线有两条写入路径——observe.yml 夜班并集入档
-  （`scripts/gate/orphan-baseline.mjs`）、baseline-overlay.yml 在 push main 时对增量基线做秒级
-  overlay（`scripts/gate/overlay-baseline.mjs`，两者共用 `scripts/gate/baseline-push.mjs` 写路径）。
-  故本判据的真实语义是「**两条入档路径都停了**」，不是「observe 单点停了」：**绿 != observe 健康**
-  ——夜班停摆但仍有触及变异切片的 PR 合入时，基线会被 overlay 持续刷新而恒 fresh；要单点观测
-  observe 需另看它自己最近一次 run，本判据不做这个代理。**落点依据**是「监控者不得是被监控者」：
-  本 workflow 独立于那两条写入路径，检查放进去会在它们停摆时一起沉默。
-- **PR 门禁分层**（ci.yml，#722）：默认走**增量**，只有给 PR 打 `gate:full` 标签才跑全量链路
-  （`pull_request.types` 含 `labeled`/`unlabeled`，打标签即触发重跑）。策略由 `changes`
-  job 一处计算为 `fullGate` 输出，判定表与三个全量 job 的 `if` 共用同源布尔。
-  1. `build-test` 矩阵（矩阵 = paths-filter 命中的包；空切片时补 1 个哨兵实例，防 GHA
-     零实例矩阵回报 failure）：按命中包切片构建 + test + typecheck，artifact 只上传命中包；
-  2. `repo-gate` 分两组——
-     组 A（廉价全仓闸，恒跑）：判定脚本 `repo-gate-assert.mjs`、`threshold-monotonic`、
-     `aggregate:check`、`stryker:check`、`test:scripts`、`forbid-src-tests`、
-     `forbid-homedir-src`、`forbid-module-state-src`、`verify-scripts-index`、
-     `verify-coverage-scope`、`verify:vendored-binaries`、`verify-dir-imports`（4 包硬判
-     + provider-usage `--soft`）、`export-surface-snapshot`（dsh-notifier）、
-     `verify-shared-fanin`、`docs:check`、`lint`、`format:check`
-     （本清单是导读，**事实源是 ci.yml 的 repo-gate 步骤本身**。接线由
-     `scripts/test/gate-wiring.test.ts` 两族断言守护，缺一不可：**一致性**——「本地档位计划 ↔
-     CI 恒跑段」两侧各自现场派生「被执行的脚本身份」后双向比对，改任一侧漏改另一侧即判红；
-     **覆盖性**——一致性只是相对不变量，两侧**同时**删掉同一执行点后集合仍然相等，故还要拿
-     `scripts/gate` 下的判据全集比「全部 workflow × 全部 job ∪ 本地 pr/full 档 ∪ lefthook」的
-     执行点全集，既无执行点、又不被非测试源码 import 的判据必须显式登记
-     （`scripts/data/gate-wiring-exceptions.json`，受悬空、class 方向、脚本存在、总量上限、
-     indirect 的 `via` 可达（`via: package.json` 还要求该别名在仓库里确有出处）且真的没有执行点
-     等守卫）。另外几族拦的是「执行点在、判据也在跑，但退出码到不了步骤」，扫描面是**全部
-     workflow 的全部 job**：① 判据步骤只允许**一条直接的判据命令**（`exit "0"` 前置、
-     `if [ ]; then` 包装、`X=1 set +e` 这类写法列举不完，故闭合形态而非继续补枚举），设计如此的
-     例外（产物闸的 if/else 双形态、变异判分的循环与聚合等）逐条登记在 `structuredSteps`，登记项
-     再用**文本摘要** `digest` 钉死（否则往循环里插一行 `break` / `continue` 就能让剩下的判据不再
-     执行，而步骤键、执行点、两侧身份全不变）；② 步骤级 `if`（`stepIfs`）与含判据的 job 的 job 级
-     `if`（`jobIfs`）必须逐字登记——它们是「改一处即静默停闸」的开关，而「这个条件会不会成立」
-     静态判不出（等于停机问题），登记制是唯一能把静默开关变成 diff 里显眼一行的手段；③ workflow 与
-     lefthook 的 YAML **交给成熟的 `yaml` 包解析**（devDependency；引号键 / 空格冒号 / 块标量与折叠
-     标量 / flow 写法 / 重复键都由它按 YAML 语义处理，文件级解析错误、白名单之外的步骤键、非字符串
-     `run` / 非映射的 `env` 都由 `parseIssues` / `yamlErrors` 报出来判红；工作流**文件集合**本身也是
-     硬编码契约，防文件被删或改名时断言整体空转全绿），判据步骤另不得覆盖 `shell`（内建关键字放行，
-     自定义模板必须取 basename 后属 bash 家族、把 `{0}` 交给解释器且自带 errexit）、不得带
-     `continue-on-error`、不得注入能改变执行环境的变量（`BASH_ENV` / `SHELLOPTS` / `NODE_OPTIONS` / `PATH` / …）、命令引号
-     必须配对（都不设登记出口），判据步骤的**有效 env 键**（workflow ∪ job ∪ 步骤三层）逐键登记在新增的
-     `stepEnvs`；判据 job 的**环境面**按位置整条登记（不按「谁写了 `$GITHUB_ENV`」判——字样总能被绕开）：判据步骤
-     之前的每个非判据 run 步骤进 `priorRunSteps`（整步摘要 + env 键），该 job 的**执行面**（前序步骤有序
-     序列 + 全部 `uses:` 步骤整步文本 + job 级 `container` / `defaults`）进 `jobFaces`——action 里是任意
-     代码，同样能写 `$GITHUB_ENV`；一处 `if: false` 也能让产物上传静默不跑；`container.env` 与
-     `defaults.run.working-directory` 是换掉整 job 执行环境的 job 级键，判据步骤自己声明 `working-directory`
-     则直接判红（不设登记出口）；已登记条件的操作数来源、其输入步骤（同 job 的 `uses` 整步面）与 artifact 产出端登记在
-     `conditionInputs`——这些都是「条件 / 环境成立与否的输入面」，只钉条件原文挡不住改产出；④ 判据别名的展开结果必须干净，且**指向必须逐条登记在
-     `judgmentAliases`**——期望身份与别名指向同源派生，改名改参会让两侧一起移动、比对仍然相等，
-     故需要这条外部锚点；⑤ 本地 pr 档必须覆盖 full 档的全部判据端点（差额只能登记 `tier-only`），
-     判据不得内嵌进另一个判据的执行点。产物闸 `contract` / `pack:check` / `verify:npmlayout` 还必须
-     同时存在切片与全仓两种调用形态，删掉任一侧即判红。
-     覆盖性只要求「至少一处执行点」，不要求该点在 PR 面——某判据只在 `observe` / `release` 跑时，
-     它在 PR 上的回归不会被拦住；故执行点全部落在非 PR 面（CI 侧 = ci.yml 里**未**按 `gate:full`
-     标签收口的 job，本地侧 = **pr** 档）的判据必须登记 `nightly-only` 或 `tier-only`，这份清单就是
-     「PR 上拦不住哪些判据」的答案；恒假（`if: false`）的 job / 步骤不算执行点，否则一个 decoy
-     步骤就能顶替被删掉的判据）
-     （`format:check` 是形态的唯一执行点：面由 `.prettierignore` 显式圈定，只格式化代码面，
-     文档 / `.github/` / 生成器写入的数据与派生物被排除并各带理由；
-     **纯格式化提交必须登记到仓库根的 `.git-blame-ignore-revs`**：否则一次全仓重排会把数百个
-     文件的 blame 全部算到格式化提交上，真实作者与改动动机一起被淹没。GitHub 的 blame 视图
-     原生读该文件，本地需 `git config blame.ignoreRevsFile .git-blame-ignore-revs` 开一次；
-     混入语义改动的提交不得登记（会被整条跳过）；
-     `test:scripts` 的编译面前置包清单见
-     `scripts/test/script-test-prereqs.mjs`，CI 与本地门禁同源读取；
-     `verify-scripts-index` 的判据见 `scripts/README.md` 顶部说明——**索引边界是「仓库会调用
-     什么」**：索引项必须存在，被调用点引用的脚本必须登记）；
-     组 B（产物闸，按 `fullGate` 切口径）：`contract` / `pack:check` / `verify:npmlayout`
-     —— 默认只验命中包（`--packages <命中清单>`），`gate:full` 时验全仓；
-  3. `coverage`（全量链路）：只在打了 `gate:full` 标签的 PR 上实例化；`mutation-gate` /
-     `mutation-verdict` 自 #742 阶段 1 起**与标签解耦**——PR 上一律按命中切片强制跑。coverage 全局单次采集（`pnpm cov` = vitest coverage，只跑 unit +
-     integration，阈值判分即其退出码；摘要产物经 artifact 留档——cov 从变异矩阵剥离后，
-     矩阵多实例各自全仓 smoke 导致的端口竞争 flake 随之消除）；mutation 按命中包切片跑
-     Stryker（incremental 跳过未变 mutant）；verdict 汇合变异报告逐包判分（变异率 covered
-     ≥ per-package threshold，受 `mutation.strict` 约束；覆盖率维度已上移到 coverage job，
-     改由 repo-gate 判定表按 `fullGate` 裁决——verdict 不再以 coverage 结果为 `if` 前提，
-     故 cov 失败/skip 不会吞掉变异判分）。矩阵实例级 failure 时 verdict
-     仍聚合判分（缺报告包 exit 2 fail-closed）。
-
-  判定表为**六维**「事件 × fullGate × 切片(hasMutations) × coverage × 变异矩阵 ×
-  verdict」，由单测全组合锁死。默认增量路径下三段必须**全部 skipped**——对称 fail-closed：
-  没打标签却跑了全量同样判红。不新增分支保护 required check 名。
-
-- **为什么分层**（#722）：覆盖率是「全仓分母」口径，变异单段最坏约 20 分钟（#720），而
-  两者夜间 observe.yml（每日全量班）已完整覆盖，PR 上属重复执行且拖长
-  反馈回路。高风险改动（重构、依赖跃迁、发版前）在 PR 上加 `gate:full` 标签按需补跑；
-  全仓产物闸在 `gate:full` PR 与 observe 全量班两处落地，默认 PR 只验命中包。
-- **触发面收敛**（#187 / #217 扩展）：全量三段 job 仅限 pull_request 触发——push 到 main
-  时 diff 基准取 `github.event.before`（只有 force push / 新分支首推这类全零 SHA 才走
-  fail-closed 全量 fallback），变异在非 PR 事件下整体 skipped、与当晚夜间全量不重复；主干覆盖与变异覆盖由 observe.yml 夜间全量承接、发版前
-  由 release.yml tag 管线承接，非 PR 事件下三段 job 整体 skipped 且 `fullGate` 恒为 false
-  （repo-gate 判定表显式放行）。
-- 本地手动入口：`npx stryker run stryker.conf.d/dsh-<pkg>.json`（临时强制全量用
-  官方 `--force` 参数，勿改配置文件）。
-- **测试单份维护（#423 方案 A）**：变异测试复用 `packages/*/test/*.test.ts`，
-  测试单份维护、变异自动覆盖。**#722 起变异面（`unit/`、`integration/` 两层）内的
-  `*.test.ts` 直接 `import "../src/**"`**，变异与覆盖率都跑在源码上，不再需要解析期
-  重定向；`#423` 时代的 `scripts/test/mutation-lib-to-src-{hook,loader}.mjs` 已随
-  #722 阶段五退役（连同其最后的消费者 `scripts/gate/cov.mjs`）。`e2e/` 与 `client/`
-  层仍读 `lib/` 产物（前者跑真实 IO、后者测客户端契约），二者不在变异面内。
-  仓库出现任何遗留 src 副本测试文件（含未跟踪）即 `scripts/gate/forbid-src-tests.mjs`
-  判红（ci.yml repo-gate 步骤「Forbid legacy src tests」）。
+> **质量测量与 CI**：PR 必过路径只跑确定性、分钟级判据（受影响包的
+> build/test/typecheck/导出面/产物检查 + 受影响静态检查），不跑覆盖率、变异或复杂度测量。
+> 质量流程（`.github/workflows/quality.yml`：夜间定时、`workflow_dispatch`、
+> `release.yml` 的 `workflow_call`）全量测量：`pnpm quality` + 按源码目录自动派生的
+> 变异分片（`node ci/quality.mjs shard --id <shard>`），`report` 对照 policy 下限判分；
+> 判红或门禁故障时按标题 `chore(quality): 质量棘轮未达标` 建/追 issue。没有增量变异基线、
+> 孤立分支、overlay 或每日 observe 班次；每次测量都是全量重算。
+>
+> **测试单份维护**：变异与覆盖率都直连 `packages/*/test/**` 与 `src/**`，不再维护
+> 派生段配置或变异拓扑登记；新增/删除测试文件时同步更新该包 `package.json` 的
+> `--min`（测试文件数下限）。仓库出现任何遗留 src 副本测试文件（含未跟踪）由
+> `ci/checks/source-rules.mjs` 的 `no-src-tests` 判红。
 
 目录结构：
 
@@ -212,7 +72,7 @@ packages/dsh-*/            # 每个插件 = 独立 npm 包（@wingsky-1/dsh-*）
   src/*.ts                 # 其余为宿主模块；宿主导出的 profile 依赖另见 cordis.patch.yml
 packages/dsh-plugins-all/  # 聚合包（dependencies 引用全部子包，发布用 pnpm publish 替换版本号）
 shared/                    # 宿主端共享层（loopback/host-utils/paths/dsh-home/sse-hub/…），构建期内联进各包，不发布
-scripts/                   # 仓库维护脚本（*.ts，Node 直跑；按职能分 build/ gate/ lib/ release/ test/ data/）
+scripts/                   # 仓库维护脚本（*.ts，Node 直跑；按职能分 build/ derive/ lib/ maintenance/ release/ test/ data/）
 ```
 
 `scripts/build/bundle-host.ts` 编排单包构建：
@@ -224,8 +84,7 @@ scripts/                   # 仓库维护脚本（*.ts，Node 直跑；按职能
 5. 第三方 license 归集：扫描产物中 esbuild 的 node_modules 模块注释，把真实被内联
    的第三方库（含传递依赖）license 文本写入 `lib/THIRD-PARTY-LICENSES`
    （`scripts/build/collect-licenses.ts`）。**运行时依赖 = 构建期内联**——内联在法律上
-   等于分发该库副本，必须随发布物附其 license 文本与版权声明；`pack:check` 断言
-   「有内联 ⇒ 清单存在、非空、含 MIT/BSD/Apache 字样且覆盖每个被内联的包名」。
+   等于分发该库副本，必须随发布物附其 license 文本与版权声明。
 
 <a id="dts-x1"></a><a id="user-content-dts-x1"></a>
 
@@ -260,30 +119,24 @@ X1 在 bundle-host 构建宿主产物时对 **tsc 声明产物**做两件事（�
 shared**；X1 保证**已准入的模块随每个消费包完整发布**（机制保证）。「准入审核 →
 进 shared → 自动随包」，使 shared 单点维护而各包发布物自包含不断链。
 
-**断言链**（`scripts/lib/shared-dts-lib.ts` + `pack:check`）：
-
-- `listSharedDts(ROOT)` 用与 2b **同一 walkFiles 谓词**枚举仓库 shared/ 全部 .d.ts
-  相对路径；pack:check 打包每个插件后逐包比对 tarball：
-  - `assertSharedDtsPresent` 查缺：新增 shared 子目录/文件漏随包 → fail-loud；
-  - `assertSharedDtsNoExtras` 查多（#478）：**retired 残留**——shared 模块退休
-    （DEPRECATED 两步走 → 移除）后，旧声明副本残留在包内 shared/（bundle-host 每次
-    构建覆盖写入新副本但从不清理已移除者，files 白名单仍会把它带进 tarball，过期
-    声明随包发布 = 陈旧类型面）→ 报「shared 副本残留」fail-loud。
-    枚举与复制同源，杜绝两处漂移；双向（缺/多）断言把「机制保证」升级为「断言保证」。
+**发布物检查**：`scripts/build/bundle-host.ts` 每次构建把 `shared/**/*.d.ts` 副本写入
+包内 `shared/`；包导出目标与构建产物（`lib/index.js`、`README.md`、`LICENSE`、
+`cordis.patch.yml`、`locale/en.json` 等）由 `ci/checks/package-artifacts.mjs` 检查。
+旧的 shared-dts 断言链随旧 pack-check 门禁退役。
 
 宿主端类型一律用官方类型层（pnpm-workspace catalog 锁版：`@deepseek-ai/cordis`
 的 `Context` + `@deepseek-ai/dsh-host-webserver` 的 `WebRoute`/ctx.webServer 增强 +
 `@deepseek-ai/dsh-tools` 的 `ToolDefinition`/ctx.tools 增强等；仅 import type，
-contract-check 禁止运行时值导入）。原自建类型层 `types/dsh.d.ts` 已删除（issue #48）。
+`ci/checks/source-rules.mjs` 的 no-runtime-value-import 禁止运行时值导入）。原自建类型层 `types/dsh.d.ts` 已删除（issue #48）。
 
 **版本适配策略（唯一目标 runtime）**：官方类型层 catalog 当前锁定 dsh
 `（版本号见 pnpm-workspace.yaml catalog，本文件不复述以免漂移），其它 runtime 均不在支持范围。catalog 是唯一版本事实源；各 active/standalone
 包的 DSH 官方 peer **成员集合**登记在 `scripts/data/plugins-manifest.json` 的
 `dshPeerContracts`，而成员版本来自 catalog。各包 `peerDependencies` 是 DSH 读取 link
 清单时必须看到的**精确 SemVer 投影**，升级 catalog 后运行 `pnpm catalog:sync-peers` 生成；
-生成器只更新合同成员的值，拒绝 range、成员增删、并发覆盖和非原子回滚，`pnpm contract`
-拒绝手工漂移，`pnpm pack:check` / `pnpm verify:npmlayout` 验证源清单与发布 tarball
-仍物化为同一精确版本。聚合包不得声明 DSH 官方 peer。`devDependencies` /
+生成器只更新合同成员的值，拒绝 range、成员增删、并发覆盖和非原子回滚；
+`pnpm check` / `pnpm check:all` 的包检查（build/test/typecheck/导出面/产物）验证源清单与
+构建产物一致。聚合包不得声明 DSH 官方 peer。`devDependencies` /
 `dependencies` 继续使用 `catalog:` 交给 pnpm 解析。升级 catalog 须先由维护者确定新的
 唯一目标、发布与目标 runtime 匹配的插件，再按本文的升级顺序切换 DSH；不要先把 DSH
 升到新 rc、再期待旧 exact-peer 插件继续兼容。随后跑全量门禁并核验受影响的结构
@@ -302,159 +155,53 @@ contract-check 禁止运行时值导入）。原自建类型层 `types/dsh.d.ts`
   （如 mcp-manager 宿主用的 `fast-glob`），发布物不以运行时 npm 依赖形式发布。
 - **安全**：路由保留 loopback 快路径；DSH 0.3 `WebRoute.auth` 默认 `required`，插件自围栏路由须显式声明 `auth: "anonymous"`（0.3 connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection`：0.2 优先 `requestRejection()`，0.3 回退 `admit()`，401/403/503/未知结果/异常/伪 Peer 一律 fail-closed，身份通过后才判方法错 405。非回环 SSE 另用官方 `connection.admit` 保留 `PeerScope` 并绑定释放生命周期；`/health` 必项。RPC/端点做参数校验；密钥/凭据不入包。
 - **挂载**：`cordis.patch.yml`，patch **id 用 `dsh-<name>`**；声明 `dsh.client` 时必须有
-  `exports["./client"]`（`contract-check` 联动断言，缺则整包拒载）。**独立包与聚合包
+  `exports["./client"]`（包产物检查与客户端契约测试断言，缺则整包拒载）。**独立包与聚合包
   禁双装**（同 id 双装 loader 报 duplicate）；改独立包 patch 后必须
-  `node scripts/gate/aggregate.ts` 重新生成聚合 patch。
+  `node ci/checks/aggregate.mjs` 重新生成聚合 patch。
 - **测试**：`pnpm test` 直跑（包内实现为 `node ../../scripts/test/run-vitest.mjs --min <N>`）。
-  运行器由 vitest 承载：根 `vitest.config.ts` 从 `scripts/data/mutation-topology.json` 的
-  `$testLayers.layers` 派生六个 project（`test/unit` → `unit`、
+  运行器由 vitest 承载：根 `vitest.config.ts` 从 `ci/test-layers.mjs` 的
+  `PACKAGE_LAYERS` / `ROOT_LAYERS` 派生 project（`test/unit` → `unit`、
   `test/integration` → `integration`、`test/client-unit` → `client-unit`（直连 src 的客户端
   纯逻辑判据）、`test/client-dom` → `client-dom`（happy-dom 环境，直连 src 的 DOM 单测）、
-  `test/client` → `contract`、`test/e2e` → `e2e`；
-  层 glob 与 `--min` 口径因此同源，不再三处声明），
-  每个测试文件独立环境（per-file 隔离），包级调用按 cwd 自动收窄到本包；
+  `test/bundle` → `contract`、`test/e2e` → `e2e`，及根 `shared/test/**/*.mutation.test.ts`
+  → `shared-mutation`），每个测试文件独立环境（per-file 隔离），包级调用按 cwd 自动收窄到本包；
   乱序验证用 `--sequence.shuffle` 透传。
   测试文件直跑 TS 源码，但部分文件断言 `lib/` 产物
   （如客户端产物契约），故跑前仍需 `pnpm build`；必含 loopback 快路径、官方认证
   401/403/undefined、405 与长流 Peer 生命周期用例 + 客户端契约断言（`assertClientSourceContract` / `assertClientProductContract`）。
   `--min` 是**测试文件数**下限（vitest json reporter 的 `testResults` 计数），用于封堵
-  include 配置漂移导致部分文件漏收集的假绿向量；各包 `--min` 与实际文件数由
-  `node scripts/gate/gen-stryker-conf.mjs --check` 强制同步（判据 ③）。
+  include 配置漂移导致部分文件漏收集的假绿向量；新增/删除测试文件时同步更新该包
+  `package.json` 的 `--min`。
 
-### 测试分层与变异面登记（#690 S2b / #713 T1–T3）
+### 测试分层与质量测量单元
 
-测试文件按**机制**分层，目录即分类源（不按文件名判断）：
+测试文件按**机制**分层，目录即分类源（不按文件名判断）；层 glob 与环境/超时唯一定义在
+`ci/test-layers.mjs`（根 `vitest.config.ts` 与 `ci/quality.mjs` 共用）：
 
-| 层                    | 判据                                                                                                                                                | 进变异面 |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `test/unit/**`        | 单模块 / 纯逻辑 / fake 驱动、只做临时目录 I/O（允许为覆盖分支而短暂 bind 一个临时端口）                                | 是       |
-| `test/integration/**` | 以真实 socket/真实组合根为被测对象：起真实 http server（内核临时端口）走完整转发链、真实 cordis Context、真实配置迁移                               | 是       |
-| `test/client-unit/**` | 直连 `src/client/**` 的**纯逻辑**判据（判定、映射表、状态机），不需要 DOM；环境 `node`                                                                  | 是       |
-| `test/client-dom/**`  | 直连 `src/client/**` 但被测模块在**加载期或运行期真的读写 DOM**（`document.title`、横幅挂载），必须 `happy-dom`；文件头用 `@vitest-environment happy-dom` 声明（派生配置是单 project `node`，不吃根配置的层环境） | 是       |
-| `test/bundle/**`      | 断言对象是客户端**构建产物**形态（`lib/client.js`、或 in-place esbuild 后执行已构建副本）——产物外壳无法用 perTest 覆盖分析归因到任何 `src/**` 模块，登记进变异面只增加每个段的 dry run 成本、杀灭贡献为零；直连 src 的判据在 `client-unit` / `client-dom` | 否       |
-| `test/e2e/**`         | 真实监听端口 / spawn 子进程 / 真机系统调用的大 smoke                                                                                                | 否       |
+| 层                    | 判据                                                                                     | 进覆盖/变异测量面 |
+| --------------------- | ---------------------------------------------------------------------------------------- | ----------------- |
+| `test/unit/**`        | 单模块 / 纯逻辑 / fake 驱动、只做临时目录 I/O（允许为覆盖分支而短暂 bind 一个临时端口） | 是                |
+| `test/integration/**` | 以真实 socket/真实组合根为被测对象：真实 http server、真实 cordis Context、真实配置迁移  | 是                |
+| `test/client-unit/**` | 直连 `src/client/**` 的**纯逻辑**判据（判定、映射表、状态机），不需要 DOM；环境 `node` | 是                |
+| `test/client-dom/**`  | 直连 `src/client/**` 且加载期/运行期真的读写 DOM，必须 `happy-dom`                     | 是                |
+| `test/bundle/**`      | 断言对象是客户端**构建产物**形态（`lib/client.js` 等）；project 名为 `contract`        | 否                |
+| `test/e2e/**`         | 真实监听端口 / spawn 子进程 / 真机系统调用的大 smoke                                     | 否（单元无 4 层测试时回落作为变异测试选择器，如 `dsh-verify-isolated`） |
+| `shared/test/**/*.mutation.test.ts` | 根 shared 层直连 `shared/*.ts` 的变异测试（`ROOT_LAYERS["shared-mutation"]`） | 是（shared 单元） |
 
-支撑模块不入任何层：`test/helpers.ts`、`test/client-helpers.ts`（客户端判据共用的替身，只服务
-一个域故不上提包级夹具）、`test/smoke-lib.ts`、`test/smoke-pure.ts`、`test/*.worker.mjs`
-（它们不是测试条目）。**判层按机制而非文件名**：notifier 的
-`e2e-*.test.ts` 用的是 in-process cordis Context + fake 驱动（不 listen、不 spawn），
-故归集成层并保留在变异面；反之 `smoke.test.ts`（真实端口/子进程）归 e2e 层。
-
-#### 「unit 层」的可判定定义
-
-覆盖率台账 `scripts/data/coverage.config.json` 的 `shared/client/**` 条目在 exitCriteria
-里引用本段，请与本段同改。
-
-一个测试文件算「在 unit 层」，当且仅当**同时**满足两条：
-
-- **(A) 它被某个 vitest project 收集** —— 路径命中 `packages/*/<该层 glob>`。根
-  `vitest.config.ts` 的 `projects` 由 `$testLayers.layers` 派生，`include` 恒带
-  `packages/*/` 前缀，故 `shared/test/**` 与 `scripts/test/**` 落在**全部六层之外**
-  （实测 `npx vitest run --project unit shared/test/config-shape.test.ts` **exit 1**，
-  vitest 打印 `include: packages/*/test/unit/**/*.test.ts`；同一文件 `node --test` **exit 0**）。
-- **(B) 它 import 的是被测模块的**源文件**，不是 tsc 产物。** 对 `shared/client/*.ts` 而言即
-  直连 `.ts` 源，而非 `shared/**/*.js`（#1028 后续重构后 shared 走 tsc 原地 emit，
-  `.js` 与源码同目录，已被 `shared/**/*.js` 的 not-source 条目排除）。
-
-(B) 是覆盖率面的硬要求而非风格偏好：istanbul 逐个「被 import 的文件」插桩，`.js` 产物已被
-排除，故**只搬测试文件位置而不直连 `.ts` 源等于什么都没变**——这正是 `shared/client/**`
-至今 0% 的原因。反过来直连 `.ts` 源确实能计分：实测在某包 `test/client-dom` 用例里
-`import` `shared/client/ensure-style.ts`，两条冒烟断言即让 istanbul 报出该文件
-lines 80.95% / branches 47.36%。
-
-因此满足 (A) **不是**「搬测试」，只有三条路：在 `$testLayers.layers` 里新增一层
-（要改 `mutation-topology.json` 这个事实源）、把 shared 判据放进某个包的 `test/<层>/` 下
-（要同步该包 `--min` 与变异面登记），或登记进 `$testLayers.rootLayers`（#1074，见下节）。
-`shared/client/**` 走的是第三条：判据落进 root-shared 面后，`shared/client/*.ts` 已在
-`coverage.config.json` 的 include 面内，`shared/client/**` 那条 pending-project 豁免随之消失
-（故本节上文那条豁免在台账里已查无此条，实测 `exclude` 中匹配 `shared/client` 的条目为 0）。
-
-#### `rootLayers`：根相对的第二组 project（#1074）
-
-`$testLayers.rootLayers` 与 `$testLayers.layers` 的区别是**相对性**，不是「另一批层」：
-
-| 键                                | glob 相对谁                        | 展开到                  | 消费方与判词面                                                                                             |
-| --------------------------------- | --------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `$testLayers.layers.<层>`          | **包内**相对，对每个包各展开一次   | `packages/<pkg>/<glob>` | 根 `vitest.config.ts` 的六层 project；并按 `layerMeta.assertionTarget` 决定是否进**包级**变异面并集 |
-| `$testLayers.rootLayers.<层>`      | **仓库根**相对，只展开一次、不加前缀 | `<glob>`              | 根 `vitest.config.ts` 的第二组 project（root-shared 面）；**不进**包级变异面并集                     |
-
-判词面也随之不同：`layers` 的层要过 `layerMeta.assertionTarget` 才进包级变异面并集；
-`rootLayers` 不参与那个并集——它是独立一组 project，断言对象是 `shared/` 下的直连 `.ts` 源，
-不属于任何包的 `test/<层>/`。当前唯一登记：`{ "shared-mutation": "shared/test/**/*.mutation.test.ts" }`。
-
-**零命中必须 fail-closed**，因为空 project 在 vitest 里**完全静绿**。实测构造（本节结论的唯一依据，
-于 mkdtemp 目录内真跑 vitest 4.1.11，两次退出码均已复现）：
-
-```ts
-// 同一份配置里两个 project：一个命中真实文件，一个 glob 指向不存在的路径
-projects: [
-  { test: { name: "probe-has-files", include: [resolve(here, "test/a.probe.test.ts")] } },
-  { test: { name: "probe-empty", include: ["test/does-not-exist-*.test.ts"] } },
-]
-```
-
-- `vitest run --project probe-has-files --project probe-empty` → `Test Files 1 passed (1)`、
-  `Tests 1 passed (1)`、**exit 0**，输出全程**零字**提到 `probe-empty`；
-- `vitest run --project probe-empty`（单独选它）→ `No test files found, exiting with code 1`、exit 1。
-
-即「glob 写错 ⇒ vitest 报 No test files found ⇒ 非零退出」这个假设**只在空 project 是唯一选择时成立**；
-而真实运行（`pnpm cov`、stryker 的 vitest runner）永远同时带着别的 project，那条报错**永不触发**。
-后果：一个拼错的 `rootLayers`（段序写反、加错前缀）会让覆盖率照常绿、该 project 的判据永不执行，
-而**没有任何一条判词指出这件事**。
-
-故 `scripts/gate/gen-stryker-conf.mjs` 的 `rootLayerProblems()` 对每条 rootLayer 判两件事，
-都判 exit 1：① glob 必须是非空字符串；② 该 glob 在磁盘上**至少命中 1 个 `.test.ts`**。
-整节缺失按**必填**处理——`rootLayers` 是第二组 project 的唯一事实源，缺席等于那一组整体消失，
-与「零命中」同属无判据的静默。
-
-登记链路（唯一事实源 = `scripts/data/mutation-topology.json` 的 `$testLayers` 与各包 `testLayers`）：
-
-- 变异面测试清单由 `scripts/gate/gen-stryker-conf.mjs` **从层 glob 展开为真实文件清单**，落在
-  每包一份的 `vitest.stryker.d/<pkg>.config.ts` 的 `include` 上（#722 方案 A 路径一）。
-  为什么不由 Stryker 的 `testFiles` 承载：该字段非空会让 core 把 static mutant 判成 runtime
-  激活（上游 #6144 未修），模块级变异体在模块加载后永久漏判（实测 80.49 → 0.00）。
-  为什么不把 `**` 通配直接交给 Stryker：#712 已 CI 实证沙箱语义失败（`smoke.test.ts` 的
-  provide 方法面断言）+ mcp 每个段各付一次 dry run、合计撞 5 分钟预算（#712 实测时该包
-  5 段，此后段数只由域拆分决定，不改变本条理由）；
-- `pnpm stryker:check` 是登记完整性门禁（实现见 `scripts/gate/test-surface.mjs`，纯函数、import 无副作用）：
-  ① 磁盘上有测试的**每个包**都必须在拓扑登记（漏登即在 `$noMutationPackages` 写明理由），且该包
-  `test/` 下每个 `*.test.ts` 都要有层归属——新增测试必须显式决定层归属，不能靠「没写进清单」逃逸；
-  ② 每条登记与每条豁免在磁盘上真实存在；③ 每个有测试的包（含未登记变异面的包）`--min` == runner glob
-  实际文件数；④ **充分性下限**：`mutationLayers` 必须包含 `test-surface.mjs` 里的 `REQUIRED_MUTATION_LAYERS`
-  （unit + integration）且每包变异面非空——防「两行拓扑改动把变异面削掉」；
-  ⑤ 每条派生 `mutate` 条目（正向与 `!` 排除同等）必须**锚定在本包（或 `shared/`）**、在**源码世界内
-  命中 ≥1 文件**、且命中面不越出本包或 `shared/`。字面前缀不足以证明锚定：`..` 会被 glob 归一化、
-  brace 会展开，两者都能让前缀看着在本包而命中他包文件（独立复核各实测出绕过形态）；
-  ⑥ **有效面非空**：一份 conf 的正向命中被 `!` 条目剔除后必须仍有剩余——⑤ 只判**单条**条目，
-  一条包根级整包通配能在条数不变、⑤ 全绿的前提下把整包变异面清空，而 Stryker 对 0 mutant 不报错
-  （判分与门禁都静默）。此外段级 `excludes` 的**条目形状**（非空字符串 + `!` 前缀，缺 `!` 会极性
-  反转）与包登记（空 `segments` 指向 `$noMutationPackages`）在派生前先判；
-- 新增测试文件后的固定动作：放进对应层目录 → 在所属包认领它的段的 `testFiles` 里登记（见下段归属） → `node scripts/gate/gen-stryker-conf.mjs --sync-test-min`
-  → `pnpm stryker:gen` → 提交。层归属**零手工登记**（目录即分类）；段归属必须显式登记；`testMutationExemptions`（按层分组）只用于
-  「刻意不进变异面」的逐条裁决，必须写明理由，模型样例两条：
-  mcp 的 `unit/shared.test.ts`（测的是 shared 层，不在本包 mutate 面内）、
-  notifier 的 `integration/real-context.test.ts`（Stryker 沙箱内 dry run 失败，属 #712 记录的沙箱语义族）；
-- 变异面扩缩**在 PR 门禁里看不出来**（`incremental: true` 复用基线状态）。真信号来自 observe.yml
-  班次全量重建；PR 内的自证方式是「派生测试面 ↔ 基线的集合对比 + 单段真跑 stryker 报告的
-  mutant 状态分布与基线一致」。
-
-#### 变异段测试归属（P2 段级 `testFiles`）
-
-每个段认领哪些测试文件由拓扑 `packages.<pkg>.segments.<seg>.testFiles` 显式登记
-（SSOT，仓库根相对路径；缺字段即判红，`" *"` 为显式回落）：
-
-- **落哪几段**：看它杀谁的 mutant——被测 `src` 归属哪个段的 `mutate` 面就进哪个段；
-  跨段杀灭（组合根、ports、broad 单测）就进多个段。**重叠合法**：多进只多跑（安全方向），
-  漏进才危险。拿不准就多放，`--check` 只拦漏不拦多。
-- **三条硬约束**（`gen --check` 自动判）：① 并集恒等——变异层的新测试必须进 ≥1 段，
-  否则并集缺口判红（删文件请删磁盘文件本身）；② 层成员资格——条目必须已在包级变异面内，
-  `test/e2e/**`、`test/bundle/**`、support 文件写进去即红（e2e/client 的新测试不落段）；
-  ③ 段非空——清单不得为空数组。
-- **固定动作**：改拓扑对应段清单 → `pnpm stryker:gen`（派生段级 vitest 配置并切换 conf 指针）
-  → `gen --check` 绿。段级 vitest 配置变更只失效该段增量基线（registry＋`changed-test-packages`
-  已接好，无需手工处理）；包级配置变更仍整包失效。
-- **改坏试验**（沿用测试 skill 写法）：把某段核心实现改坏，该段清单内的测试必须红；
-  若红的是别的段，说明归属登记错位，回拓扑修正。
+- 支撑文件（`test/helpers.ts`、`test/client-helpers.ts`、`test/smoke-lib.ts`、
+  `test/*.worker.mjs`）不入任何层、不计 `--min`。
+- 质量单元由 `ci/plan.mjs` 的 `qualityUnits` 从工作区图派生：有运行时源码
+  （`packages/<pkg>/src` 或 `shared/`）的包/层各为一个单元；聚合包与纯配置包不在其内。
+- 变异分片由 `ci/quality.mjs` 的 `deriveShards` 从源码目录实时派生：包内按 `src/` 顶层目录
+  分桶（顶层文件归 `entry`），`src/server/<domain>/` 再按 domain 拆为 `server-<domain>`
+  （`src/server/` 顶层文件归 `server`），`shared/` 分 `core` / `client`；分片按文件数降序
+  （同数按 id）输出作为 LPT 调度代理；不保存派生的 Stryker 配置目录，不维护段清单/拓扑登记表。
+  包分片的 `testInclude` 默认是 4 个源码测试层，若该包 4 层均无测试文件则追加 `test/e2e/**`
+  回落（如 `dsh-verify-isolated`）。
+- 排除面只在 `ci/policy.json`：`quality.mutation.excludedMutations`（典型字面量算子）、
+  `quality.mutation.exclude`（类别规则，如声明文件、适配器 .mjs）；覆盖率 include/exclude
+  在同一文件 `quality.coverage`。新增/删除测试文件时同步该包 `package.json` 的 `--min`；
+  不再有旧的拓扑/段配置同步步骤。
 
 ### 落盘路径必须感知 DSH_HOME（#510）
 
@@ -475,17 +222,13 @@ projects: [
   （无 `DSH_HOME`）路径逐字节不变 + 设 `DSH_HOME` 后路径随隔离 home（finally
   恢复 env，防污染同进程其他用例）；写面用 e2e 落盘断言锁定（读函数返回值不足
   以证明写面）。
-- **门禁（已落地）**：`scripts/gate/forbid-homedir-src.mjs`（B5，#517）以 AST 扫描
-  禁止插件 src 直连 HOME 来源 API（`os.homedir` / `os.userInfo` / `process.env.HOME` /
-  `untildify`，含 import 别名、`os["homedir"]` 中括号混淆形态与动态 import
-  命名空间形态；`.ts/.tsx/.mts/.mjs` 全覆盖，解析失败一律 fail-closed 判红）。本闸
-  **没有豁免通道**（#765）：该面收口到零豁免后，台账条目与调用点注释词法一并删除，命中即
-  违规——需要 home 路径就走 `shared/dsh-home.js` 的 `dshHome()`。留一个零命中的豁免入口
-  只会让下一处命中默认「先开豁免」而不是「先看接缝」；确有域外合法场景时先在 #765 讨论，
-  不要在闸内复活豁免常量或注释词法。
-  本地运行 `pnpm gate:homedir`；CI 在 repo-gate 段执行。解析器说明：typescript 7 已移除
-  经典 JS AST API，扫描链为 esbuild 剥类型 + acorn estree 解析 + node:module
-  SourceMap 行映射回 TS 原文（行号以原文为准，transform 会剥离注释）。
+- **门禁**：`ci/checks/source-rules.mjs` 的 `no-direct-home` 规则以 AST 扫描禁止
+  运行时源码直连 HOME 来源 API（`os.homedir` / `os.userInfo` / `process.env.HOME` /
+  `untildify`，含 import 别名、`os["homedir"]` 混淆形态与动态 import 命名空间形态；
+  解析失败一律 fail-closed 判红）。该规则**没有豁免通道**：需要 home 路径就走
+  `shared/dsh-home.js` 的 `dshHome()`。本地由 `pnpm check` / `pnpm check:all` 执行
+  （源码改动时选中）。解析链为 esbuild 剥类型 + acorn estree 解析 + node:module
+  SourceMap 行映射回 TS 原文。
 
 ### 事件订阅与 scope 语义（cordis dispatch 过滤）
 
@@ -571,10 +314,8 @@ export const inject: string[] = []; // 声明 apply 用到的 ctx 服务（如 [
 - **例外：包内 `src/shared/**`（#769 起）**。双端共享且要求**零 import**（或只做同目录
   `.ts` 相对 import）才能两端各自 inline 的模块（典型是契约常量表与种类表）归位
   `src/shared/`，两端都经 `src/shared/interface.ts` 这一处门面引用（目录头写明约束，
-  见 `packages/dsh-notifier/src/shared/interface.ts`）。放进这个目录的意义不是分类而是
-  **可审**：`scripts/test/shared-leaf-imports.test.ts` 按「客户端是否经门面消费」推导扫描面，
-  对门面转出链上的每个叶子模块机械判红（值引 `node:*` 会构建失败、值引 bare 包会**静默内联**
-  进浏览器产物）。该目录的最终形态以 §2.4 三档共享规范为准。
+  见 `packages/dsh-notifier/src/shared/interface.ts`）。旧的门面/叶子静态门禁已随新 CI 退役，
+  约束仍由 code review 与客户端构建（值引 `node:*` 构建失败、值引 bare 包静默内联）把关。
 
 ### 2.2b 两处「locale」的边界：包根 `locale/` vs 客户端 `locales.ts`
 
@@ -586,11 +327,11 @@ export const inject: string[] = []; // 声明 apply 用到的 ctx 服务（如 [
 | 消费者 | **dsh 宿主**（`dsh-app-boot` 读包元数据，不经本仓构建链） | 我们自己的客户端 UI |
 | 内容 | `meta.{title,description}`，**一语言一文件** | UI key→文案，**一个文件装全部语言** |
 | 形态 | 静态 JSON，随 npm 包发布 | TS 字面量，esbuild 编译期内联进 `lib/client.js` |
-| 正确性保障 | `scripts/gate/plugin-locale.mjs`（复刻上游语义） | 编译期 `Record<keyof typeof zh, string>` + 手写字面量镜像单测 |
+| 正确性保障 | 上游契约逐项核对（旧门禁已随新 CI 退役） | 编译期 `Record<keyof typeof zh, string>` + 手写字面量镜像单测 |
 | 加一门语言的成本 | +1 个文件 | +1 个 key（两侧都要） |
 
 **包根 `locale/` 的路径是上游写死的**，不可改名、不可挪位（`readPluginMeta` 硬编码
-`<包名>/locale/en.json`）。由此产生四条**缺一即静默失效**的约束，全部由 `plugin-locale` 判红：
+`<包名>/locale/en.json`）。由此产生四条**缺一即静默失效**的约束，必须在新增/改包时逐条核对：
 
 1. `exports` 必须含**通配** `"./locale/*": "./locale/*"`（逐字恒等、不带 `types` 条件）。
    只导单个文件比全不导更糟：漏掉的语言文件在上游 `dictionariesOf` 里**硬解析抛错**，
@@ -600,17 +341,17 @@ export const inject: string[] = []; // 声明 apply 用到的 ctx 服务（如 [
 4. 每个文件的键只允许 `meta.title` / `meta.description`；`icon` / `error` 上游静默忽略。
    顶层多塞界面文案键同样静默——那正是**不许合并**的技术原因。
 
-`dsh.catalog.summary.{en,zh}` 是**只读镜像**：`plugin-locale` 断言它与 `meta.description` 逐字相等。
+`dsh.catalog.summary.{en,zh}` 是**只读镜像**：应与 `meta.description` 逐字相等。
 本仓一个字节都不写 catalog（它是外部插件收录平台的采集面）；这条相等判据只是防两份文案副本各自漂移。
 ### 2.4 共享三档（端内 / 跨端 / 跨包放哪）
 
 本仓共享分三档，按“消费者集合”判定归属，禁止按“感觉像公共代码”放。判定顺序自下而上：先问能不能留在端内，再问够不够跨端，最后才问配不配跨包。
 
-档 A——端内共享（packages/<pkg>/src/server/shared/ 与 src/client/shared/）：归属判据为消费者同属一端（同为宿主端或同为客户端）且同属一包。端内共享只服务单包；双端同时需要的常量不得放进任一端内面。约束：端内面允许值 import 同包宿主模块；但 client/shared 内禁止值引 node:*（构建硬失败）与 bare 第三方包（静默内联进浏览器产物，最危险）；类型一律 import type。门禁：verify-dir-imports（interface.ts 门面唯一入口，调用点 --package 含本包，登记见 gate-scope-registry.json）；跨模块直引 impl 即红。
+档 A——端内共享（packages/<pkg>/src/server/shared/ 与 src/client/shared/）：归属判据为消费者同属一端（同为宿主端或同为客户端）且同属一包。端内共享只服务单包；双端同时需要的常量不得放进任一端内面。约束：端内面允许值 import 同包宿主模块；但 client/shared 内禁止值引 node:*（构建硬失败）与 bare 第三方包（静默内联进浏览器产物，最危险）；类型一律 import type。旧的目录导入基线门禁已随新 CI 退役，`interface.ts` 门面与跨模块直引约定由 code review 把关。
 
-档 B——跨端共享（packages/<pkg>/src/shared/）：归属判据三者全满足才进：①两端真实消费同一模块；②模块零 import 或只做同目录 .ts 相对 import；③不含任一端专属依赖（node:fs/schemastery/React 运行时值引用有一即出局）。样板：notifier src/shared/11 文件（capabilities/channels/disposers/interface/kinds/quiet/reason-codes/refusal/sounds/tones/webhooks），两端经 src/shared/interface.ts 一处门面引用。反例：provider-usage src/shared/config.ts、ui-config.ts 含 schemastery/node:fs，故其客户端刻意不走门面（见其 interface.ts 注），该包不得整体套用本档门面口径——宿主专属模块留档 A 宿主侧，客户端直引实现文件并接受 verify-dir-imports 对 src/client/ 的豁免。约束：本目录每个文件不得出现值形态 import/export-from（import type 亦归一成值形态判红，见 shared-leaf-imports.test.ts normalizeTypeImports 口径）；跨目录相对引用即红；export * 整转出禁用（逐个命名导出实际被消费符号）。门禁：shared-leaf-imports.test.ts（扫描面为空即 fail-closed 红）+ 客户端构建 browser 平台校验为第二道硬门。
+档 B——跨端共享（packages/<pkg>/src/shared/）：归属判据三者全满足才进：①两端真实消费同一模块；②模块零 import 或只做同目录 .ts 相对 import；③不含任一端专属依赖（node:fs/schemastery/React 运行时值引用有一即出局）。样板：notifier src/shared/ 文件（capabilities/channels/disposers/interface/kinds/quiet/reason-codes/refusal/sounds/tones/webhooks），两端经 src/shared/interface.ts 一处门面引用。反例：provider-usage src/shared/config.ts、ui-config.ts 含 schemastery/node:fs，故其客户端刻意不走门面（见其 interface.ts 注），该目录不得整体套用本档门面口径——宿主专属模块留档 A 宿主侧。约束：本目录每个文件不得出现值形态 import/export-from；跨目录相对引用即红；export * 整转出禁用（逐个命名导出实际被消费符号）。客户端构建的 browser 平台校验是硬门。
 
-档 C——跨包共享（仓库根 shared/）：归属判据沿用 shared/README.md 准入 1-7（≥2 稳定消费者、无包级常量依赖、跨 apply 状态语义明确、无泄漏、登记行为契约、独立测试、退役一次做完），由 verify-shared-fanin.mjs 按生产 src 口径机械判定。消费方不在文档登记，由判据实时派生，人肉快照禁止回潮。约束：消费方相对路径 import（构建期 esbuild 内联，发布物不得残留包外运行时引用，pack:check 双向断言）；官方类型层在 packages/*/src 下仅 import type。登记机制化：新增跨包模块同 PR 内“代码+声明+测试+扇入≥下限”四齐；退役同 PR 内一次做完；豁免唯一通道 gate-exemptions.json，禁止 --accept 私有通道。
+档 C——跨包共享（仓库根 shared/）：归属判据沿用 shared/README.md 准入 1-7（≥2 稳定消费者、无包级常量依赖、跨 apply 状态语义明确、无泄漏、登记行为契约、独立测试、退役一次做完）。旧的共享扇入静态门禁已随新 CI 退役，消费方与行为契约由 code review、包测试与构建检查把关。约束：消费方相对路径 import（构建期 esbuild 内联，发布物不得残留包外运行时引用）；官方类型层在 packages/*/src 下仅 import type。新增跨包模块同 PR 内“代码+声明+测试+扇入≥下限”四齐；退役同 PR 内一次做完。
 
 三档互斥与迁移：同名语义只许存在于一档；notifier 式跨端常量不得再在端内复制第二份；新增双端共享常量进档 B 的 src/shared/（复用门面 + leaf 判据），不得塞进任一端内面；跨包候选由档 B/A 沉淀后经评审升档 C，不空降。
 
@@ -646,262 +387,61 @@ export const inject: string[] = []; // 声明 apply 用到的 ctx 服务（如 [
 - 用**格式化多行**书写（区别于旧的字符串拼接）；前缀硬编码进 CSS 与 JS 常量保持一致。
 - 关态残留自查见 [client-dom-contract](./client-dom-contract.md) R7 检查单：提 PR 前逐条回答“关掉后还剩什么”。
 
-## 4. 契约与门禁
+## 4. 契约、检查与 lint
 
-- `pnpm contract`（contract-check）：load id === 包名、`dsh.client ⇒ exports["./client"]`、
-  `src/client/index.ts ⇒ lib/client.js` 产物、arrive 可解析、`exports.apply/inject` 装配
-  （导出键集**恰为** `apply` + `inject`：多导出一个键即判红）。
-  下列两条门禁原先内嵌在本脚本里以 `spawnSync` 执行——判据确实在跑，但 workflow 与本地档位
-  计划里都看不到它们，于是「每条判据至少一个可见执行点」对它们恒为假。审计 P0-1 后迁成
-  **可见的直接步骤**：CI 侧在 `ci.yml` 的 repo-gate，本地侧在 `gate-steps.mjs` 的 cheapGlobal；
-  接线由 `scripts/test/gate-wiring.test.ts` 双向断言守护，**本段不再执行它们**：
-  - **依赖图门禁（`scripts/gate/verify-dir-imports.mjs`；#690 S0 / #733 M0）**：模块按
-    **叶子粒度**（递归含 `interface.ts` 的目录，分组层透明）划分，跨模块引用只能走目标
-    模块的 `interface.ts`（入口）或 `deps.ts`（出口）。`scripts/data/dir-imports-baseline.json`
-    是单调基线，两类入库形态不同：**结构型**存计数（模块数/源文件数/边数/引用数等规模计数），
-    随新增文件与目录合法上升，由 `--write-baseline` 登记；**质量型**存**证据集合**
-    （`leafModuleCycles` / `fileCycles` 的环签名、`raLegacy` / `implToOtherImpl` 的
-    `from|to|kind` 边、`missingInterface` / `directImpl` 边、`uncoveredSrcFiles` 清单）——
-    新增证据判红、证据消失视为改善（写入时自动清理）、`kind` 由 value→type 视为收口、
-    type→value 判红。另有 #767 B0 切片 3a / 3b 起按「只许缩小、终态为空」入档的**四类集合证据**——I2①
-    `crossDomainValueEdges`、I2④ `rootIndexImports`、§5.3 `clientServerImports`、I8①
-    `unitImportFaceViolations`；它们是那四条宪法判据的执法点，判决书即「这个集合有没有
-    新增」。**首次登记分两级**：包级（旧基线无该包，或旧基线是数字口径）只走台账通道；
-    证据**类**级（基线里没有这个证据键 = 本次新增了一类证据）按当前事实写入存量并逐条提示
-    「须在 PR 内确认」（存量登记处是基线，不是放宽通道）；键一旦存在，类**内**新增证据
-    仍一律不写入、判红。放宽质量证据**不止一条通道**，各通道的可审计性不同：
-    - **台账通道**（唯一带到期复核）：登记到 `scripts/data/gate-exemptions.json`
-      （`gate=verify-dir-imports`，`path=<包名>:<证据项>`，必填 reason 与 trackingIssue，
-      可选 reviewBy 与 exitCriteria）——与另两闸共用同一份台账、同一个校验器与同一条收口台账
-      （#765 收口：原先的 `--accept-quality-new` / 基线内 `$acceptances` 是本闸私有的第二套
-      豁免机制，没有 trackingIssue、reviewBy 与腐烂校验，故删除。#765 后续裁决「**目标是零豁免**，
-      台账只是过渡期手段」后，`exitCriteria`（凭什么能删）与 `reviewBy`（何时再看一眼）平级入账，
-      只有日期没有条件的条目会在台账里被单独点名）。
-    - **数据层通道（不经台账、无 reason/reviewBy、不进到期台账；「登记即声明」，
-      变更只能靠 diff 审阅）**——下列并非穷举：段级 `segments.*.excludes` 同样进
-      `∪excludes`（它是变异面自身的定义面），因而同样能让文件退出 `uncoveredSrcFiles`：
-      · `testLayers.coverageExcludes`：把文件写进该包的覆盖排除面 ⇒ 该文件退出
-        `uncoveredSrcFiles` 质量证据，门禁输出称之为「质量证据改善（--write-baseline
-        会清理入库）」。**当前实际在用的是这条**；具体包与条数以
-        `scripts/data/mutation-topology.json` 各包 `testLayers.coverageExcludes`
-        为唯一事实源。台账里的历史证据随对应包退役退出当前登记；同批 unit-proxy / wfp /
-        notifier-§5.3 存量已随主干演进消除。本通道（覆盖率排除面）自身零条目。条目形状与 vitest 面
-        `coverage.config.json` 的 exclude **同形同键名**：
-        `{ pattern, reason, kind }`——`pattern` 带 `!` 前缀，`reason` 不少于 10 字
-        （与 `verify-coverage-scope.mjs` 同一下限）。**裸 glob 即判红**：形状不合法由共享
-        校验器给出判词，不等 `--check` 的「与派生不一致」误诊，回归用例在
-        `scripts/test/mutation-topology-coverage.test.ts`。
-        `kind` 是**本面自有值域**（定义在 `scripts/gate/mutation-topology.mjs`），两处
-        同名不等于同义：`type-only`（与 vitest 面同义：真无运行时代码——`.d.ts`/`.d.mts`、
-        纯类型依赖声明出口）、`not-source`（与 vitest 面同义：src 下的非源码资源）、
-        **`facade`（本面增补）**：域门面 `interface.ts`——转译后**可能有运行时代码**
-        （装配/卸载转调、re-export），只是本身不做裁决，vitest 面的 `type-only` 不含此义、
-        故另立一值）、**`not-mutated`（本面增补）**：是源码、有运行时实现但有意不进变异面。
-        同一条 glob 也要按事实拆分：notifier 的 `**/deps.ts` 现为两条——`server/*/deps.ts`
-        （7 个纯类型域出口，`type-only`）与 `channels/impl/system/deps.ts`（含值导入与真实
-        默认实现，`not-mutated`，是否纳入度量待裁决）。
-      · `$noMutationPackages`：该包不进变异面 ⇒ 源码全覆盖断言**不适用**（不是「通过」）。
-        该包没有可判定的变异面，登记本身即对该事实的声明（跟踪 #690 S6/S8 / #773，见
-        #773 批 B / #710 §2-2）。
-    **基线陈旧观察（只观察、不判红）**：基线只判「上升」，故另有一段只打印的观察面覆盖三个
-    从未被看见的方向——①**计数比实测宽**（实测 < 基线，棘轮比现实宽）；②**包键悬空**（条目
-    的键在树上没有 `packages/<名>/src`）；③**引用悬空**（质量证据 id 里的路径引用在树上解析
-    不到，该证据会因对象消失而被当作「改善」自动清理，与「违规真被修好」在报告上同形）。三条
-    判据都落在形状上（包目录用分析本体的同一推导；引用取「id 按 `|` 切出的每个 token」，解析
-    基准为 `src` 相对与包相对二者之一命中即可），**不设白名单**：合法的长期豁免指向的是**仍然
-    存在的证据**，在三条判据下都命中「不陈旧」；而「计数比实测宽」问的是「基线记的还是不是树上
-    量出来的那个数」，与代码对错无关，没有豁免能让一个过期数字合法地留在基线里。观察附比对面
-    （扫了几个条目、比对几个包、几项结构计数、几条证据引用），使「0 条」可证伪；未分析的包
-    不计也不谎报。判红与否留给维护者裁决（本段不接 `failures`）。
-    另含 `src ⊆ ∪mutate ∪ ∪excludes` 全覆盖断言（新增 src 未被变异面或排除面覆盖即红）；
-    `coverageExcludes` 进的正是该断言的 `∪excludes`，故它同时就是上面那条质量证据通道。
-    `$noMutationPackages` 成员**不适用**该断言；其 `dir-imports-baseline.json` 里的
-    `uncoveredSrcFiles: []` 是「未登记拓扑时该字段恒为空」造成的已知假绿，不是「已覆盖」的
-    证据——判绿输出会显式声明「源码全覆盖断言不适用」，不得读作已验证全覆盖。两处都未登记的包
-    仍是 fail-closed；拓扑文件整份缺失或内容非对象时本门禁自身判红（无从判定，输出
-    `[topology] 变异拓扑单一事实源缺失` / `…顶层不是对象` 并 exit 1），
-    `scripts/test/workflow-assert.test.ts` 的「单一事实源在位」断言保留为冗余兜底，不再是唯一兜底。
-    死声明判据为**值面判死、类型面豁免**：`deps.ts` 的 `import type` 是声明即完整性，不参与
-    死声明计算（#733 M0a）。**可见度边界**：只管依赖方向与环路，不管符号签名。
-  - **测试导入面判据（I8①，#767 B0 切片 3b；与上一条同属本门禁，不新增 workflow）**：
-    `test/unit/**` 下的文件不得 import 包根组合根 `src/index.ts`、构建产物面 `lib/**`、
-    客户端面 `src/client/**`——单元层是白盒直连 `src/server/<域>/impl/<块>/`，经组合根导入
-    等于把装配顺序与服务面带进单测。判据面刻意只取这三类「方向必错」的目标：
-    `test/helpers.ts` 等基础设施不在 `test/unit/**` 内故天然放行；`test/e2e/**` 与
-    `test/integration/**` 各有产物与浏览器语义、**本轮不判**（I8 判据的 ②③ 压后）；「单元层
-    只允许直连本域 impl」是 `docs/ARCHITECTURE-METHOD.md` §8 的**目标形态**，随 B1–B3 的
-    结构搬迁落地，本轮不作硬判据——否则 notifier / provider-usage 的既有同包跨域取用会整片
-    判红，那是搬迁面不是判据面。包范围不内嵌脚本常量，随 `--package` 的调用面走
-    （登记在 `scripts/data/gate-scope-registry.json`）。存量两档：本包 13 条进单调基线
-    （随搬迁清零），其他包的证据级条目走 `gate-exemptions.json`；已退役包的条目是否
-    继续保留以该台账的 trackingIssue 与清理条件为准，不在本文复制快照。
-  - **导出面门禁（`scripts/gate/export-surface-snapshot.mjs`；#669 PR1 / #733 M0+M2a / N0(B)）**：
-    `tsc --declaration` 产物是包对外契约的编译期镜像，固化为入库基线
-    `scripts/data/<pkg>-export-surface.json`，重构前后零 diff 即机器证据。粒度两条（**逐入口**）：
-    ① 每个入口的顶层导出符号集（name + isType）——增删改导出符号都红；② **每个入口内导出面
-    符号的定义块**（该入口前缀所辖全部 `.d.ts` 里、名字在**该入口**导出面的 `export declare ...`
-    块，按名过滤后比**块多重集**）——被比对到的块，签名/泛型/联合改写即红；声明块搬去哪个
-    文件不影响。**该集合不是「全部声明块」**：打印的总数是全部 `.d.ts` 的顶层声明块数，判据
-    比对的只是其中「名字在该入口导出面」的块，两者不要求相等（verbose 分列「当前 / 基线」）。
-    **入口模型**（#733 M2c 后续 N0(B)；模型本身即判据，勿读作实现细节）：入口集 = `package.json`
-    的 `exports` 中带 `types` 条件的子路径（显式排除 `./package.json` 这类无 `types` 的）；
-    `typesTarget(e)` = `exports[e].types` 去掉 `./lib/` 前缀后的**本次 emit 产物**相对路径
-    （解析根 = tsc `--declaration` 产物，与是否已 build 无关）；`prefix(e)` = `dirname(typesTarget(e))`，
-    每个 emit `.d.ts` 按**最长前缀**归属，**同长度多命中判红**、**未被任何前缀归属判红**（不得
-    静默丢弃）；**每入口至少辖 1 个 `.d.ts` / 1 条声明块**、各入口 `typesTarget` **互不相同**，
-    否则判红。基线形态 v2（兼容形态，两个既有消费者零改动）：`{ package, exports, declBlocks,
-entries }`——兼容字段 `exports` = **主入口**的导出面、`declBlocks` = **全部块的多重集**；
-    `entries[e]` = `{ types, exports, blocks: { 名: [块…] } }`（`exports` 取该入口 `typesTarget`
-    单文件的导出面，**不是**前缀所辖全部文件的导出名并集——实测 152 ≠ 100）。自洽断言常驻：
-    `exports == entries["."].exports`、`declBlocks == 各入口块的多重集并集`（逐条相等，禁止用 Set）。
-    **可见度边界（#733 M2c R4 + 独立复核对抗实测，勿读作只有两类）**：
-    ① `export interface` / `export type` 无 `declare` 关键字，进不了 ② 的提取器，interface/
-    type 体由 `packages/<pkg>/test/integration/consumer-types.test.ts` 的类型体锚兜住；
-    ② 不在包导出面的域内符号不参与比对（实测四条门禁 + 包内测试全绿）；
-    ③ 导出面里两侧都无定义块的名字被直接跳过（100 个里 32 个，其中 4 个是值符号
-    `readBody`/`writeJson`/`errorMessage`/`isLoopbackRequest`，re-export 自 `shared/`）
-    ——其签名改动无任何判据覆盖；
-    ④ **按名过滤的域内残块**：前缀内但不在该入口导出面的块不参与按名比对——当前实例 =
-    `client/locales.d.ts` 的 `en`/`zh`（`./client` 4 块里的 2 块），属 ② 的一个实例而非新增类；
-    要覆盖须改为「不按 exports 过滤」（会显著收紧，须另裁决）。
-    **同一入口内同名多块的分支当前不构成判据**（实测 `.` 101 块、`./client` 4 块，各自块名无
-    重复）；跨入口同名（`apply`/`inject`）各归各入口比对才是 N0(B) 的核心收益——旧实现
-    `declMapFor` 的 `Map.set(name, block)` 只留排序末块，改**宿主** `apply` 签名实测 exit=0
-    （漏判）、改客户端块才红（归属错误）；F-1（旧 `extractExports` 只读 `index.d.ts` ⇒ `./client`
-    入口零判据）同样已修。提取/归属实现抽到 `scripts/lib/surface-extract-lib.ts`（门禁与 fixture
-    自测同一实现，§9 禁止双轨）。
-  - **新增导出准入（`export-surface-snapshot` 内的分类判据；#733 M2a-3.5）**：目标不变式是
-    包导出面 ⊆ 安装面 ∪ 配置面 ∪ 契约面，**当前只对「新增导出」强制**——新导出必须在
-    `scripts/data/<pkg>-export-faces.json` 的 `faces` 显式登记三类面之一，未登记判红。
-    **存量尚未分类**：dsh-notifier 实测 `faces = {}` / `legacy = 100`，100 个存量符号全走
-    `legacy` 白名单（`legacy` 不属三类面之一），存量分类（保留 / 移除清单）是 M2b 的一等
-    交付物，本阶段不预判。`legacy` 上**没有**机器判据阻止其增大：`checkExportFaces` 只强制
-    「无重复 / 条目必须仍在导出面 / 与 `faces` 互斥」，把新符号塞进 `legacy` 可绕过准入判据
-    ——那是一次显眼且可评审的登记文件改动，本判据的价值是让「静默增长」不可能（口径与
-    `scripts/lib/export-faces-lib.ts` 的注释同源，可用 `node --input-type=module -e` 直接复现）。
-    判据实现 `scripts/lib/export-faces-lib.ts` 被门禁与 fixture 自测复用（§9 禁止双轨）；
-    `--snapshot` 只写基线、不碰登记文件，故「更新基线」不会顺手把新符号变成合法导出。
-    **判据的论域 = 主入口（`.`）的导出面**：非主入口（如 `./client`）只进导出面快照比对，
-    不喂 `checkExportFaces`——客户端入口首次出现独有导出（UI 组件/类型）时无法归入三类面，
-    只能塞 `legacy`，与 M2b「legacy 归零」冲突（同写在 ARCHITECTURE-METHOD §6 与门禁自述）。
-- **跨包类型可达闭包（`pnpm pack:check` 内；#733 M2a-3.1）**：源面声明了 cordis 声明合并
-  （`declare module "@deepseek-ai/cordis"`）⇒ 该合并必须落在 tarball 内 `lib/index.d.ts` 的
-  相对 import 闭包内。写在源 `.d.ts` 的合并不会被 emit，消费方按包名导入时服务面与事件面
-  全部失类型，而既有门禁都看不见（实证：`packages/dsh-notifier/src/service.d.ts`）；判据
-  实现 `scripts/lib/dts-cordis-merge-lib.ts`（含正反 fixture 自测）。
-- **`exports[].types` 可解析（`pnpm pack:check` 内；#733 M2c 后续 N9）**：发布物（tarball）
-  每个**带 `types` 条件**的导出子路径，其 `types` 必须指向包内真实文件。实证缺陷：
-  `exports["./client"].types` 曾写 `./lib/client.d.ts`（实际产出 `lib/client/index.d.ts`），
-  严格 TS 消费方按包名子路径导入时静默降级为 `any`（TS7016），而 `pack:check` /
-  `contract-check` 都看不见（后者只断言 `exports['./client']` 键存在）。当时在全部有
-  客户端的包中实测到该缺陷；当前清单为 dsh-notifier / dsh-mcp-manager /
-  dsh-provider-usage，判据面对全部包生效、不留切片。判据实现
-  `scripts/lib/exports-types-lib.ts`——与导出面快照门禁**共用**「`exports[].types` → 产物
-  相对路径」映射，但**判的是不同产物**（此处判 tarball，门禁判 emit 产物），故不是双轨；
-  消费方探针：隔离目录软链 `node_modules/@wingsky-1/<pkg>` → 包目录 + `--strict
---moduleResolution bundler`，当时的四个客户端包实测统一为「对照组主入口 exit=0 / 子路径修复前 TS7016 /
-  修复后 TS2322」。
-- `assertClientSourceContract`（smoke-lib）：兼容三种产物形态（纯净 wrapper /
-  React externals / legacy），断言 `"use strict"`、契约外壳、Symbol.toStringTag、
-  `factory: function(`、load 注册。
-- **插件清单单一来源**（issue #36）：某插件是否参与聚合/发布校验，唯一事实源是
-  `scripts/data/plugins-manifest.json`。四个脚本共用 `plugins-manifest-lib.ts` 的目录
-  枚举（`isDirectory` 过滤 + 排除聚合包 + 稳定排序）；其中 `aggregate.ts` 与
-  `pack-check.ts` 另做「packages/ 目录集 == manifest.active ∪ standalone 集」双向
-  相等断言，以及聚合 deps 键集 / patch id 集对 active 的双向相等断言。
-  - **新增插件**：建目录后必须同步把目录名加入 `active`（参与聚合的常规插件）
-    或 `standalone`（独立发包、不进聚合包，如 demo 演进包），否则全部门禁红
-    （opt-in fail-closed 设计：防止半成品目录被自动卷进聚合 patch 与发布管线）；
-  - **独立发包插件**（`standalone`）：与 active 同样参与目录登记、pack tarball
-    校验与发布管线，但不出现在聚合包 deps 与聚合 cordis.patch.yml 中；
-    聚合 deps 误引 standalone 包会被 fail-loud；
-  - **退役插件**：删除 packages/ 目录（git 历史保留），并在 `retired` 数组登记
-    `{ name, reason, successor }` 档案；
-  - `active`/`standalone` 刻意**不自动生成**：它们就是「当前有哪些插件」的人工确认点，
-    自动枚举会退回「目录即事实源」的 fail-open 老路；
-  - schema 加载/校验逻辑只有一份：`scripts/lib/plugins-manifest-lib.ts`（纯函数，
-    入口脚本只喂数据），测试见 `scripts/test/plugins-manifest.test.ts`。
-  - `dshPeerContracts` 记录每个 active/standalone 包必须声明的官方 peer 成员（不记录版本）；
-    peer 成员删除/新增会在 catalog 门禁失败，聚合包不进入该合同。
-  - 聚合包没有顶层 DSH peer，安装前 preflight 不会替子包做兼容判断；聚合安装后的 web 启动
-    逐 row preflight/health 才是最终验证，不能只看 `dsh plugin add` 返回码。
-- **复杂度与维护性形状门禁（#722 阶段五，#1174）**：`pnpm lint` = ESLint `complexity` +
-  `sonarjs/cognitive-complexity` + `max-lines-per-function` / `max-lines` / `max-depth`，跑在
-  `packages/*/src`、`packages/*/test`、`shared`、`scripts` 的完整默认面上（不排除测试与脚本）。
-  - **工具链隔离**：lint 工具链装在 `tools/lint`（刻意不在 `packages/` 下）——typescript-eslint
-    需要 TypeScript 的 compiler API，而仓根 `typescript` 是 tsgo 7.x（无 API，且根 `tsc` 由它
-    提供、各包 build/typecheck 依赖它）。pnpm 的子包隔离让 lint 专用的 TS 6 与根 tsgo 共存；
-    `scripts/test/lint-toolchain.test.ts` 逐条钉死该前提——隔离一旦被破坏，失败形态是
-    「lint 全绿但没在跑规则」或「build 悄悄换了编译器」，两者都不会自己报出来。
-  - **阈值唯一事实源**：`scripts/data/gauntlet.config.json` 的 `complexity` 段。起步值 =
-    全域实测最大值（cyclomatic 78 / cognitive 84），只拦新增劣化；收紧路线与目标见 issue #732。
-  - **维护性形状约束（#1174）**：三条规则均按 `error` 启用；事实源是
-    `scripts/data/gauntlet.config.json` 的 `lint.maxLinesPerFunction` / `lint.maxLines` / `lint.maxDepth`，
-    当前为 120 / 600 / 4。两个行数规则显式设 `skipComments:true` 与 `skipBlankLines:true`，
-    函数行数规则显式设 `IIFEs:true`。
-  - **与 CRAP 的关系**：`pnpm crap` 的圈复杂度**取自同一条 ESLint 规则**（`Linter` API + 阈值 0
-    枚举全部函数），不实现第二份算法——两者是同一事实源的消费方，不存在口径漂移面。
-  - **规则面与类型感知（#764）**：非类型感知的 `tseslint.configs.recommended` 打底；三条
-    type-checked 规则（`no-floating-promises` / `no-misused-promises` / `await-thenable`）与
-    `sonarjs/deprecation` 挂在 `packages/*/src/**`（`parserOptions.projectService`，用 `tools/lint`
-    里的真 TS 6）。**该面是刻意的最小面**：类型感知要建 program，成本随文件数走；更要紧的是
-    sonarjs 的 typed 规则**缺 program 时静默 `return {}`**（typescript-eslint 的
-    `getParserServices` 则会抛错），所以给一条 typed 规则配一个没有 program 的面 = 假绿。
-    扩面必须同时给那个面配 `projectService`。
-  - **死代码两条核心规则（#875 批次 1.3）**：`no-unreachable` + `no-constant-condition` 按 error 铺在
-    TS 面与 JS 面两侧。缺口成因是本配置只 spread 了 `tseslint.configs.recommended`，**ESLint 核心
-    recommended 从未进入**（实测反例：`.mjs` 与 `.ts` 同一段 `if (false) { return 2; }` 两种扩展名都
-    exit 0）。存量实测 0 命中（量的比默认面更宽的 `lintFiles(["."])` 全仓面：1013 个文件 vs
-    `pnpm lint` 默认面 941 个），故未挂 `eslint-suppressions.json`。
-    **覆盖边界（勿读成「不可达代码已被完全覆盖」）**：只覆盖**语法层可判**的死代码——常量条件与
-    `return` / `throw` / `break` / `continue` 之后的语句；**不覆盖跨函数数据流不可达**（核心规则没有
-    program，答不出「这个分支永不成立，因为上游恒返回某值」）。另两条实测细节：① **未配 options，
-    `checkLoops` 取默认 `allExceptWhileTrue`**——`while (true)` / `for (;;)` 仍合法（`while (0)`、
-    `do...while (false)` 照报）；默认面上真正靠这条豁免兜住的只有 provider-usage 的流式消费循环
-    （`src/server/execute/generate.ts:840`）一处。`test/helpers.ts:105` 的 `for (;;)` **没有 test
-    表达式、规则对它直接跳过**，属规则层免疫，配成 `"all"` 也不报——故配 `"all"` 的真实爆炸半径是
-    新增 1 个 error，不是「红一片」。② `no-unreachable` **不把常量条件的分支体本身**判成不可达（归
-    `no-constant-condition`），但分支体**内部**由 `return`/`throw`/`break`/`continue` 造成的不可达
-    照报。判据见 `scripts/test/lint-toolchain.test.ts` 的对应一测（门禁面与产品面各一组）。
-  - **警告预算是硬判据**：阈值在 `gauntlet.config.json` 的 `lint.maxWarnings`（只许降，上调由
-    `threshold-monotonic.mjs` 判红）；入口对 `errorCount + warningCount` 求和判定，**读不到预算
-    即 fail-closed**。ESLint 自带的 `--max-warnings` 在本仓无效（参数会被入口的参数过滤丢弃）。
-  - **存量基线与「只许收缩」棘轮**：`eslint-suppressions.json` 承载已登记为 error 的规则的存量；
-    正式形状存量及当前状态一律以该文件为准，本段不硬钉数量。既有面外测试探针的 `count:2` 单独保留；默认面
-    曾显示的「基线已抑制 2 处」实际来自
-    `packages/dsh-notifier/src/server/events/impl/session/index.ts` 的 2 条 inline
-    `sonarjs/deprecation`，并非 52 处 bulk 迁移债，旧说明已过期。官方 Bulk Suppressions 的两个硬
-    约束决定了流程：只有 **error** 级规则会被抑制，且**创建/修剪只能走 CLI**（Node API 只应用）。
-    维护动作（两条命令的口径都在这里，别处不再复述）：
-    - 修剪（完整默认面）：`./tools/lint/node_modules/.bin/eslint --config tools/lint/eslint.config.js --prune-suppressions --suppressions-location eslint-suppressions.json <完整默认面>`
-    - 新增挂账只做定向生成：`./tools/lint/node_modules/.bin/eslint --config tools/lint/eslint.config.js
-      --suppress-rule max-lines-per-function --suppress-rule max-lines --suppress-rule max-depth
-      --suppressions-location eslint-suppressions.json <完整默认面>`；不用 `--suppress-all`，避免把
-      无关 error 一并入账。
-    官方只在 CLI 侧检查「不再出现的条目」，Node API 的 `lintFiles` 会把 `unused` 直接丢弃；CLI
-    prune 本身是收缩动作，不是失败。`tools/lint/bin/lint.mjs` 仍自补棘轮：已修复或删除的存量若保留
-    在基线中会判红，并打印可照抄的 prune 命令；增量子集只核对实际跑到的文件及已删除文件，完整默认面
-    覆盖全部当前文件与已删除文件。含义是「修掉存量必须同步收缩基线」，基线只能单向下行。
-    bulk 只识别「文件 + 规则 + count」，不能阻止同文件内旧债换新债，也不能阻止已挂账函数继续变长；
-    触及挂账区域的 PR 必须人工审 diff 补足。清债 PR 须保持行为等价，并在同一批同步 prune。
-  - **correctness 新规则的准入**（#764 A5 决议）：只收**实测零误报**的 correctness 规则，一次不进
-    超过三条；上述维护性形状约束与 correctness 准入是两类判据，不套用零误报口径，也不放宽这里的准入。
-    `sonarjs` 的非类型感知 problem 面**整体不启用**（实测 242 处命中经逐条复核真问题为 0：门禁脚本
-    调 `git`、`=== undefined` 防御判空、测试里的假 `/tmp/` 路径与负例夹具、字符串数组的确定性
-    排序……），且那批规则无任何配置项可收窄误报。**升级 `eslint-plugin-sonarjs` 时新增规则默认
-    不启用**，须先按上述标准实测（依据：Microsoft .NET warning waves 的 opt-in 语义，
-    typescript-eslint 对稳定配置的 semver 承诺——规则增删只在大版本）。
-- **本地提交门禁（#722 阶段五，lefthook）**：`pnpm install` 经 `prepare` 自动装钩子。
-  - `pre-commit`：`lint-staged` 只把**本次 staged 的源文件**交给 `tools/lint/bin/lint.mjs`，
-    秒级；复杂度超阈即拦下本次提交（staged 之外的存量超标函数不影响提交）。
-  - `commit-msg`：`commitlint` 校验 Conventional Commits（规则集用官方 `config-conventional`，
-    未做自定义放宽——实测与本仓既有提交实践兼容）。
-  - **职责边界**：钩子是「提交瞬间的最内层」，不做 build / typecheck / 变异 / 覆盖率，
-    **不替代** `gate:changed` / `gate:pr` / `gate:full`（分层口径见根
-    [AGENTS.md 门禁矩阵](../AGENTS.md)）。钩子配置见根 `lefthook.yml`。
-- **新增/修改客户端后**：`pnpm gate:pr` 全绿再提交（= 全仓 build/test/typecheck + 全仓
-  产物闸 + 廉价全仓一致性闸；迭代中用 `pnpm gate:changed`，`gate:full` 在其上另收豁免到期台账。
-  分层口径与「改动类型 → 归属层」对照表见根 [AGENTS.md 门禁矩阵](../AGENTS.md)）。
+当前 PR/main 必过检查以 [ci/manifest.mjs](../ci/manifest.mjs) 为唯一清单，执行入口是
+`pnpm check`（工作树改动）/ `pnpm check:pr`（以 `origin/main` 为基）/ `pnpm check:all`（全仓），
+CI 由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 的 plan / package / static / gate 骨架调用同一执行器。
+检查分两层：
+
+- **package job（按受影响包展开）**：`pkg-build`（构建含依赖的包）、`pkg-test`（包内测试）、
+  `pkg-typecheck`、`pkg-export-surface` 与 `pkg-artifacts`。
+- **static job（按改动类别选择）**：`lint`、`format`、`source-rules`、`aggregate`、`docs` 与
+  `ci-self-test`（`node --test ci/test/*.test.mjs`）。
+
+具体契约：
+
+- **包测试与客户端契约**：`pnpm test` 逐包跑测试；客户端契约由测试与 `test/smoke-lib.ts` 的
+  `assertClientContract`（复用 `scripts/lib/client-contract-lib.ts`）断言 load id === 包名、
+  `apply/inject` 装配与产物形态。`exports["./client"]`、`src/client/index.ts` 等联动由
+  包构建、产物检查与测试共同覆盖。旧的集中 contract 门禁已退役。
+- **导出面基线**：`node ci/checks/export-surface.mjs` 从构建后的 `lib/*.d.ts` 提取每个带
+  `types` 的导出子路径顶层导出符号，与 `packages/<pkg>/export-surface.json` 比对；新增/收窄
+  导出面须用 `--snapshot` 更新并随 PR 提交。该基线在 `ci/policy.json` 的 `protectedPaths` 内，
+  改它须维护者 `approved` 标签。
+- **包产物检查**：`node ci/checks/package-artifacts.mjs` 校验 `exports` 目标在磁盘上存在，
+  以及有 `build` 脚本的包具备 `lib/index.js`、`README.md`、`LICENSE`、`cordis.patch.yml`
+  （有 `./locale/*` 时另要 `locale/en.json`）。
+- **源码规则**：`node ci/checks/source-rules.mjs` 执行四条规则——`no-runtime-value-import`
+  （host/shared 源码只允许官方/工作区包的类型导入）、`no-direct-home`（走
+  `shared/dsh-home.ts` 的 `dshHome()`）、`no-host-module-state`（宿主端包无模块级
+  `let/var`）、`no-src-tests`（无遗留 `*.src.test.*`）。退出码三态：0 通过 / 1 违规 /
+  2 读取或解析失败。
+- **聚合 patch**：`node ci/checks/aggregate.mjs` 从各 active 包 `cordis.patch.yml` 的 insert
+  行生成 `packages/dsh-plugins-all/cordis.patch.yml`；`--check` 校验漂移。改独立包 patch 后
+  必须重新生成。
+- **lint 与复杂度**：`pnpm lint` = `node tools/lint/bin/lint.mjs`。阈值只读
+  [ci/policy.json](../ci/policy.json) 的 `quality.global`：`complexity.cyclomatic`、
+  `complexity.cognitive` 与 `lintWarnings` 警告预算（当前 0），工具链隔离在 `tools/lint/`
+  （自带 TS AST 依赖，与仓根 tsgo 7 共存）。旧的 shape 规则（`max-lines` /
+  `max-lines-per-function` / `max-depth`）、ESLint 存量抑制文件与 CRAP 门禁已退役；
+  违规应修代码，不能靠调低预算或加豁免绕过（policy 改动受 `policy-monotonic` 与 `approved`
+  约束）。
+- **格式**：`pnpm format:check` / `pnpm format`（Prettier）；忽略面见 `.prettierignore`。
+  纯格式化提交登记到根 `.git-blame-ignore-revs`。
+- **文档检查**：`node ci/checks/docs.mjs` 校验根 README、各包 README、`docs/**`、
+  `AGENTS.md`、`agents/**` 与 `.dsh/skills/**` 的相对链接及包描述占位符。
+- **插件清单**：某插件是否参与聚合/发布校验的唯一事实源是 `scripts/data/plugins-manifest.json`
+  （`active` / `standalone` / `retired`）；`ci/checks/aggregate.mjs` 与各包构建/发布共用
+  `scripts/lib/plugins-manifest-lib.ts`。新增插件必须同步登记 active 或 standalone，独立包与
+  聚合包禁双装。`dshPeerContracts` 登记每个 active/standalone 包必须声明的官方 peer 成员，
+  版本来自 `pnpm-workspace.yaml` catalog；`pnpm catalog:sync-peers` 投影精确版本，生成器
+  fail-closed，升级 catalog 后重跑并提交各包 `package.json`。
+- **本地提交门禁**：`pnpm install` 经 `prepare` 安装 lefthook；`pre-commit` 只对 staged
+  源文件跑 `lint-staged`（Prettier + lint），`commit-msg` 跑 commitlint。钩子不替代
+  `pnpm check` / `pnpm check:pr` / `pnpm check:all`，也不跑 build / typecheck / 覆盖率 / 变异。
+- **客户端改动后**：`pnpm check:pr` 全绿再提交；改构建链 / 包结构 / 发布前用 `pnpm check:all`。
+  完整的四个时刻与退出码语义见 [docs/ci.md](ci.md)。
 
 <a id="equivalence-refactor"></a><a id="user-content-equivalence-refactor"></a>
 
@@ -924,11 +464,11 @@ entries }`——兼容字段 `exports` = **主入口**的导出面、`declBlocks
    不会打「超阈 N 项 / M 文件」。按面跑是必须的：不带 glob 会把面外存量一起报出来
    （压到 10/15 实测全仓 error 234，其中 `scripts/**` 面 0 条，其余全在 `packages/**` / `shared/` /
    `tools/`，rc=1 属预期，别误判成自己改坏了）。
-   探针不是门禁——它临时改的是全局事实源（如 `gauntlet.config.json` 的 complexity 段），
-   留在工作区等于把阈值悄悄降了，而且**没有闸会替你发现**：实测把 cyclomatic 从 78 压到 10，
-   `threshold-monotonic` 仍 rc=0（它只管覆盖率 / 变异 / lint 警告预算三个维度）。这条单调性
-   缺口已立项（#843 的 M3）——在它补齐前，本条「立刻还原」是唯一防线。
-   #839 的做法：压到 10/15 → 跑 `scripts/**` 面 → `git checkout --` 该文件，并复核 `git status` 里该文件已干净。
+   探针不是门禁——它临时改的是策略事实源 `ci/policy.json` 的 `quality.global.complexity`
+   （属受保护路径，改它须评审与 `approved` 标签）。留在工作区等于把阈值悄悄降了——该改动
+   会由 `ci/policy-compare.mjs` 的单调比较拦住，但仍必须用完立刻还原：
+   #839 的做法：临时压到 10/15 → 跑 `scripts/**` 面 → `git checkout --` 该文件，并复核
+   `git status` 里该文件已干净。
 2. **机制性等价性检查器**：把基线版与改动版各自解析成 AST，抽取**字符串 / 模板 / 数字字面量、
    正则、对象字面量键、`process.exit(n)` / `process.exitCode = n`** 的多重集做差集。
    差异只允许两类：**空**，或抽函数**必然**产生的「结构回声」（返回对象与解构参数使同一键计数 +N）。
@@ -939,18 +479,17 @@ entries }`——兼容字段 `exports` = **主入口**的导出面、`declBlocks
    （分支顺序对调、条件取反、状态少复位一次）只要没有增删上述记号，仍照样报 0。本件通过**不替代**
    第 1 件与第 3 件，三件仍须齐备。本节开头 `stripComments` 那次（F5 / F5b 双绿、种回 bug 才由
    F5c 打红）是同型误用：把「已有信号全绿」读成等价证据。
-3. **归属自测 + 被改函数的差分对拍**：先 `grep -rl '<脚本名>' scripts/test/` 找归属用例并全部跑通；
+3. **归属自测 + 被改函数的差分对拍**：先跑相关包测试与 `node --test ci/test/*.test.mjs`；
    再对**被改的每个纯函数**做「旧实现（`git show origin/main:<file>` 取原文）vs 新实现、同输入」
    对拍。第 2 件覆盖不到的那一层由这一件兜住——它针对的正是**被改的那个函数**。
 
 适用范围：三件套针对**不在覆盖率 / 变异面内**的代码（`scripts/**`、构建链、门禁脚本）——这类改动
-的行为等价性没有任何自动信号兜底。重构 `packages/<pkg>/src` 时，CI 的 PR 切片变异（#742 阶段 1）
-与 `gate:full --with-coverage` 会免费再给一层信号，但它只证明「判据仍被杀」，不证明判据没被
-改弱，所以替代不了第 3 件；包内重构的证据分级与「实验放探针 worktree」纪律见
+的行为等价性没有任何自动信号兜底。重构 `packages/<pkg>/src` 时，质量流程的全量覆盖率与变异分片
+会免费再给一层信号，但它只证明「判据仍被杀」，不证明判据没被改弱，所以替代不了第 3 件；包内重构的证据分级与「实验放探针 worktree」纪律见
 [dsh-plugin-hub-refactor skill §8](../.dsh/skills/dsh-plugin-hub-refactor/SKILL.md#user-content-8-重构之后的验收复杂度与等价性)，
 本节不复述其口径。
 
-三件都过之后，再让 `pnpm gate:pr` 全绿 + CI 绿，并按
+三件都过之后，再让 `pnpm check:pr` 全绿 + CI 绿，并按
 [PR 评审 skill](../.dsh/skills/dsh-plugin-hub-pr-review/SKILL.md) 派**上下文独立**的对抗子代理复核一次
 （#839 的实践：两个子代理分工不重叠——语义等价性 / 门禁与测试质量；用例规模见 `df68b9b` 提交
 信息，本规程不复述它——离了脚本与粒度就不可复跑）。**声称「零行为变更」时，三件的实测输出要

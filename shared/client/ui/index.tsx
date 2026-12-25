@@ -3,25 +3,18 @@
  *
  * 档位：§2.4 档 C（跨包共享，仓库根 shared/）。从 dsh-provider-usage 的端内面
  * （src/client/shared/ui/）上提而来，生产消费方 ≥2（provider-usage / notifier），
- * 由 scripts/gate/verify-shared-fanin.mjs 按生产 src 口径实时派生，不手抄快照。
+ * 本文件由构建期内联进各消费包产物，不单独发布；行为契约见 shared/README.md。
  *
  * 职责：把「按钮 / 字段 / 分段器 / 状态点与徽标 / 容器」五种最常复用的呈现收成
  * 一处定义；各包只剩 variant 与内容不同。文案走各包 locales.ts，色值走各自
  * style.css，本层零文案零色值。
  *
- * 【为什么是单文件（本层最容易被下一个人「好心拆开」的形状约束）】
- * verify-shared-fanin.mjs 的枚举口径是 **shared/ 下每个 .js / .d.ts 文件**（本仓
- * shared 是 TS 化 + 原地 emit，故枚举到的是 tsc 产物），每个文件聚成一个「模块」并
- * 各自要扇入 ≥2 包。R2 实测：在 shared/client/ 下放两个 0 消费的探针 .ts，tsc emit
- * 之后门禁立刻报
- *     FAIL 值面 client/probe-alpha.js | 0 包（下限 2）：（无）
- *     FAIL 值面 client/probe-beta.js | 0 包（下限 2）：（无）
- * 即 **shared/ 下任何 0 消费的 .ts 都会因 emit 成 .js 而成为独立模块并判红**。
- * 拆成 button/field/segmented/… 六个文件时，两个包都只从门面 index 导入，五个实现
- * 文件各自 0 消费者 → 直接判红。**单文件是门禁枚举粒度逼出来的唯一可行形状，不是
- * 风格偏好**；代价是本文件偏长，故按原语分段并各段自带文件内注释。
- * 将来若要拆文件，前置条件是先解决「每个文件都得有 ≥2 个包直接 import」这条约束
- * （例如把门面也变成按原语分片的多个入口，且两个包都逐一 import 每个分片）。
+ * 【为什么是单文件】
+ * 跨包原语只维护一份实现与一句契约；拆成 button/field/segmented/… 多个文件时，
+ * 两个包都只从门面 index 导入，会让子文件各自失去明确的消费方与测试归属。
+ * 单文件是当前共享层契约下的刻意选择，不是风格偏好；代价是本文件偏长，故按原语
+ * 分段并各段自带文件内注释。将来若要拆文件，须先评估每个子文件的消费方、测试归属，
+ * 并同步更新 shared/README.md 的冻结契约与质量测量面。
  *
  * 【React 为什么要值 import（本仓对 shared/client/** 的禁令与 JSX 运行时的冲突）】
  * 仓库根 tsconfig.base.json 定的是 `"jsx": "react"`（经典运行时，JSX 编译成

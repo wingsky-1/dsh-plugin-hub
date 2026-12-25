@@ -109,12 +109,11 @@ S6 两桶分诊。混合时先统一严重度标尺（见 dsh-plugin-review/refe
 
 ## S1 门禁实证（先跑起来，再读码）
 
-> 「全量门禁」是旧称：下方五条是根 [AGENTS.md 门禁矩阵](../../../AGENTS.md) `pnpm gate:full` 档的
-> 真子集，完成定义以该矩阵的**改动归属层**为准；本清单只作评审期的实证基线，不替代该矩阵。
+> 全量门禁以根 [AGENTS.md 门禁](../../../AGENTS.md) 与 [docs/ci.md](../../../docs/ci.md) 为准；
+> 本清单只作评审期的实证基线，不替代完成定义。
 
 1. **本地实跑全量门禁**（后台执行，期间继续 S2 读码）：
-   `pnpm gate:pr`（全仓口径；旧写法 `pnpm build && pnpm test && pnpm contract && pnpm pack:check && pnpm typecheck`
-  自审计 P0-1 起已更弱——三闸不再由 `pnpm contract` 执行）。
+   `pnpm check:pr`（以 `origin/main` 为基模拟 CI PR 计划；收尾/发版前用 `pnpm check:all`）。
    PR body 声明「全门禁绿」时必须亲自复核，不能只信 CI。
 2. **后台 job 输出收集用 marker 检查法**：全量门禁输出数千行，
    以各阶段成功标记 + 最终 exit code 为准确认，不逐行读。
@@ -234,7 +233,7 @@ patch id 规范 + 改独立包 patch 后重生成聚合 patch｜Conventional Com
 分桶之前，每条发现都要写两行账，**没有账就不许进例外候选（下文沿用桶③编号）**：
 
 - **成本**：预计改动文件数与行数量级；是否需要新增判据；是否必须重跑门禁与 CI
-  （一轮 ≈ 一次 `gate:pr` + 一次 CI，几十分钟）。
+  （一轮 ≈ 一次 `check:pr` + 一次 CI，几十分钟）。
 - **影响**：是否落在**本 PR 自己的改动面上**（本 PR 引入或触碰的代码/测试/文档）？
   是否影响用户可见行为？不修的最坏后果与触发条件各是什么？
 

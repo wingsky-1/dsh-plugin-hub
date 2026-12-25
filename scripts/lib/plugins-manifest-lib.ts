@@ -6,7 +6,7 @@
  *
  * `scripts/data/plugins-manifest.json` 是「某插件是否参与聚合/发布校验」以及
  * 「该包必须声明哪些 DSH 官方 peer」的唯一声明处：
- *   - aggregate.ts / pack-check.ts / contract-check.ts / verify-npm-layout.ts 共读；
+ *   - 聚合检查、构建/发布脚本与包检查共读；
  *   - 断言逻辑只有本文件一份，入口脚本只喂数据（对齐 client-contract-lib 的
  *     「stub/实现同源」纪律，防两处内嵌实现漂移）。
  * schema 说明与 opt-in 设计动机见 docs/DEVELOPMENT.md §4「插件清单单一来源」。

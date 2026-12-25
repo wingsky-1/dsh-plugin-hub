@@ -10,9 +10,8 @@ description: >
   权威文本（本 skill 不重复，只写执行清单与本仓踩过的坑）：
   docs/ARCHITECTURE-METHOD.md §8 测试三层与导入面矩阵、§10 口径与证据纪律；
   docs/DEVELOPMENT.md「测试分层与变异面登记」「Smoke 测试防 flake 纪律」「测试产物零污染纪律」；
-  变异加速与增量口径见 docs/mutation-testing-optimization-guide.md、
-  docs/mutation-speedup-methodology.md。
-  阅读地图（必读→可选）：先读 ARCHITECTURE-METHOD §8（分层与变异面）→ DEVELOPMENT 测试三节（分层登记/防 flake/零污染）→ 变异两篇按需。
+  质量测量口径见 `ci/policy.json` 与 `docs/ci.md`（变异分片由 `ci/quality.mjs` 从源码目录实时派生）。
+  阅读地图（必读→可选）：先读 ARCHITECTURE-METHOD §8（分层与变异面）→ DEVELOPMENT 测试三节（分层/防 flake/零污染）→ `docs/ci.md`。
 ---
 
 # dsh-plugin-hub-testing — 测试的写法与审法
@@ -38,8 +37,9 @@ node 环境）、`test/client-dom/**`（要 DOM 的客户端判据，happy-dom�
 新增测试文件后的固定动作（漏一步就是「测试存在但门禁没看见」）：
 
 ```sh
-node scripts/gate/gen-stryker-conf.mjs --sync-test-min   # --min = runner glob 实际文件数
-pnpm stryker:gen && pnpm stryker:check                   # 变异面测试清单与拓扑一致
+# 新增/删除测试文件时：同步该包 package.json test 脚本的 --min（测试文件数下限）
+# 变异分片与测试面由 ci/quality.mjs 从源码目录实时派生，无需另登记
+pnpm --filter ./packages/<pkg> test
 ```
 
 ## 2. 写之前：这条用例守的是什么
@@ -125,21 +125,14 @@ pnpm stryker:gen && pnpm stryker:check                   # 变异面测试清单
 
 ## 8. 收口：变异分、CRAP、覆盖率
 
-- 口径：每段阈值与 CRAP 阈值的事实源是 `scripts/data/gauntlet.config.json`；**不要**改它。
-  CRAP 在覆盖满时等于圈复杂度，所以「CRAP≤N」等价于「把函数压到 N 以内」。
-- 复测命令（走仓库生成的 conf，不要手拼参数）：
-
-  ```sh
-  pnpm exec stryker run stryker.conf.d/<pkg>-<段>.json --force --concurrency 4
-  ```
-
-  `--force` 绕过增量缓存拿真实全量；**不要**用 `--incremental false`（Stryker 10 会把它当成
-  多余位置参数：`too many arguments for 'run'`）。
-- **报告会被别的 `pnpm cov` 清空**（`coverage/` 是共享目录）：跑完一段立刻把
-  `coverage/mutation/*.json` 快照到草稿目录。CLI 不支持 `--jsonReporter.fileName`，要改落点
-  就复制 conf 到 `/tmp` 只改那一行（**仓库 conf 一字不动**——它不是你的门禁）。
+- 口径：覆盖率/变异测量面、排除项与各单元下限的唯一事实源是 `ci/policy.json`；**不要**改它
+  （它属受保护路径，改动须评审与 `approved` 标签，且下限只许升）。
+- 质量测量入口：`pnpm quality`（全仓检查 + 契约 + 覆盖率采集）；完整判分与变异分片在 Quality
+  workflow（`node ci/quality.mjs plan` 看派生分片，单分片本地可跑
+  `node ci/quality.mjs shard --id <shard>`）。报告写到 `coverage/` 与 step summary。
 - 存活/未覆盖逐条分诊（§7 的三分类 + 「没写用例」），然后才是「这一段达标了吗」。
-- 覆盖率与 CRAP 复核：`pnpm cov`（阈值必须 exit 0）、`pnpm crap`（看目标包的超阈项是否清零）。
+- 覆盖率复核：`pnpm cov` 只采集覆盖率（产物 `coverage/coverage-summary.json`）；阈值判分在
+  quality report 中对照 `ci/policy.json`。复杂度以 `pnpm lint` 为准，CRAP 门禁已退役。
 
 ## 9. 评审别人的测试面
 
@@ -168,8 +161,8 @@ pnpm stryker:gen && pnpm stryker:check                   # 变异面测试清单
 - 只 `git add` 显式路径；**同一个文件里别人未提交的 hunk 不要混进你的提交**（要么等对方提交，
   要么用「临时剥离该 hunk → 提交 → 立刻还原」的补丁手术，并在提交信息里写明）。
 - 每条命令**贴实际 exit code**；跑不了就写跑不了与原因，不要写「应该没问题」。
-- 新增/删除测试文件时**同一批**更新登记（`--min`、`vitest.stryker.d/**`），否则门禁会安静地
-  失去下限保护。
+- 新增/删除测试文件时**同一批**更新该包 `package.json` 的 `--min`，否则会安静地失去下限保护
+  （变异分片自动派生，无需手工登记）。
 - pre-commit 钩子里的 `prettier --write` 会把未格式化的老文件整体重排（实测能把 53 行改动放大
   到 1200 行）。若该文件本就不在格式面内，用 `--no-verify` 提交**并手工跑一遍 lint**，
   在提交信息里写明为什么绕过。全仓格式化是独立工作（#762），不要混进行为修复提交。

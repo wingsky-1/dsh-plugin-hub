@@ -7,7 +7,7 @@
 > 证据基线：`66dc2865`；证据为 `路径:行号`（取自该树，后续提交会漂移，以符号搜索兜底）。
 > `src/…` 省略包目录前缀（即 `packages/dsh-provider-usage/`）。
 >
-> 唯一事实源（本文不复述会漂移的计数）：域清单以 `src/server/` 为准；变异段面以 `scripts/data/mutation-topology.json` 为准；阈值以 `scripts/data/gauntlet.config.json` 为准；覆盖率面以 `scripts/data/coverage.config.json` 为准。
+> 唯一事实源（本文不复述会漂移的计数）：域清单以 `src/server/` 为准；质量测量面与阈值以 `ci/policy.json` 为准（变异分片由 `ci/quality.mjs` 从源码目录实时派生）。
 
 ## 四视图导航
 

@@ -11,8 +11,7 @@
  * 1. 编译期：测试内**自含契约签名清单**（下方类型区），与 shared 类型面逐方法 /
  *    逐字段 `Equal` 精确比对——shared 类型漂移（改参/改返/删字段/加方法）→
  *    本文件被 tsc 编译即红。本文件的类型断言在 Node 直跑（type stripping）时
- *    被擦除，因此必须由编译面执行（接线见文件头注释链：scripts/test/
- *    service-contract-wiring.test.ts spawn tsc -p test/tsconfig.json）。
+ *    被擦除，因此必须由编译面执行（包测试/typecheck 跑 tsc -p test/tsconfig.json）。
  * 2. 运行时：静态读取 src/index.ts 源文本，提取 `ctx.provide("wsMcpManager", {...})`
  *    对象的方法名集合 + 参数个数/可选位，与契约清单比对（不多不少）——提供方
  *    删方法/改参数形状逃过 tsc 宽面签名时红。
@@ -179,7 +178,7 @@ type _SummaryKeys = Assert<
 // 任何人把 re-export 换回本地 interface，任一字段增删改都会在这里判红。
 // 这 5 条锁以 export 形式声明：lint 的 warning 预算已无余量（671 上限），而
 // 非导出的 type alias 每条都会记一次 no-unused-vars——断言的有效性由 tsc 编译面给出，
-// 与是否导出无关（接线见 scripts/test/service-contract-wiring.test.ts）。
+// 与是否导出无关。
 export type DtoListEntryMutual = Assert<Same<ClientServerListEntry, McpServerListEntry>>;
 export type DtoListEntryKeys = Assert<Equal<keyof ClientServerListEntry, keyof McpServerListEntry>>;
 export type DtoUiConfigMutual = Assert<Same<ClientUiConfigView, ClientUiConfig>>;

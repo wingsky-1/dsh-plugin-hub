@@ -1,14 +1,13 @@
 /**
  * dsh-notifier — 消费方类型编译用例（源码面类型体锚）。
  *
- * 为什么存在：导出面快照门禁（scripts/data/dsh-notifier-export-surface.json）只比对
- * `export declare const/function/class` 块，对 `interface` / `type` 体**零覆盖**（门禁自述的盲区①）
+ * 为什么存在：导出面快照门禁（packages/dsh-notifier/export-surface.json）只比对导出名与
+ * 值/类型形态，对 `interface` / `type` 体**零覆盖**（门禁自述的盲区①）
  * ——给 `NotifierService` 加一个方法、改一个字段类型，快照不会红。类型体因此由本文件的锚兜住：
  * 逐个 `Equal` / `Same<T, 独立字面量>`，成员增删与类型漂移即 tsc 红。本文件的编译期锚共 **6 条**。
  *
- * 判据在编译期：本文件由 `test/tsconfig.json`（noEmit）经
- * `scripts/test/service-contract-wiring.test.ts` 的真实 `tsc -p` 编译；Node 直跑（type stripping）
- * 会擦掉类型断言，故下面的运行时断言只是「用例没被绕开」的护栏，不构成判据。
+ * 判据在编译期：本文件由 `test/tsconfig.json`（noEmit）经包测试/typecheck 的
+ * 真实 `tsc -p` 编译；Node 直跑（type stripping）会擦掉类型断言，故下面的运行时断言只是「用例没被绕开」的护栏，不构成判据。
  *
  * 写死期望值的纪律：期望值必须是**独立字面量**。用 `T["m"]` 自引用、或 import 包内未导出的类型当
  * 期望值，会让锚与被测类型同步漂移、退化成恒真。
@@ -114,16 +113,15 @@ function _rejectedByType(service: NotifierService): void {
 // ---------------------------------------------------------------- 运行时护栏与自述自检
 
 describe("运行时护栏：导出面确实可从包入口取到", () => {
-  const baseline: { exports: Array<{ name: string; isType: boolean }> } = JSON.parse(
-    readFileSync(
-      new URL("../../../../scripts/data/dsh-notifier-export-surface.json", import.meta.url),
-      "utf8",
-    ),
-  );
+  const baseline: {
+    package: string;
+    entries: Record<string, Array<{ name: string; isType: boolean }>>;
+  } = JSON.parse(readFileSync(new URL("../../export-surface.json", import.meta.url), "utf8"));
+  const entries = baseline.entries["."];
   const self = readFileSync(new URL("./consumer-types.test.ts", import.meta.url), "utf8");
 
   it("包入口的运行时导出恰好是快照基线的非类型导出（增删即 ABI 变化）", () => {
-    const expected = baseline.exports
+    const expected = entries
       .filter((item) => !item.isType)
       .map((item) => item.name)
       .sort();
@@ -136,7 +134,7 @@ describe("运行时护栏：导出面确实可从包入口取到", () => {
   });
 
   it("每个导出面类型导出都有一条 <名字>Shape 类型体锚（逐个覆盖不变式）", () => {
-    const typeExports = baseline.exports.filter((item) => item.isType).map((item) => item.name);
+    const typeExports = entries.filter((item) => item.isType).map((item) => item.name);
     expect(typeExports.length).toBeGreaterThan(0);
     expect(typeExports.filter((typeName) => !self.includes(`type _${typeName}Shape = `))).toEqual(
       [],

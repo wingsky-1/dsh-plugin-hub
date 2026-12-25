@@ -1,7 +1,6 @@
 {
-  // 入面口径（#776 批 4「test 面入面」）：scripts/ 下**全部** .ts/.mts/.cts（build/ ci/ gate/
-  // lib/ release/ test/）都在编译面内，无例外——守卫 scripts/test/verify-docs-typecheck.test.ts
-  // 的「磁盘集合 - 程序集合 = 空集」断言把「任何文件被静默移出覆盖」变成红。
+  // 入面口径（#776 批 4「test 面入面」）：scripts/ 下**全部** .ts/.mts/.cts（build/ derive/
+  // lib/ maintenance/ release/ test/）都在编译面内，无例外。
   // 用 glob 而非逐项枚举：枚举清单在新增脚本时会静默漏面，glob 让「新增即入面」成为默认，
   // 漏面只能由显式 exclude 造成，而任何 exclude 都被上面那条对账断言逮住。
   //
@@ -13,14 +12,7 @@
   // 不需要另写一份声明文件。
   // **不设 checkJs——已裁决：全量checkJs不做（38个.mjs系运行时垫片，649条多为缺JSDoc非真实缺陷，大爆炸修复违反增量纪律）+替代落点（冻结守卫+触达即转）**：那会把 .mjs 本体（含全部门禁）的错误一起拉进来，超出本批范围。
   // 口径边界如实记：本面做的是「.mjs 供类型推断」，不是「.mjs 已被类型检查」——.mjs 本体的
-  // 类型检查（checkJs）已裁决不做，替代落点为冻结守卫（scripts/test/mjs-freeze-guard.test.ts）+触达即转（改到哪个.mjs就转写为.ts）；本面的覆盖范围仍是 .ts/.mts/.cts（守卫的
-  // isTypeScript 只认这三个后缀）。
-  //
-  // 为什么必须有程序覆盖断言：tsc 对「include/exclude 漏掉某个文件」静默绿（只有 include
-  // 全空才配置级报错），故在面文件靠测试里的程序集对账兜底，而非靠 include 文本正则。
-  // 守卫两条判据（scripts/test/verify-docs-typecheck.test.ts）：面外集合必须为空（任何
-  // scripts/ 下的 .ts/.mts/.cts 被 exclude 掉即红）；磁盘枚举非空（防枚举失效时面外判据恒真；
-  // 空程序集由守卫的 program.size 断言拦）。
+  // 类型检查（checkJs）已裁决不做；本面的覆盖范围仍是 .ts/.mts/.cts。
   //
   // #474 R2（保留）：显式覆写 module 语义——scripts/ 无 package.json，module 语义依赖根
   // type:module 向上回溯（运气依赖，未来 scripts/ 放 package.json 或 base 改动即整面翻红），

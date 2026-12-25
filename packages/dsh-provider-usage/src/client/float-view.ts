@@ -6,7 +6,7 @@
  * 「编排」（挂载 / 事件接线 / DOM 落位），判别逻辑可被单测直接覆盖。
  *
  * 纪律：本文件不是插件入口（build-client 只认 src/client/index.tsx），
- * 也**不新增任何包导出面**符号（见 scripts/data/dsh-provider-usage-export-faces.json）。
+ * 也**不新增任何包导出面**符号（见 packages/dsh-provider-usage/export-surface.json）。
  */
 import type { HistoryResponseV2, StatsResponseV2 } from "./core.ts";
 import { t } from "../../../../shared/client/i18n.js";

@@ -55,7 +55,7 @@ pin **commit**（而非分支名）的理由：squash merge 后分支被删，�
 
 ## 无门禁兜底（必须人工核）
 
-`pnpm docs:check` 只校验各包 README 的相对链接（见 `scripts/gate/verify-docs.ts`：
+`pnpm docs:check` 只校验各包 README 与文档的相对链接（见 `ci/checks/docs.mjs`：
 `relLinks()` 跳过含 `#` 的锚点），**PR / issue 正文不在任何门禁覆盖内**。因此：
 
 1. `--attach` / 网页拖拽：提交后读回正文确认附件 URL 已就位（`gh issue view <n> --json

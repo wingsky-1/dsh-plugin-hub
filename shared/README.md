@@ -27,7 +27,7 @@ DSH 插件家族共用的模块（构建期 esbuild 内联进各插件包，不�
 | `client/ui/index.tsx` | 客户 | 跨包 UI 原语层（T1 五原语 + 共享类型面，R2 由 dsh-provider-usage 端内面上提到档 C）。**单文件**（原因见下方小节）。语义层/样式钩子/props 面逐项契约见下方「client/ui 行为契约登记」 |
 | `client/ui/ui.css` | 客户 | 原语层表现面的**唯一副本**（R3）：Surface / Field / SegmentedControl / Status / Badge 的 dsu-* 规则。消费方式 = 各包 `src/client/index.*` 的 ts 侧拼接 `cssText: UI_CSS + STYLE`（顺序是契约，见下）。它不是 .ts，门禁不枚举 |
 
-> 消费方由脚本实时派生输出（`node scripts/gate/verify-shared-fanin.mjs`，逐模块打印消费包集合），
+> 消费方以各包 `src/` 的实际 import 为准（旧扇入派生脚本已随新 CI 退役），
 > 本表只保留端别 / 内容 / 行为契约。为什么不在这里留一份人肉登记快照：实测它会漂移——上一次
 > 快照把零引用的包登成消费方、漏登真实消费方、整行模块缺失，而漂移的登记比没有登记更误导读者。
 
@@ -78,21 +78,14 @@ R2 把 T1 原语层从 dsh-provider-usage 的端内面（`src/client/shared/ui/`
 4. **props 面冻结**：只冻结形状与默认值（`variant`/`size`/`tone` 等必填项与缺省值）。
 
 **为什么是单文件（本层最容易被「好心拆开」的形状）**：
-`verify-shared-fanin.mjs` 按 `shared/` 下**每个 `.js`/`.d.ts` 文件**枚举模块并各自要求
-扇入 ≥2（shared 是 TS 化 + 原地 emit，枚举到的是 tsc 产物）。R2 实测：`shared/client/` 下
-放两个 0 消费的探针 `.ts`，emit 之后门禁立刻报 `FAIL 值面 client/probe-alpha.js | 0 包`。
-两包都只从门面导入时，拆成 button/field/… 会让五个实现文件各自 0 消费者判红，故单文件是
-**当前门禁下的唯一可行形状**。将来要拆，前置条件是先解决「每个文件都得有 ≥2 个包直接
-import」这条约束。
+跨包原语只维护一份实现与一句契约；拆成多文件会让消费面与行为契约登记碎片化。若将来要拆，
+须先评估每个子文件的消费方与测试归属，并同步更新本表的冻结契约。
 
-**两条已知治理缺口（如实登记，不假装闭合）**：
-- `scripts/test/shared-ts-shape.test.ts` 的 ALLOWLIST 只收 `.ts`（`f.endsWith(".ts")`），
-  本层的 `.tsx` **不在其冻结面内**——形态守卫对本层不生效。补该守卫要改 `scripts/test/**`，
-  不在本轮授权内。
-- `scripts/data/mutation-topology.json` 的 `ui-primitives` 段登记在
-  `packages.dsh-provider-usage` 下、`mutate` 指向 `shared/client/ui/index.tsx`
-  （段位随首个消费包走；`$rootShared` 段要求测试文件落在 `shared/test/*.mutation.test.ts`，
-  而该目录不在任何 vitest project 的收集面内）。
+**治理说明**：
+- 共享层唯一门禁是包测试、构建与 `ci/checks/source-rules.mjs` 的源码规则；旧的形态冻结、
+  扇入派生与旧单测已随新 CI 退役。
+- `shared/client/ui/index.tsx` 属于 `shared` 质量单元，随 `ci/quality.mjs` 从源码目录
+  派生的变异分片与覆盖率面计入。
 
 ## 使用约束
 
@@ -100,6 +93,9 @@ import」这条约束。
   各包 lib/ 产物。**发布物必须自包含**——npm 包内不得残留 `../../shared` 运行时引用。
 - 修改 shared 后回归：`pnpm build && pnpm test`（回归全部插件 smoke）+
   `pnpm typecheck`（shared 声明与消费方类型一致性）。
+- shared 自身回归：`pnpm --filter ./shared test` 同时运行 vitest 变异用例与
+  `node --test` 单测（`shared/test/config-shape.test.ts`、`upgrade-chain.test.ts`、
+  `upgrade-tick.test.ts`）。
 - **真 TypeScript 源码**（#1028 后续重构，取代此前的「js + d.ts 双写 / 不可 TS 化」）：
   shared 实现一律 `.ts`，声明由 tsc 产出、**原地 emit**（与源码同目录，已 gitignore）。
   - 为什么能原地 emit：消费方用相对说明符 `../../shared/paths.js`，而构建是两段式
@@ -107,24 +103,21 @@ import」这条约束。
     磁盘上真实存在的 `.js`，所以产物必须与源码同目录。
   - 为什么不用 `dist/`：加路径段会牵动 rewrite-dts-paths 的 `../` 深度启发式与
     d.ts X1 的三个根（枚举根 / 落点根 / 改写目标根），只改其一会得到**自洽的假绿**。
-  - 消费侧形态**一个字没改**：97 处 import、bundle-host 内联与 d.ts X1 拷贝、
-    shared-dts-lib 枚举、verify-shared-fanin、pack-check 全部零改动——它们认的是
+  - 消费侧形态**一个字没改**：各包相对 import、bundle-host 内联与 d.ts X1 拷贝认的是
     「仓库根 shared/」这个位置，不是文件形态。
   - **composite + project references** 是防回退的关键：各包 tsconfig 的
     `references` 指到 shared，「改了 `.ts` 但没重建」会变成 TS6305 硬红。
   - 版本库里 shared/ **只允许 `.ts` 源码**（含 README.md 与 test/）；手写 `.js`/`.d.ts`
-    对的回归由 `scripts/test/shared-ts-shape.test.ts` 冻结守卫判红。
+    对不入库（.gitignore + 评审约定）。
 - 新增 shared 模块须满足下方准入规则；退役按规则 7 一次做完（迁消费方 + 删模块与声明）。
 - **发布面**：`.d.ts` 声明经 bundle-host **d.ts X1**（2a 引用改写 + 2b 副本随包）随每个
-  消费包发布，pack:check 双向断言（查缺 + 查多 retired 残留）兜底——机制说明见
+  消费包发布——机制说明见
   [DEVELOPMENT.md d.ts X1 小节](../docs/DEVELOPMENT.md#user-content-dts-x1)，此处不重复。
 
 ## 准入规则（新增模块必须全部满足）
 
 1. **≥2 稳定消费者**：至少两个插件包实际使用；单一消费者留在包内，不进 shared。
-   由 `scripts/gate/verify-shared-fanin.mjs` 按生产 src 口径判红（类型面模块单列，
-   单消费者合规）。**退役不豁免该下限**（维护者裁决 #792 D-A）：模块头标注 DEPRECATED
-   不改变判据，退役中的模块照样按同一下限判——先把消费方迁走，再连同模块与声明一起移除。
+   **退役不豁免该下限**（维护者裁决 #792 D-A）：先把消费方迁走，再连同模块与声明一起移除。
 2. **无包级常量依赖**：核心逻辑不得闭包引用包级常量（如 `DEFAULT_Z_INDEX_BASE`
    10 vs 40）；包差异经参数化（`panelZIndexFor(base, dflt)`）或薄 facade 注入。
 3. **跨 apply 状态语义明确**（允许模块级可变状态的唯一形态——bundle 私有活绑定，
@@ -134,12 +127,12 @@ import」这条约束。
    - **不参与包间共享状态**：可变状态不得作为跨包通信载体。
 4. **无跨 apply 泄漏**：不引入未经卸载监听/闭包/定时器累积（T4/T5 红线）。
 5. **登记行为契约**：本表登记行为契约（如「未装配回落 key 本体」），
-   smoke/单测锁定行为；消费方不在本表登记（由 `verify-shared-fanin` 实时派生）。
-6. **独立测试**：新增模块须带独立单测（如 `scripts/test/shared-client-i18n.test.ts`）。
+   smoke/单测锁定行为；消费方不在本表登记（以各包 src 实际 import 为准）。
+6. **独立测试**：新增模块须带独立单测（如 `shared/test/config-shape.test.ts` 或
+   `shared/test/shared-client.mutation.test.ts`）。
 7. **退役一次做完（无观察期豁免）**：不存在「标注 DEPRECATED 后就地保留一段时间」这条口子
    ——观察期不改变扇入下限（判据同规则 1），因此正确顺序是**先迁移全部消费方**、**再连同
    `.js` 与 `.d.ts` 一起移除**，两步落在同一个改动里；不允许标注后长期留在共享层。
-   与规则 1 的判据冲突时以判据为准：`scripts/gate/verify-shared-fanin.mjs` 不看 DEPRECATED。
 
 > ⚠️ 活绑定语义依赖 **esbuild 同 bundle 内联**（每 bundle 独立副本、import 侧即时可见
 > 重绑）。若未来客户端构建改为共享 chunk / 跨包复用产物，须重新验证该假设

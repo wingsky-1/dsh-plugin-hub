@@ -9,7 +9,7 @@
  *
  * 与 `consumer-types.test.ts` 的分工：那个锚**类型体**（源码面），这个锚**可达性**（产物面）。
  * 不参与 `--min`：文件名不带 `.test.ts`，它是纯类型夹具，没有运行时断言——产物级的运行时判据属于
- * `pnpm pack:check` 的「声明合并可达性」（scripts/lib/dts-cordis-merge-lib.ts）。
+ * 构建产物导出面/声明可达性（旧集中 pack:check 门禁已随新 CI 退役，仍由本测试兜底）。
  *
  * 前置：本文件被编译前必须先构建（`pnpm --filter @wingsky-1/dsh-notifier build`），
  * `paths` 指向的 `lib/index.d.ts` 才存在；CI / 本地门禁按 script-test-prereqs.mjs 的清单补建。

@@ -17,8 +17,7 @@
   不阻塞本片；推荐方案是现状冻结加成文。
 - GUI 子集逐项标注依赖 3.1 并排除在本片之外（见第 7 节）。本片判据只覆盖
   服务端与组合层行为，GUI 差集只记录现状，不含 GUI 改动。
-- 判据沿用 manifest 加 N1-N4 加 L1/L2（见第 8 节），由 `pnpm contract`
-  的 config-matrix 段执行。
+- 判据是包内测试与契约断言（见第 8 节）；旧集中 contract/config-matrix 门禁已随新 CI 退役。
 
 ## 2. 唯一接线事实源
 
@@ -199,8 +198,8 @@ notifier 与 lan-proxy 曾各复刻的 `warnLog` 已经统一到这个导出（�
 
 ## 8. 判据
 
-判据沿用 manifest 加 N1-N4 加 L1/L2，执行点是 `pnpm contract` 的
-config-matrix 段（声明读不到或结构不合法即红，不退化为跳过）：
+判据沿用 manifest 加 N1-N4 加 L1/L2，由各包测试与契约断言执行（旧集中 contract/config-matrix
+门禁已随新 CI 退役；声明读不到或结构不合法仍应 fail-closed）：
 
 - N1：`configSurfaces.defaults` 导出的默认表必须是非空对象；
 - N2：`normalizeConfig({})` 的键集双向等于默认表键集（丢键与凭空造键都红）；
@@ -216,7 +215,7 @@ config-matrix 段（声明读不到或结构不合法即红，不退化为跳过
   断言）两层约束；其余有配置面的包受 N1-N4 约束。
 - 新增或修改配置键须四同步：事实源表、校验器与提示文案、归一化白名单与
   透传排除、客户端渲染与编辑加 smoke 断言加 README 配置节；补齐后重跑
-  `pnpm contract`。
+  `pnpm check`（或 `pnpm check:all`）。
 
 ## 9. 已知不一致与缺口
 
@@ -249,7 +248,7 @@ config-matrix 段（声明读不到或结构不合法即红，不退化为跳过
   `pnpm docs:check`（相对链接与命令引用校验）。
 - 配置键复核用符号搜索（如 `grep -rn "apiKey" packages/dsh-provider-usage/src/shared/config.ts`），
   不以行号为长期依据。
-- 门禁语义的唯一出处是门禁代码与其数据/源码输入面本身
-  （`scripts/lib/config-matrix-gate.ts`、`scripts/lib/config-matrix-lib.ts`、
-  `scripts/data/plugins-manifest.json`、以及 lan-proxy `Config` 键旁的 `@not-gui`
-  标记）；本文档是现状记录，语义分歧以它们为准。
+- 判据语义的唯一出处是包测试 / 契约断言与源码本身（`scripts/lib/config-matrix-lib.ts` 的
+  提取逻辑、`scripts/data/plugins-manifest.json` 的声明、各包 `src/` 内的实现及
+  lan-proxy `Config` 键旁的 `@not-gui` 标记）；旧集中 config-matrix 门禁脚本已随新 CI 删除，
+  本文档是现状记录，语义分歧以它们为准。

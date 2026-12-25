@@ -7,11 +7,8 @@
  *      `../../../../shared/client/ui/index.tsx`（**源码**不是 emit 产物）——
  *      直连源码是覆盖率与变异面能看见目标模块的前提，断言重建副本时两者恒为零。
  *   2. 文件仍放在消费包的 test/client-dom/ 下，而不是 shared/test/：vitest 的 project
- *      由 scripts/data/mutation-topology.json 的 $testLayers 生成，include 一律是
- *      「packages 下的包名通配 + 该层 glob」，shared/test/ 不在任何 project 的收集面内
- *      ——放那儿等于一条永不执行的判据（假绿）。要把它搬进 shared 层需先给 shared
- *      建 vitest project，那是 coverage.config.json 那条 pending-project 排除项的
- *      exitCriteria 所指的事，本轮不做。
+ *      与层 glob 由 ci/test-layers.mjs 定义，本层按 packages/<pkg>/test/client-dom 收集；
+ *      shared/test/ 只承载 shared-mutation 根层 project（见 ci/test-layers.mjs）。
  *
  * 守的事实：五原语的**语义层**（role / aria-*）与行为面，判据一律走
  * @testing-library/react 的 role/aria 查询，不用 className 选元素——这正是

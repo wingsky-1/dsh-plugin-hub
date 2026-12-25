@@ -8,7 +8,7 @@
  *   1. esbuild 剥类型会**擦除** `import type … from` 与 `declare module "X" {}`——连
  *      `verbatimModuleSyntax: true` 也一样（实测：`import type {A} from "X"` 在输出里完全
  *      不存在，`import {type B} from "X"` 只剩 `import {} from "X"`）。而本仓对官方包的
- *      引用**几乎全是类型导入**（运行时值导入另由 contract-check 的「仅类型导入」闸判红），
+ *      引用**几乎全是类型导入**（运行时值导入另由 ci/checks/source-rules.mjs 的 no-runtime-value-import 判红），
  *      于是「剥类型 + acorn.parse」的 AST 里恒不存在这两类构造：**只跑 AST 的判据恒零命中**
  *      （静默假绿，且看不出是判据失效还是真的干净）。
  *   2. `node:module.stripTypeScriptTypes` 同款擦除（实测同形态）。
@@ -30,7 +30,7 @@
  * import / declare module」fail-closed——盲区必须是响亮的，不能是静默的假绿。
  *
  * 本模块只提供**机制**（词法化 + 行号 + 分段），不认任何门禁语义：什么算命中由各门禁自己判断
- * （与 `lib/exemption-gate.ts` 的分工同形）。
+ * （与扫描面文件过滤的分工同形）。
  *
  * 已知边界（不为此加复杂度，本仓无此形态）：TS 的 `import x = require("X")` 等价式里模块
  * 说明符落在括号内（深度 > 0），本模块不计——它是运行时导入，调用方若在意可自行用 AST 腿补。

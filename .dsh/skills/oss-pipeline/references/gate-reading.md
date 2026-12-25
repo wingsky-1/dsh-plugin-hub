@@ -1,15 +1,33 @@
-# gate 落点辨析（oss-pipeline 头部定义框下沉）
+# 门禁落点辨析（当前 CI 架构的阅读版）
 
-权威口径以根 `AGENTS.md` 门禁矩阵为准，本文件只做执行期阅读版，不另立口径。
+权威口径以根 `AGENTS.md` 门禁与 `docs/ci.md` 为准，本文件只做执行期阅读版，不另立口径。
 
-## CI 落点三维度
+## 四个时刻
 
-总起：**CI 在 PR 上**的 `build` / `test` 按命中包切片（`ci.yml` 的 paths-filter），不是 `pnpm build && pnpm test` 的全仓口径。
+| 时刻 | 入口 | 跑什么 |
+| --- | --- | --- |
+| 本地 | `pnpm check` / `pnpm check:pr` / `pnpm check:all` | 与 CI 同一份清单/计划/执行器，按工作树或 `origin/main` 基计算受影响单元 |
+| PR 必过 | `ci.yml` 的 plan → package 矩阵 ∥ static → gate 汇合 | 受影响包 build/test/typecheck/导出面/产物 + 受影响静态检查（lint/format/source-rules/aggregate/docs/ci-self-test） |
+| 质量棘轮 | `quality.yml`（夜间 UTC 20:00 / `workflow_dispatch` / `workflow_call`） | `pnpm quality` 全仓检查 + 契约 + 覆盖率采集；按源码目录派生的变异分片；report 对照 `ci/policy.json` 下限判分 |
+| 发布 | `release.yml`（推 `v*` tag） | 先 `workflow_call` Quality 全量实测，通过后校验版本、构建、发布证据、`pnpm publish` |
 
-- **全仓 build 在默认 PR 路径就会跑**（命中变异切片时 `mutation-gate` 先全量构建）。
-- **全仓产物闸的聚合形态只在 `gate:full` 标签、夜间班次与 tag 触发的 `release.yml` 跑**——命中全局面、fail-closed 回退或全部包各自命中时，默认 PR 路径那个切片就是全集，覆盖效果等同（三闸的 `scoped === null` 与「传全包名」同口径）。
-- **全仓 test / typecheck 没有 CI 聚合口径**——`ci.yml` 只按命中包逐包跑（同上三种情形该矩阵覆盖全部包），聚合 `pnpm test` 只在 tag 触发的 `release.yml`；本地 `gate:pr` 的全仓 test/typecheck 同样是逐包 `--filter` 形态（对象面等价），聚合 `pnpm typecheck` 只有 `gate:full`。故完成定义不读作「CI 已验全仓 test」。
+## 关键事实
+
+- PR 必过检查的唯一清单是 `ci/manifest.mjs`；计划是纯函数 `ci/plan.mjs`；执行器是 `ci/runner.mjs`，
+  本地与 CI 同源。新增/删除检查改清单 + 补 `ci/test/*.test.mjs`，不改 workflow 逻辑。
+- PR 路径**不跑**覆盖率、变异或复杂度统计，也不再有全量标签开关——高风险改动需要更深的
+  本地验证时跑 `pnpm check:all` 或 `pnpm quality`。
+- 分支保护的 required check 是聚合闸 `CI Gate`（`ci.yml` 的 gate job），它只断言上游 job 全 success；
+  判红与门禁故障（exit 2）都由上游日志与 runner 摘要给出。完成定义不读作「CI 已验全仓 test」。
+- 质量下限、测量面与受保护路径唯一事实源是 `ci/policy.json`；下限只许升，降低由
+  `ci/policy-compare.mjs` 在 PR/push 计划中判红。报告判红或门禁故障时按固定标题
+  `chore(quality): 质量棘轮未达标` 建/追 issue。
+- 没有豁免台账、per-file 豁免、pending 名单、soft 模式、override 参数或每日 observe 基线；
+  旧门禁脚本、登记表、派生 Stryker 配置与增量基线均已删除。
 
 ## 旧称映射
 
-旧称「五连门禁」= 全仓 `pnpm build && pnpm test && pnpm contract && pnpm pack:check && pnpm typecheck`，**已整体并入 `pnpm gate:pr`**（本地 pr 即全仓口径；`gate:full` 在其上只多「豁免到期台账」收集，`--with-coverage` 再补 cov / crap）。注意旧写法本身自审计 P0-1 起已**不等价**：目录门面 / 导出面快照 / 跨包扇入三闸已迁成 ci.yml 与本地档位的直接步骤，照旧写法操作会得到更弱的覆盖面。`agents/` 与其它 skill 沿用旧称处按本文件理解。
+- 旧三层门禁命令（changed / pr / full）分别对应 `pnpm check` / `pnpm check:pr` / `pnpm check:all`
+  （质量测量另由 `pnpm quality` / Quality workflow 承担）
+- 旧全仓集中门禁（contract / pack:check / verify:npmlayout / stryker:check 等）已退役；
+  当前对应项并入 `ci/manifest.mjs` 与 Quality 流程。

@@ -5,7 +5,7 @@
  * apply-lifecycle.test.ts 内定义、被其 14 个 describe 逐字复用；按 shape 拆成多个自然职责
  * 文件后，重复即违反 testing skill §3「同一夹具在两个文件里逐字重复就该合并」。
  *
- * 归属说明：本模块是 support（mutation-topology 的 supportFiles 语义），**不入任何测试层、
+ * 归属说明：本模块是 support 文件，**不入任何测试层、
  * 不计 --min、不进变异面**；仅被 integration 层测试静态导入。hook 不在此注册——各测试文件
  * 自行 afterEach 调 releaseTempDirs()，避免「模块顶层注册 hook」的隐式生命周期。
  */

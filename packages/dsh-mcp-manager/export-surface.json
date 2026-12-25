@@ -1,0 +1,249 @@
+{
+  "package": "dsh-mcp-manager",
+  "entries": {
+    ".": [
+      {
+        "name": "CATALOG_SECTION_NAME",
+        "isType": false
+      },
+      {
+        "name": "CATALOG_SOURCE_PLUGIN",
+        "isType": false
+      },
+      {
+        "name": "ClientUiConfig",
+        "isType": true
+      },
+      {
+        "name": "Config",
+        "isType": false
+      },
+      {
+        "name": "DEFAULT_ANNOUNCE_CATALOG",
+        "isType": false
+      },
+      {
+        "name": "DEFAULT_CATALOG_MAX_ENTRIES",
+        "isType": false
+      },
+      {
+        "name": "DEFAULT_TOOL_CALL_TIMEOUT_MS",
+        "isType": false
+      },
+      {
+        "name": "DEFAULT_UI_CONFIG",
+        "isType": false
+      },
+      {
+        "name": "DebugConfig",
+        "isType": true
+      },
+      {
+        "name": "DisabledToolsMap",
+        "isType": true
+      },
+      {
+        "name": "ListCatalogResult",
+        "isType": true
+      },
+      {
+        "name": "ListServerEntry",
+        "isType": true
+      },
+      {
+        "name": "ListToolEntry",
+        "isType": true
+      },
+      {
+        "name": "MCP_GUIDANCE",
+        "isType": false
+      },
+      {
+        "name": "MCP_SECTION_ORDER",
+        "isType": false
+      },
+      {
+        "name": "MIDDLEWARE_GLOBAL_ROOT",
+        "isType": false
+      },
+      {
+        "name": "McpManagerServerInput",
+        "isType": true
+      },
+      {
+        "name": "McpManagerService",
+        "isType": true
+      },
+      {
+        "name": "McpStatsSnapshot",
+        "isType": true
+      },
+      {
+        "name": "ProgressiveDisclosureStats",
+        "isType": true
+      },
+      {
+        "name": "ROUTES",
+        "isType": false
+      },
+      {
+        "name": "SCOPE_GLOBAL",
+        "isType": false
+      },
+      {
+        "name": "SCOPE_PROJECT",
+        "isType": false
+      },
+      {
+        "name": "SERVER_NAME_PATTERN",
+        "isType": false
+      },
+      {
+        "name": "SSE_PING_FRAME",
+        "isType": false
+      },
+      {
+        "name": "SearchHit",
+        "isType": true
+      },
+      {
+        "name": "ServerConfig",
+        "isType": true
+      },
+      {
+        "name": "ServerStats",
+        "isType": true
+      },
+      {
+        "name": "ToolCallMetric",
+        "isType": true
+      },
+      {
+        "name": "ToolDetail",
+        "isType": true
+      },
+      {
+        "name": "UiPlacementConfig",
+        "isType": true
+      },
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "broadcastFrame",
+        "isType": false
+      },
+      {
+        "name": "buildConfigUiPatch",
+        "isType": false
+      },
+      {
+        "name": "createRedactor",
+        "isType": false
+      },
+      {
+        "name": "defaultStatsPath",
+        "isType": false
+      },
+      {
+        "name": "defaultStorePath",
+        "isType": false
+      },
+      {
+        "name": "findCatalogMessage",
+        "isType": false
+      },
+      {
+        "name": "fromClaudeEntry",
+        "isType": false
+      },
+      {
+        "name": "inject",
+        "isType": false
+      },
+      {
+        "name": "isCatalogSource",
+        "isType": false
+      },
+      {
+        "name": "makeEventsRoute",
+        "isType": false
+      },
+      {
+        "name": "makeHealthRoute",
+        "isType": false
+      },
+      {
+        "name": "makeResolveRoot",
+        "isType": false
+      },
+      {
+        "name": "makeRoutes",
+        "isType": false
+      },
+      {
+        "name": "name",
+        "isType": false
+      },
+      {
+        "name": "normalizeServer",
+        "isType": false
+      },
+      {
+        "name": "normalizeUiConfig",
+        "isType": false
+      },
+      {
+        "name": "parseClaudeJson",
+        "isType": false
+      },
+      {
+        "name": "publicToolName",
+        "isType": false
+      },
+      {
+        "name": "readCatalogEntries",
+        "isType": false
+      },
+      {
+        "name": "registerMiddlewareTools",
+        "isType": false
+      },
+      {
+        "name": "renderMcpCatalogMessage",
+        "isType": false
+      },
+      {
+        "name": "renderMcpCatalogUpdate",
+        "isType": false
+      },
+      {
+        "name": "resolveCatalogEntries",
+        "isType": false
+      },
+      {
+        "name": "resolveCatalogInjection",
+        "isType": false
+      },
+      {
+        "name": "resolveDebugConfig",
+        "isType": false
+      },
+      {
+        "name": "uiConfigChangedFrame",
+        "isType": false
+      }
+    ],
+    "./client": [
+      {
+        "name": "apply",
+        "isType": false
+      },
+      {
+        "name": "inject",
+        "isType": false
+      }
+    ]
+  }
+}

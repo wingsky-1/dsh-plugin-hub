@@ -3,16 +3,15 @@ import { describe, expect, it } from "vitest";
 /**
  * shared/client/** 的**直连 .ts 源**判据（root-shared 变异面，#1074）。
  *
- * 为什么必须重写成这一份，而不是沿用 scripts/test 下的两个 node:test 文件：
+ * 为什么必须重写成这一份，而不是沿用 scripts/test 下的两个旧 node:test 文件：
  *   ① 旧两文件 import 的是 `shared/client/ensure-style.js` / `i18n.js`——**tsc 原地 emit 的产物**。
- *      istanbul 逐个「被 import 的文件」插桩，而 shared 下的 .js 产物被 not-source 条目排除，
- *      于是 .ts 源恒 0%。这正是 coverage.config.json 里 shared/client/** 那条豁免的成因。
- *   ② 旧两文件由 `node --test` 跑，而 shared/test 下的 mutation 用例由 **vitest** 收集
- *      （root-shared 面，见 mutation-topology.mjs 的 ROOT_SHARED_TEST_ROOT/PATTERN）。
+ *      istanbul 逐个「被 import 的文件」插桩，而 shared 下的 .js 产物不在覆盖率 include 面，
+ *      于是 .ts 源恒 0%。`shared/client/**` 现纳入 `ci/policy.json` 的覆盖率与变异
+ *      测量面，按 `ci/quality.mjs` 从源码目录派生的分片执行。
+ *   ② 本文件属于根 `shared-mutation` project（见 `ci/test-layers.mjs`），由 vitest 收集。
  *   ③ 静态导入图里必须有目标模块，变异体才不是恒 noCoverage——故此处 import **带 .ts 后缀**。
  *
- * 断言一条不少地折自：scripts/test/shared-client-ensure-style.test.ts（8 条）
- * 与 scripts/test/shared-client-i18n.test.ts（5 条）。两个旧文件已删除，不并存两套判据。
+ * 旧 scripts/test 下两个单测的断言已折入本文件，不并存两套判据。
  */
 import { ensureStyle } from "../client/ensure-style.ts";
 import { t, bindLocale } from "../client/i18n.ts";
