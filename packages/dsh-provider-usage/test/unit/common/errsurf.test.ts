@@ -18,8 +18,8 @@
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { pollUntil } from "../../helpers.ts";
+import { beforeEach, describe, expect, it } from "vitest";
+import { callHandler, pollUntil } from "../../helpers.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   makeLayerErrorSurface,
@@ -386,14 +386,13 @@ interface FakeRoute {
   handler: (req: unknown, res: unknown) => unknown;
 }
 describe("5) apply 集成：装配接线后 /health 携带 layerErrors", () => {
-  let savedDshHome: string | undefined;
   let health: FakeRoute | undefined;
   let payload: HealthPayload | undefined;
-  const disposers: Array<() => void> = [];
 
   beforeEach(async () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-errsurf-apply-"));
-    savedDshHome = process.env.DSH_HOME;
+    const savedDshHome = process.env.DSH_HOME;
+    const disposers: Array<() => unknown> = [];
     process.env.DSH_HOME = join(dir, "dshhome");
     mkdirSync(process.env.DSH_HOME!, { recursive: true });
     const historyDir = join(dir, "history");
@@ -422,7 +421,7 @@ describe("5) apply 集成：装配接线后 /health 携带 layerErrors", () => {
       },
       effect: (fn: () => unknown): (() => void) => {
         const d = fn();
-        if (typeof d === "function") disposers.push(d as () => void);
+        if (typeof d === "function") disposers.push(d as () => unknown);
         return typeof d === "function" ? (d as () => void) : () => {};
       },
     } as unknown as Parameters<typeof apply>[0];
@@ -435,12 +434,29 @@ describe("5) apply 集成：装配接线后 /health 携带 layerErrors", () => {
     health = routes.find((r) => r.path === ROUTES.health);
     payload =
       health === undefined ? undefined : callSyncHandler<HealthPayload>(health.handler, fakeReq());
-  });
 
-  afterAll(() => {
+    // 预热为 fire-and-forget：逐 provider 走 stats 路由（per-provider 锁串行），
+    // 把预热取数与渲染收束在测试上下文内，避免测试结束后异步命中成为静态变异。
+    const adaptersRoute = routes.find((r) => r.path === ROUTES.adapters);
+    const statsRoute = routes.find((r) => r.path === ROUTES.stats);
+    if (adaptersRoute !== undefined && statsRoute !== undefined) {
+      const meta = await callHandler<{ enabled?: Record<string, string> }>(
+        adaptersRoute,
+        fakeReq({ url: ROUTES.adapters }),
+      );
+      for (const provider of Object.keys(meta?.enabled ?? {})) {
+        await callHandler(
+          statsRoute,
+          fakeReq({ url: `${ROUTES.stats}?provider=${encodeURIComponent(provider)}` }),
+        );
+      }
+    }
+
+    // 清理同样收束在 beforeEach 内（异步 disposer 逐个 await），
+    // 避免 afterAll 的 TrendTracker 刷盘成为静态命中。
     for (const dispose of [...disposers].reverse()) {
       try {
-        dispose();
+        await dispose();
       } catch {}
     }
     if (savedDshHome === undefined) delete process.env.DSH_HOME;
