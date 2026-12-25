@@ -28,6 +28,12 @@ const KNOWN_MUTANT_STATUSES = new Map([
 // Known Stryker statuses excluded from its covered mutation score (like ignored mutants).
 const INVALID_MUTANT_STATUSES = new Set(["runtimeerror", "compileerror"]);
 const ISSUE_TITLE = "chore(quality): 质量棘轮未达标";
+// Weighted shard planning threshold in source lines. Calibrated on this repo
+// (2026-12: 50 directory buckets, 68,989 source lines, largest bucket 8,556
+// lines): splitting buckets above 1,500 lines and LPT-sorting produces 74
+// shards with a 2,007-line maximum (one inseparable file, the notifier client
+// entry) and a ~4.5k-line predicted peak worker load at max-parallel 16.
+export const MUTATION_SHARD_MAX_LINES = 1500;
 
 class CliError extends Error {
   name = "CliError";
@@ -75,22 +81,78 @@ function sharedBucketForFile(rel) {
   return /^shared\/[^/]+$/.test(rel) ? "core" : null;
 }
 
-function bucketMapToShards(unit, buckets, testInclude) {
-  return [...buckets].map(([bucket, files]) => ({
-    id: `${unit}-${bucket}`,
-    unit,
-    mutateFiles: [...files].sort(),
-    testInclude,
-    timeoutMinutes: 45,
-  }));
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// Weight is the content-based source line count (newline count plus a trailing
+// unterminated line). Reading file contents instead of bytes keeps the weight
+// independent of encoding width and trivially reproducible on every checkout.
+function sourceLineCount(root, rel) {
+  const content = readFileSync(path.join(root, rel), "utf8");
+  if (content.length === 0) return 0;
+  let newlines = 0;
+  for (let index = 0; index < content.length; index += 1) {
+    if (content.charCodeAt(index) === 10) newlines += 1;
+  }
+  return content.endsWith("\n") ? newlines : newlines + 1;
 }
 
-function packageShardsFor(root, unit, excludePatterns, testInclude) {
+function createFileWeigher(root) {
+  const cache = new Map();
+  return (rel) => {
+    let weight = cache.get(rel);
+    if (weight === undefined) {
+      weight = sourceLineCount(root, rel);
+      cache.set(rel, weight);
+    }
+    return weight;
+  };
+}
+
+// Deterministic LPT assignment: sort files by (weight desc, path asc) and give
+// each to the currently lightest chunk (lowest chunk index on ties). Splitting
+// only happens when total weight exceeds maxLines; chunk count is the minimum
+// needed to keep the average at or below maxLines.
+function splitBucketFiles(files, weightOf, maxLines) {
+  const sorted = [...files].sort((a, b) => weightOf(b) - weightOf(a) || compareText(a, b));
+  const totalWeight = sorted.reduce((sum, file) => sum + weightOf(file), 0);
+  if (totalWeight <= maxLines) return [[...files].sort()];
+  const chunkCount = Math.ceil(totalWeight / maxLines);
+  const chunks = Array.from({ length: chunkCount }, () => ({ files: [], weight: 0 }));
+  for (const file of sorted) {
+    let lightest = chunks[0];
+    for (const chunk of chunks) {
+      if (chunk.weight < lightest.weight) lightest = chunk;
+    }
+    lightest.files.push(file);
+    lightest.weight += weightOf(file);
+  }
+  return chunks.map((chunk) => chunk.files.sort());
+}
+
+function bucketMapToShards(unit, buckets, testInclude, weightOf) {
+  const shards = [];
+  for (const [bucket, files] of buckets) {
+    const baseId = `${unit}-${bucket}`;
+    const chunks = splitBucketFiles(files, weightOf, MUTATION_SHARD_MAX_LINES);
+    for (const [index, mutateFiles] of chunks.entries()) {
+      shards.push({
+        id: chunks.length === 1 ? baseId : `${baseId}-${index + 1}`,
+        unit,
+        mutateFiles,
+        testInclude,
+        timeoutMinutes: 45,
+      });
+    }
+  }
+  return shards;
+}
+
+function packageShardsFor(root, unit, excludePatterns, testInclude, weightOf) {
   const buckets = new Map();
   for (const rel of sourceFiles(root, `packages/${unit}/src`, excludePatterns)) {
     addBucket(buckets, packageBucketForFile(unit, rel), rel);
   }
-  return bucketMapToShards(unit, buckets, testInclude);
+  return bucketMapToShards(unit, buckets, testInclude, weightOf);
 }
 
 function packageTestInclude(root, unit) {
@@ -101,13 +163,13 @@ function packageTestInclude(root, unit) {
   return globSync(e2e, { cwd: root }).length > 0 ? [...layers, e2e] : layers;
 }
 
-function sharedShardsFor(root, excludePatterns, packageTestIncludes) {
+function sharedShardsFor(root, excludePatterns, packageTestIncludes, weightOf) {
   const buckets = new Map();
   for (const rel of sourceFiles(root, "shared", excludePatterns)) {
     addBucket(buckets, sharedBucketForFile(rel), rel);
   }
   const testInclude = [ROOT_LAYERS["shared-mutation"], ...packageTestIncludes];
-  return bucketMapToShards("shared", buckets, testInclude);
+  return bucketMapToShards("shared", buckets, testInclude, weightOf);
 }
 
 /**
@@ -117,26 +179,36 @@ function sharedShardsFor(root, excludePatterns, packageTestIncludes) {
  * become `entry`); sources under `src/server/<domain>/...` bucket by domain as
  * `server-<domain>` while top-level server files stay in `server`. Shared
  * sources split into `core` (`shared/*.ts`) and `client` (`shared/client/**`).
- * Files excluded by policy are never mutated. Shards are ordered by descending
- * file count with id tie-break as a deterministic LPT scheduling proxy.
+ * Files excluded by policy are never mutated.
+ *
+ * Each file's weight is its source line count. Buckets at or below
+ * MUTATION_SHARD_MAX_LINES keep their base `<unit>-<bucket>` id and are never
+ * split; heavier buckets split into balanced chunks with `-1`, `-2`... ids via
+ * deterministic LPT file assignment. Shards are ordered by descending total
+ * weight with id tie-break so the heaviest chunks start first (LPT scheduling).
  */
 export function deriveShards(root, units, policy) {
   const unitNames = (units ?? []).map((unit) => (typeof unit === "string" ? unit : unit.unit));
   const excludePatterns = mutationExcludePatterns(policy);
+  const weightOf = createFileWeigher(root);
   const shards = [];
   const packageTestIncludes = [];
   for (const unit of unitNames) {
     if (unit === "shared") continue;
     const testInclude = packageTestInclude(root, unit);
     packageTestIncludes.push(...testInclude);
-    shards.push(...packageShardsFor(root, unit, excludePatterns, testInclude));
+    shards.push(...packageShardsFor(root, unit, excludePatterns, testInclude, weightOf));
   }
   if (unitNames.includes("shared")) {
-    shards.push(...sharedShardsFor(root, excludePatterns, packageTestIncludes));
+    shards.push(...sharedShardsFor(root, excludePatterns, packageTestIncludes, weightOf));
   }
-  return shards.sort(
-    (a, b) => b.mutateFiles.length - a.mutateFiles.length || a.id.localeCompare(b.id),
-  );
+  return shards
+    .map((shard) => ({
+      shard,
+      weight: shard.mutateFiles.reduce((sum, file) => sum + weightOf(file), 0),
+    }))
+    .sort((a, b) => b.weight - a.weight || compareText(a.shard.id, b.shard.id))
+    .map(({ shard }) => shard);
 }
 
 function repoRelativePath(root, key) {
@@ -374,6 +446,9 @@ export function buildStrykerConfig(shard, policy, jsonReportPath, vitestConfigPa
     testRunner: "vitest",
     allowEmpty: true,
     concurrency: 16,
+    // Validation on dsh-mcp-manager-server-shared at 30s turned one Killed
+    // hanging mutant (compose.ts:283 conditional) into a Timeout; keep 60s
+    // until a longer shard validation shows no new timeout statuses.
     timeoutMS: 60_000,
     dryRunTimeoutMinutes: 5,
     reporters: ["progress", "clear-text", "json"],

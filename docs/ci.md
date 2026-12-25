@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | 本地 | 手动 `pnpm check`（当前工作树改动）、`pnpm check:pr`（以 `origin/main` 为基模拟 PR）、`pnpm check:all`（全仓，发布前/大改动） | 与 CI 同一份计划：受影响包 build/test/typecheck/导出面/产物检查 + 受影响静态检查 | 低级错误；免等 CI |
 | PR 必过 | `.github/workflows/ci.yml`（pull_request / push main） | `plan` → `package` 矩阵（受影响包）∥ `static` → `gate` 汇合断言 | 不能合入的改动 |
-| 质量棘轮 | `.github/workflows/quality.yml`：夜间 `schedule`（UTC 20:00，cron `0 20 * * *`）、手动 `workflow_dispatch`、`release.yml` 的 `workflow_call` | `measure`（`pnpm quality`：`runner local --all` + `test:contract` + 覆盖率采集）∥ 变异分片（按源码目录自动派生，不保存段配置）→ `report` 对照 policy 下限判分 | 质量下滑；发布前质量不达标 |
+| 质量棘轮 | `.github/workflows/quality.yml`：夜间 `schedule`（UTC 20:00，cron `0 20 * * *`）、手动 `workflow_dispatch`、`release.yml` 的 `workflow_call` | `measure`（`pnpm quality`：`runner local --all` + `test:contract` + 覆盖率采集）∥ 变异分片（按源码目录自动派生、按源码行数加权拆分并按权重降序调度，不保存段配置）→ `report` 对照 policy 下限判分 | 质量下滑；发布前质量不达标 |
 | 发布 | 推 `v*` tag 触发的 `.github/workflows/release.yml` | 先调用 Quality 流程全量实测；通过后校验版本、构建、发布证据、`pnpm publish` | 带质量退化发布 |
 
 ## 本地命令
@@ -39,6 +39,20 @@
   `methodologyCalibrationApplied` 且 head 置为 `true` 时允许下调，之后不可移除。
 - **发布物导出面基线**：`packages/<pkg>/export-surface.json` 是已发布 ABI 契约，由
   `node ci/checks/export-surface.mjs --snapshot` 更新，属于受保护路径。
+
+## 变异分片与并行
+
+- 分片由 `deriveShards`（[ci/quality.mjs](../ci/quality.mjs)）从工作区源码实时派生，不保存分片清单或
+  派生的 Stryker 配置：先按源码目录分桶，再以文件源码行数（内容换行数，末尾无换行残行计一行）为权重。
+  桶总权重不超过 `MUTATION_SHARD_MAX_LINES`（1500 行，按本仓约 6.9 万行校准）时保留原
+  `<unit>-<bucket>` id 不拆分；超过时按（权重降序、路径升序）确定性 LPT 贪心分到当前最轻的块，
+  生成 `<unit>-<bucket>-1`、`-2`… 编号。最终分片按总权重降序（同权重按 id）排序，最重的分片先启动。
+- `.github/workflows/quality.yml` 的 `mutation` 矩阵 `max-parallel: 16`，在 GitHub 标准 20 并发上限内
+  为 `measure` 与 PR CI 留余量；单分片 `timeoutMinutes` 保持 45 分钟。
+- Stryker `timeoutMS` 保持 60 秒：30 秒方案在未拆分的 `dsh-mcp-manager-server-shared` 分片实测
+  （dry-run 净测试 21.6 秒）时，`compose.ts:283` 的悬挂变异体从 `Killed` 变为 `Timeout`（该分片
+  killed 304→303、timeout 0→1、survived 96→96、noCoverage 35→35，得分同为 76.00）；按「出现新增
+  timeout 即保留保守值」维持 60 秒。后续若再降，须在更多未拆分分片上验证无新增 timeout 或分数掩盖。
 
 ## 退出码三态
 
