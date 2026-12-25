@@ -1,6 +1,9 @@
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import policy from "./ci/policy.json" with { type: "json" };
 import { LAYER_RUNTIME, PACKAGE_LAYERS, ROOT_LAYERS } from "./ci/test-layers.mjs";
+import { resolveSharedSource } from "./scripts/test/shared-source-resolve.mjs";
 
 /**
  * Repository test and coverage configuration.
@@ -29,7 +32,28 @@ for (const alias of Object.keys(PROJECT_NAME)) {
   }
 }
 
+const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * shared/*.ts 原地 emit 到 shared/*.js（tsc outDir "."），各包源码/测试用相对说明符
+ * import 这些 .js 产物。istanbul 只插桩被 import 且命中 coverage include（shared/*.ts）
+ * 的文件，因此必须把仓库内指向 shared/ 的相对 .js 说明符映射回 .ts/.tsx 源，否则
+ * 测试全跑通而 shared/*.ts 覆盖率恒 0%。
+ *
+ * Stryker 分片配置（ci/quality.mjs 生成）故意不用本插件：变异测试直连 shared/*.ts
+ * （shared/test/**\/*.mutation.test.ts），无需别名。
+ */
+const sharedSourceAliasPlugin = {
+  name: "dsh-shared-source-alias",
+  enforce: "pre" as const,
+  resolveId(source: string, importer?: string) {
+    if (importer === undefined) return null;
+    return resolveSharedSource(source, importer, REPO_ROOT);
+  },
+};
+
 export default defineConfig({
+  plugins: [sharedSourceAliasPlugin],
   test: {
     // Keep per-file isolation: several tests set DSH_HOME at module scope so
     // singleton state cannot leak between files or touch the real home dir.
