@@ -4,7 +4,7 @@
  * Assertion bodies, suite titles, tables, hooks, and fixtures are moved from the
  * single report runner. The runner imports these modules in original suite order.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { reportBodyToHtml, sanitizeHtml } from "./report-generation-support.ts";
 
 describe("#532 渲染管线（escape-then-transform）：结构 / XSS 向量集 / 来回幂等", () => {
@@ -16,7 +16,7 @@ describe("#532 渲染管线（escape-then-transform）：结构 / XSS 向量集 
   let x5: string;
   let sanitized: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 基本结构：## → h3、- 组 ul/li、普通行 → p、空行断段
     html = reportBodyToHtml(
       "## 数据亮点\n- 第一项\n- 第二项\n\n正文段落，**强调**收尾。\n## 结语\n只此一句。",

@@ -1,5 +1,4 @@
 import type { SessionEvent } from "@deepseek-ai/dsh-session/types";
-import { dayKey } from "../../../src/shared/interface.ts";
 import {
   TrendCollector,
   type TrendCallRecord,
@@ -9,7 +8,7 @@ import {
 
 /** 固定本地时刻：2026-09-04（周五）12:00。 */
 export const T0 = new Date(2026, 8, 4, 12, 0, 0).getTime();
-export const DAY0 = dayKey(T0); // 2026-09-04
+export const DAY0 = "2026-09-04"; // dayKey(T0)：T0 为本地 2026-09-04 12:00，任意时区恒同
 
 /**
  * 事件工厂。0.1.5 迁移适配：旧用例以 `assistant/chunk` + 内嵌 usage 表达「一次

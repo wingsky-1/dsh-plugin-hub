@@ -18,7 +18,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { mkdtempSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // 白盒直连深路径（#768 B波）：日界纯面经 shared 门面，不走组合根转发。
 import { dayKey } from "../../../src/shared/interface.ts";
 // 白盒直连深路径（#768 B波）：契约/净化纯面经 shared 门面，不走组合根转发。
@@ -645,7 +645,7 @@ describe("C/K4 区间记账分类（classifyIntervalDs，不做代数相消）",
 describe("G1b 跨度 >27h 的区间落在某日 → 该日 ok/0 + 「中断」注记", () => {
   let recs: DayRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const t0 = MON(22, 0);
     const t1 = t0 + 30 * 3600000; // 周二 04:00（跨日）
     const pts = [
@@ -672,7 +672,7 @@ describe("G2 归属规则：区间计入结束端所在日——跨午夜隔夜�
   let satRec: DayRecord;
   let sunRec: DayRecord;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 本地时区构造（dayKey 归组口径）：避免 UTC 助手与本地日切错位
     const satNight = new Date(2026, 7, 29, 22, 30).getTime(); // 本地周六
     const sunEarly = new Date(2026, 7, 30, 0, 30).getTime(); // 本地周日（隔夜段，2h ≤ GAP）
@@ -704,7 +704,7 @@ describe("G2 归属规则：区间计入结束端所在日——跨午夜隔夜�
 describe("G3 冷启动自然成立：当日 ≥2 帧即出数（无需旧版跨日基线/日内兜底标记）", () => {
   let recs: DayRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const d0 = utc(2026, 8, 24, 9, 0);
     const d1 = utc(2026, 8, 24, 15, 0);
     recs = aggregateDaily(
@@ -734,7 +734,7 @@ describe("G3 冷启动自然成立：当日 ≥2 帧即出数（无需旧版跨�
 describe("C6 单帧历史：当日有帧但无可计区间 → insufficient（不得把余额绝对值误计为用量）", () => {
   let recs: DayRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const only = { t: MON(8, 0), balance: 88, toppedUp: 80, granted: 8 };
     recs = aggregateDaily(ptsOf([only]), [dayKey(MON(8, 0))], false);
   });
@@ -751,7 +751,7 @@ describe("C6 单帧历史：当日有帧但无可计区间 → insufficient（�
 describe("G4 充值事件独立列示：充值区间漏计、事件额 toppedUpIn 汇出", () => {
   let recs: DayRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const d0 = utc(2026, 8, 24, 10, 0);
     const d1 = utc(2026, 8, 24, 11, 0); // 充值 +45.62（余额 10→55.62）
     const d2 = utc(2026, 8, 24, 12, 0); // 纯消费 1 元
@@ -785,7 +785,7 @@ describe("G5 分层渲染映射到 clean 降幅之和：容差归零 / 轻微负
   let gainSmall: DayRecord;
   let anom: DayRecord;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const d0 = utc(2026, 8, 25, 9, 0);
     const d1 = utc(2026, 8, 25, 19, 0);
     const mk = (bPrev: number, bCur: number) => [
@@ -830,7 +830,7 @@ describe("G6 truncated 参数保留但不再弃首日（区间记账天然不受
   let withTruncated: Array<Array<string | number>>;
   let withoutTruncated: Array<Array<string | number>>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const d0 = utc(2026, 8, 26, 9, 0);
     const d1 = utc(2026, 8, 26, 15, 0);
     const pts = [
@@ -851,7 +851,7 @@ describe("G7 不可用端点策略：is_available=false 帧两侧区间均跳过
   let recs: DayRecord[];
   let okRecs: DayRecord[];
 
-  beforeAll(() => {
+  beforeEach(() => {
     const d0 = utc(2026, 8, 27, 8, 0);
     const d1 = utc(2026, 8, 27, 9, 0); // 该帧不可用：d0→d1 与 d1→d2 两段都跳过
     const d2 = utc(2026, 8, 27, 10, 0);
@@ -1561,7 +1561,7 @@ describe("K10/D 组 面板结构（双卡 SVG）", () => {
   let circleCount: number;
   let now: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     now = MON(12, 0);
     const entries: Array<{ time: number; data: Record<string, unknown> }> = [];
     // 近 24h 内 5 个采样点（余额递减）+ 前 3 天历史
@@ -1725,7 +1725,7 @@ describe("K10/D 组 面板结构（双卡 SVG）", () => {
 describe("C8 集成面：is_available=false 帧不作为守恒端点（经 formatPanel 数据通路）", () => {
   let panel: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const now = utc(2026, 8, 26, 12, 0); // 周三
     const entries = [
       {
@@ -1763,7 +1763,7 @@ describe("C8 集成面：is_available=false 帧不作为守恒端点（经 forma
 describe("v2.3 卡1 徽章消费口径：充值区间剔除后不再显示 ▲，余额上涨场景徽章显示消费≈0", () => {
   let panel: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     const now = utc(2026, 8, 26, 12, 0);
     const entries = [
       {
@@ -1803,7 +1803,7 @@ describe("A2 opencode-go 空 data 防御回归", () => {
   let html: string;
   let panelHtml: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     html = openCodeGoAdapter.formatCapsule({
       time: Date.now(),
       data: {},
@@ -1840,23 +1840,28 @@ describe("#1163 面板陈旧采样提示：末次采样早于 24h 标注时间",
     data: { isAvailable: true, balance: 36.79, toppedUp: 36.79, grantedBalance: 0 },
   });
   const oldAnchor = now - 27 * 86400000;
-  const oldPanel = deepSeekOfficialAdapter.formatPanel({
-    entries: [sample(oldAnchor), sample(oldAnchor + 300000)],
-    range: { start: 0, end: now },
-    truncated: false,
-    esc,
-  });
-  const freshPanel = deepSeekOfficialAdapter.formatPanel({
-    entries: [sample(now - 3600000), sample(now - 3000000)],
-    range: { start: 0, end: now },
-    truncated: false,
-    esc,
-  });
-  const zeroPanel = deepSeekOfficialAdapter.formatPanel({
-    entries: [sample(0)],
-    range: { start: 0, end: now },
-    truncated: false,
-    esc,
+  let oldPanel: string;
+  let freshPanel: string;
+  let zeroPanel: string;
+  beforeEach(() => {
+    oldPanel = deepSeekOfficialAdapter.formatPanel({
+      entries: [sample(oldAnchor), sample(oldAnchor + 300000)],
+      range: { start: 0, end: now },
+      truncated: false,
+      esc,
+    });
+    freshPanel = deepSeekOfficialAdapter.formatPanel({
+      entries: [sample(now - 3600000), sample(now - 3000000)],
+      range: { start: 0, end: now },
+      truncated: false,
+      esc,
+    });
+    zeroPanel = deepSeekOfficialAdapter.formatPanel({
+      entries: [sample(0)],
+      range: { start: 0, end: now },
+      truncated: false,
+      esc,
+    });
   });
 
   it("旧采样 → 副标题出现「最后采样」+ 具体时间", () => {
@@ -1884,7 +1889,7 @@ describe("管线集成：runV2Pipeline 失败分支 stale 帧", () => {
   let sanitized: string;
   let lastOkTime: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const netFail = (() => Promise.reject(new Error("ECONNREFUSED"))) as unknown as typeof fetch;
     result = await runV2Pipeline({
       adapter: deepSeekOfficialAdapter,

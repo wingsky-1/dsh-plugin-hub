@@ -1,7 +1,7 @@
 /**
  * dsh-provider-usage - unit: trendRetentionDays normalization.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG, normalizeConfig } from "../../../src/shared/interface.ts";
 
 describe("config：trendRetentionDays 归一化", () => {
@@ -12,7 +12,7 @@ describe("config：trendRetentionDays 归一化", () => {
   let upperBoundDays: number;
   let passthroughDays: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     defaultDays = normalizeConfig({}).trendRetentionDays;
     zeroDays = normalizeConfig({ trendRetentionDays: 0 }).trendRetentionDays;
     negativeDays = normalizeConfig({ trendRetentionDays: -3 }).trendRetentionDays;

@@ -247,7 +247,7 @@ describe("HistoryStore.exportAll", () => {
   describe("写入两条后可全量读出", () => {
     let all: HistoryEntry[];
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const root = mkdtempSync(join(tmpdir(), "dou-hist-export-"));
       const store = new HistoryStore({ root });
       const now = Date.now();
@@ -274,7 +274,7 @@ describe("HistoryStore.exportAll", () => {
   describe("exportAll：空目录返回 []", () => {
     let all: HistoryEntry[];
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const root = mkdtempSync(join(tmpdir(), "dou-hist-export2-"));
       const store = new HistoryStore({ root });
       all = await store.exportAll("absent", "nope");
@@ -289,7 +289,7 @@ describe("HistoryStore.exportAll", () => {
   describe("exportAll：目录不存在返回 []", () => {
     let all: HistoryEntry[];
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const root = mkdtempSync(join(tmpdir(), "dou-hist-export3-"));
       const store = new HistoryStore({ root });
       all = await store.exportAll("no-such", "never");
@@ -331,7 +331,7 @@ describe("readDay / query", () => {
   let all: Awaited<ReturnType<HistoryStore["query"]>>;
   let d2: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-query-"));
     const store = new HistoryStore({ root });
     // 相对当前的两天锚点（昨天/今天中午）：避免绝对日期触发 maybePrune 过期清理
@@ -385,7 +385,7 @@ describe("last()", () => {
   let lastAllBad: HistoryEntry | null;
   let lastNonJsonl: HistoryEntry | null;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-last-"));
     const store = new HistoryStore({ root });
     lastAbsent = await store.last("p", "n");
@@ -482,7 +482,7 @@ describe("maybePrune", () => {
     let oldExists: boolean;
     let futureExists: boolean;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const root = mkdtempSync(join(tmpdir(), "dou-prune-age-"));
       const store = new HistoryStore({ root, maxAgeMs: 86400000 }); // 保留 1 天
       const dir = join(root, "p", "n");
@@ -508,7 +508,7 @@ describe("maybePrune", () => {
     let oldestExists: boolean;
     let newestExists: boolean;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const root = mkdtempSync(join(tmpdir(), "dou-prune-size-"));
       const store = new HistoryStore({ root, maxSizeBytes: 30 });
       const dir = join(root, "p", "n");
@@ -534,7 +534,7 @@ describe("maybePrune", () => {
   describe("目录缺失静默返回", () => {
     let threw = false;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const root = mkdtempSync(join(tmpdir(), "dou-prune-absent-"));
       const store = new HistoryStore({ root });
       try {
@@ -555,7 +555,7 @@ describe("writeDirect", () => {
   let entries: HistoryEntry[];
   let day: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-wdirect-"));
     const store = new HistoryStore({ root });
     // 空 entries 直接返回（连目录都不建）
@@ -617,7 +617,7 @@ describe("migrateLegacyV3", () => {
   let badMigrated: number;
   let badOriginalKept: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-mig-"));
     const store = new HistoryStore({ root });
     // 无旧目录 → 0
@@ -712,7 +712,7 @@ describe("migrateLegacyV3", () => {
 describe("#105② readDay 文件不存在返回 []", () => {
   let entries: HistoryEntry[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-readday-"));
     const store = new HistoryStore({ root });
     entries = await store.readDay("p1", "n1", Date.now());
@@ -727,7 +727,7 @@ describe("#105② readDay 文件不存在返回 []", () => {
 describe("#105② readDay prune 并发删文件竞态容错", () => {
   let entries: HistoryEntry[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-race-"));
     const store = new HistoryStore({ root });
     const now = Date.now();
@@ -751,7 +751,7 @@ describe("#105② readDay prune 并发删文件竞态容错", () => {
 describe("#105② append 不再内联 prune", () => {
   let files: string[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-noprune-"));
     const store = new HistoryStore({ root, maxAgeMs: 0, maxSizeBytes: 0 });
     const now = Date.now();
@@ -775,7 +775,7 @@ describe("#105② pruneAll：过期清理 + 停用目录数据保留", () => {
   let p2Today: string;
   let oldFile: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-pruneall-"));
     const store = new HistoryStore({
       root,
@@ -833,7 +833,7 @@ describe("D5一 大跨度 range 查询（40 天稀疏）", () => {
   let sub: Awaited<ReturnType<HistoryStore["query"]>>;
   let hole: Awaited<ReturnType<HistoryStore["query"]>>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-span-"));
     const store = new HistoryStore({ root });
     const noon = new Date().setHours(12, 0, 0, 0);
@@ -875,7 +875,7 @@ describe("D5二 同戳并发追加无丢失 + 同日 writeDirect 串行胜出", 
   let finalText: string;
   let day: number;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-samestamp-"));
     const store = new HistoryStore({ root });
     const ts = new Date().setHours(12, 0, 0, 0);
@@ -921,7 +921,7 @@ describe("D5三 故障注入（坏行/目录占位/写失败/prune 容错）", (
   let tmpLitter: string[];
   let pruneThrew: boolean;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-hist-fault-"));
     const store = new HistoryStore({ root });
     const day = new Date().setHours(12, 0, 0, 0);
