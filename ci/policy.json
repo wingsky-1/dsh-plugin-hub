@@ -39,7 +39,7 @@
     },
     "packages": {
       "shared": {
-        "coverage": { "lines": 39, "branches": 41, "functions": 41, "statements": 39 },
+        "coverage": { "lines": 96, "branches": 93, "functions": 94, "statements": 95 },
         "mutation": { "score": 0 }
       },
       "dsh-mcp-manager": {
@@ -51,7 +51,7 @@
         "mutation": { "score": 86 }
       },
       "dsh-provider-usage": {
-        "coverage": { "lines": 75, "branches": 67, "functions": 74, "statements": 73 },
+        "coverage": { "lines": 76, "branches": 69, "functions": 75, "statements": 74 },
         "mutation": { "score": 69 }
       },
       "dsh-verify-isolated": {
