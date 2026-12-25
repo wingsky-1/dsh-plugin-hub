@@ -11,12 +11,16 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Context } from "@deepseek-ai/cordis";
-import { makeTempDir, releaseTempDirs } from "./remaining-apply-support.ts";
+import { makeTempDir, releaseTempDirs, trackEffect } from "./remaining-apply-support.ts";
 
-const { apply } = await import("../../src/index.ts");
+let apply!: typeof import("../../src/index.ts").apply;
 
-afterEach(() => {
-  releaseTempDirs();
+beforeEach(async () => {
+  ({ apply } = await import("../../src/index.ts"));
+});
+
+afterEach(async () => {
+  await releaseTempDirs();
 });
 /**
  * 配置分支共用的可回读装配面：routes / sections / preSteps / disposers / injected 五个账本
@@ -61,7 +65,7 @@ function registerConfigHost() {
       return () => {};
     },
     effect: (fn: () => () => void) => {
-      const disposer = fn();
+      const disposer = trackEffect(fn);
       state.disposers.push(disposer);
       return disposer;
     },

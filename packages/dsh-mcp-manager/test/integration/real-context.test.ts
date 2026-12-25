@@ -18,7 +18,7 @@ import type { Events, Fiber } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { McpManagerService } from "../../src/index.ts";
 import {
@@ -48,7 +48,11 @@ type EntryDeclaresService = Assert<
  * 的宿主 home（正在跑的 dsh web 那一份）。探针自己不动磁盘，但入口的静态图里有落盘面。
  */
 const home = tempDshHome();
-const entry = await import("../../src/index.ts");
+let entry!: typeof import("../../src/index.ts");
+
+beforeEach(async () => {
+  entry = await import("../../src/index.ts");
+});
 
 afterAll(() => {
   home.dispose();

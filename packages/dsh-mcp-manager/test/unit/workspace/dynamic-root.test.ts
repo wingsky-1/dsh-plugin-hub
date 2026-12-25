@@ -12,8 +12,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  drainPendingAsync,
   fakeManagerCtx,
   installCompositionPorts,
   releaseCompositionPorts,
@@ -27,12 +28,13 @@ const { normalizeServer } = await import("../../../src/server/config/interface.t
 const { MIDDLEWARE_GLOBAL_ROOT } = await import("../../../src/shared/interface.ts");
 
 // 组合根六张静态端口表（helper 是单一事实源）；McpManager 构造器要读 orchestrator 端口。
-// 装配是**文件级**一次（静态端口表重复装配会抛「只能装配一次」），不随每例重装。
-beforeAll(() => {
+// 装配是每例一次（beforeEach 装、afterEach 复位；静态端口表重复装配会抛「只能装配一次」）。
+beforeEach(() => {
   installCompositionPorts();
 });
-afterAll(() => {
+afterEach(async () => {
   releaseCompositionPorts();
+  await drainPendingAsync();
 });
 
 /**

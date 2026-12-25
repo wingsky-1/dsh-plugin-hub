@@ -9,16 +9,20 @@
  * 覆盖：pre-step 监听注册与 signal 取消、decision / reject 透传、announceCatalog=false 不注册；events SSE 路由装配、连接未 dispose 前不销毁、disposer 幂等不抛。
  */
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "@deepseek-ai/cordis";
 import type { IncomingMessage } from "node:http";
 import { fakeRes } from "../helpers.ts";
-import { baseCtx, makeTempDir, releaseTempDirs } from "./remaining-apply-support.ts";
+import { baseCtx, makeTempDir, releaseTempDirs, trackEffect } from "./remaining-apply-support.ts";
 
-const { apply } = await import("../../src/index.ts");
+let apply!: typeof import("../../src/index.ts").apply;
 
-afterEach(() => {
-  releaseTempDirs();
+beforeEach(async () => {
+  ({ apply } = await import("../../src/index.ts"));
+});
+
+afterEach(async () => {
+  await releaseTempDirs();
 });
 
 describe("apply 的 agent/pre-step 监听（announceCatalog=true）", () => {
@@ -298,12 +302,9 @@ describe("apply 的 route disposer（SSE 连接清理）", () => {
         },
       },
       effect: (fn: () => () => void) => {
-        const disposer = fn();
-        refs.disposeRoutes = () => {
-          // 手动触发 disposer（模拟上下文卸载）
-          disposer();
-        };
-        return () => {};
+        const dispose = trackEffect(fn);
+        refs.disposeRoutes = dispose;
+        return dispose;
       },
     });
 
@@ -355,12 +356,7 @@ describe("apply 的 agent/pre-step 在 announceCatalog=true 时注册", () => {
         if (evt === "agent/pre-step") refs.preHandler = handler;
         return () => {};
       },
-      effect: (fn: () => () => void) => {
-        const d = fn();
-        return () => {
-          d();
-        };
-      },
+      effect: (fn: () => () => void) => trackEffect(fn),
     };
 
     await apply(ctx as unknown as Context, {
@@ -413,11 +409,9 @@ describe("apply 的 SSE broadcast 与 route disposer", () => {
       inject: () => () => {},
       on: () => () => {},
       effect: (fn: () => () => void) => {
-        const d = fn();
-        refs.effectDisposer = () => {
-          d();
-        };
-        return () => {};
+        const dispose = trackEffect(fn);
+        refs.effectDisposer = dispose;
+        return dispose;
       },
     };
 

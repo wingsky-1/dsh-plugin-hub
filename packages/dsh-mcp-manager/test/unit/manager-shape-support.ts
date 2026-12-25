@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 
 import { join } from "node:path";
 
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 
 import {
+  drainPendingAsync,
   fakeLoaderPort,
   fakeLogsPort,
   fakeToolsService,
@@ -313,12 +314,13 @@ export {
   Z_INDEX_BASE_MIN,
 };
 export function setupManagerTestLifecycle() {
-  beforeAll(() => {
+  beforeEach(() => {
     installCompositionPorts();
   });
 
-  afterAll(() => {
+  afterEach(async () => {
     releaseCompositionPorts();
+    await drainPendingAsync();
   });
 
   afterEach(async () => {
@@ -344,5 +346,6 @@ export function setupManagerTestLifecycle() {
     }
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
     tempDirs = [];
+    await drainPendingAsync();
   });
 }

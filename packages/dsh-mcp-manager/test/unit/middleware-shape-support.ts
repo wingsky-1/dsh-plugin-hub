@@ -20,6 +20,7 @@ import {
 } from "../../src/server/servers/lifecycle/interface.ts";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
 import {
+  drainPendingAsync,
   fakeLoaderPort,
   fakeLogsPort,
   fakeToolsService,
@@ -52,13 +53,14 @@ import type { ServerConfig } from "../../src/server/config/interface.ts";
 export const MIDDLEWARE_SHAPE_ROOT = "/tmp/ws-root-a";
 export const MIDDLEWARE_SHAPE_OFFICIAL_MODULE = { name: "test:official", apply: () => {} };
 
-/** 显式装配 composition 外层端口；调用方负责在 beforeAll / afterAll 配对。 */
+/** 显式装配 composition 外层端口；调用方负责在 beforeEach / afterEach 配对。 */
 export function installMiddlewareShapeComposition() {
   installCompositionPorts();
 }
 
-export function releaseMiddlewareShapeComposition() {
+export async function releaseMiddlewareShapeComposition() {
   releaseCompositionPorts();
+  await drainPendingAsync();
 }
 
 export interface SeedTool {

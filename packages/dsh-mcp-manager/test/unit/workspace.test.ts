@@ -14,7 +14,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as catalogApi from "../../src/server/catalog/interface.ts";
 import * as configModelApi from "../../src/server/config/interface.ts";
 import * as storeApi from "../../src/server/store/interface.ts";
@@ -24,7 +24,7 @@ import * as runtimeApi from "../../src/server/connection/runtime/interface.ts";
 import * as lifecycleApi from "../../src/server/servers/lifecycle/interface.ts";
 import * as pipelineApi from "../../src/server/pipeline/interface.ts";
 import * as upgradeApi from "../../src/server/upgrade/interface.ts";
-import { fakeManagerCtx } from "../helpers.ts";
+import { drainPendingAsync, fakeManagerCtx } from "../helpers.ts";
 
 // I8①：单元层不得值引组合根 src/index.ts——本文件只取 workspace 域门面与 McpManager 门面，
 // 编排子层端口表按组合根同实参在此手装（与 unit-call-timeout / unit-stats-a4 同一配方），
@@ -39,7 +39,7 @@ const { MIDDLEWARE_GLOBAL_ROOT, SCOPE_GLOBAL, SCOPE_PROJECT } =
 
 /**
  * 编排子层端口表：九组实参与组合根 src/index.ts 顶层 installOrchestrator 调用逐项同源
- * （静态模块引用，无需宿主 ctx 或配置）。重复装配当场抛错，故本文件只装一次。
+ * （静态模块引用，无需宿主 ctx 或配置）。重复装配当场抛错，故每例装配、afterEach 复位。
  */
 function installOrchestratorPorts(): void {
   installOrchestrator({
@@ -55,10 +55,17 @@ function installOrchestratorPorts(): void {
   });
 }
 
-installOrchestratorPorts();
+beforeEach(() => {
+  installOrchestratorPorts();
+});
 
-afterAll(() => {
-  releaseOrchestrator();
+afterEach(async () => {
+  try {
+    releaseOrchestrator();
+  } catch {
+    // 未装配忽略
+  }
+  await drainPendingAsync();
 });
 
 describe("normalizeScope（#767 S1-5c 自 unit-transport.test.ts 迁入）", () => {
@@ -85,15 +92,16 @@ describe("normalizeScope（#767 S1-5c 自 unit-transport.test.ts 迁入）", () 
 
 describe("makeResolveRoot 基本路由（#1137 语义 A：活动目录优先）", () => {
   let dir: string;
+  let manager: InstanceType<typeof McpManager>;
   let session: { header: { cwd: string } };
   let resolveRoot: (agent: unknown) => Promise<string | undefined>;
   let resolveRootWithoutActiveDirectory: (agent: unknown) => Promise<string | undefined>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "dsh-mcp-ws-"));
     const store = new McpStore(join(dir, "global.json"));
     store.data = { version: 1, servers: [] };
-    const manager = new McpManager(fakeManagerCtx(), store);
+    manager = new McpManager(fakeManagerCtx(), store);
     session = { header: { cwd: "/header-project" } };
     resolveRoot = makeResolveRoot(manager, (candidate) =>
       candidate === session ? "/active-project" : undefined,
@@ -101,7 +109,8 @@ describe("makeResolveRoot 基本路由（#1137 语义 A：活动目录优先）"
     resolveRootWithoutActiveDirectory = makeResolveRoot(manager, () => undefined);
   });
 
-  afterAll(() => {
+  afterEach(async () => {
+    await manager.dispose();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -126,13 +135,14 @@ describe("makeResolveRoot 基本路由（#1137 语义 A：活动目录优先）"
 // #767 笔 1a：这道回落**去掉了 all 条件**（可达性三件套之二）——本组判据与模式无关。
 describe("B3 / #767 笔 1a：无活动目录无条件回落 @global（含 runtime 源）", () => {
   let dir: string;
+  let manager: InstanceType<typeof McpManager>;
   let resolveRoot: (agent: unknown) => Promise<string | undefined>;
 
-  beforeAll(() => {
+  beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "dsh-mcp-ws-b3-"));
     const store = new McpStore(join(dir, "global.json"));
     store.data = { version: 1, servers: [] }; // 无 store 全局服务器（仅 runtime 注入）
-    const manager = new McpManager(fakeManagerCtx(), store);
+    manager = new McpManager(fakeManagerCtx(), store);
     // codegraph 等 runtime 注入服务器不落 store，只进 runtimeRegistry（#413）。
     manager.runtimeRegistry.set(
       "cg",
@@ -141,7 +151,8 @@ describe("B3 / #767 笔 1a：无活动目录无条件回落 @global（含 runtim
     resolveRoot = makeResolveRoot(manager, () => undefined);
   });
 
-  afterAll(() => {
+  afterEach(async () => {
+    await manager.dispose();
     rmSync(dir, { recursive: true, force: true });
   });
 

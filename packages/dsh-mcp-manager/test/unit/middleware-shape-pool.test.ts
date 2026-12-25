@@ -6,7 +6,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mountLedger } from "../../src/server/servers/lifecycle/interface.ts";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
 import {
@@ -30,9 +30,9 @@ import type { ServerConfig } from "../../src/server/config/interface.ts";
 const { McpMiddleware } = await import("../../src/server/connection/runtime/interface.ts");
 const { registerMiddlewareTools } = await import("../../src/server/inject/interface.ts");
 
-beforeAll(installMiddlewareShapeComposition);
+beforeEach(installMiddlewareShapeComposition);
 
-afterAll(releaseMiddlewareShapeComposition);
+afterEach(releaseMiddlewareShapeComposition);
 const { fullServerName } = await import("../../src/server/workspace/interface.ts");
 const { createRedactor } = await import("../../src/server/pipeline/interface.ts");
 const { parseDisabledTools } = await import("../../src/server/store/interface.ts");

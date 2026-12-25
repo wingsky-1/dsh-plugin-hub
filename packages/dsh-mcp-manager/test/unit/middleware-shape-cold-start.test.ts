@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
 import {
   installMiddlewareShapeComposition,
@@ -33,9 +33,9 @@ import type { ToolRunContext } from "@deepseek-ai/dsh-tools";
  */
 import type { ServerConfig } from "../../src/server/config/interface.ts";
 
-beforeAll(installMiddlewareShapeComposition);
+beforeEach(installMiddlewareShapeComposition);
 
-afterAll(releaseMiddlewareShapeComposition);
+afterEach(releaseMiddlewareShapeComposition);
 const { fullServerName } = await import("../../src/server/workspace/interface.ts");
 
 afterEach(async () => {

@@ -9,10 +9,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RoutesManager } from "../../src/server/connection/interface.ts";
-import { fakeManagerCtx, installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
+import {
+  drainPendingAsync,
+  fakeManagerCtx,
+  installCompositionPorts,
+  releaseCompositionPorts,
+} from "../helpers.ts";
 
 // I8①：单元层不得值引组合根 src/index.ts——路由工厂与管理器改经各自域门面直取，
 // 组合根顶层那六张静态端口表由 helpers 以同实参、同顺序手装。
@@ -21,12 +26,13 @@ const { McpManager } = await import("../../src/server/connection/orchestrator/in
 const { McpStore } = await import("../../src/server/store/interface.ts");
 const { normalizeServer } = await import("../../src/server/config/interface.ts");
 
-beforeAll(() => {
+beforeEach(() => {
   installCompositionPorts();
 });
 
-afterAll(() => {
+afterEach(async () => {
   releaseCompositionPorts();
+  await drainPendingAsync();
 });
 
 let tempDirs: string[] = [];
