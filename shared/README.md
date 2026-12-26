@@ -128,7 +128,7 @@ R2 把 T1 原语层从 dsh-provider-usage 的端内面（`src/client/shared/ui/`
 4. **无跨 apply 泄漏**：不引入未经卸载监听/闭包/定时器累积（T4/T5 红线）。
 5. **登记行为契约**：本表登记行为契约（如「未装配回落 key 本体」），
    smoke/单测锁定行为；消费方不在本表登记（以各包 src 实际 import 为准）。
-6. **独立测试**：新增模块须带独立单测（如 `shared/test/config-shape.mutation.test.ts` 或
+6. **独立测试**：新增模块须带独立单测（如 `shared/test/settings-namespace.mutation.test.ts` 或
    `shared/test/shared-client.mutation.test.ts`）。
 7. **退役一次做完（无观察期豁免）**：不存在「标注 DEPRECATED 后就地保留一段时间」这条口子
    ——观察期不改变扇入下限（判据同规则 1），因此正确顺序是**先迁移全部消费方**、**再连同

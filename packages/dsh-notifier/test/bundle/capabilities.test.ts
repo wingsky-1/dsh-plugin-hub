@@ -1,10 +1,10 @@
 /**
  * dsh-notifier — 能力自检面的产物外壳与打包不变量（#784）。
  *
- * 为什么这些判据只能在这里守：断言对象是**可发布的形态**，不是 src 本身——`src/client/index.tsx`
- * 与 `src/client/settings/**` 的源码文本（界面真的挂上了诊断行、权限状态行的结构锚点）、
- * `lib/client.js` 的产物内容（诊断行真的被打进包里），以及 in-place esbuild 的**打包不变量**
- * （type-only 引用真被擦除、浏览器包里不含服务端标识符与 node 内置）。
+ * 为什么这些判据只能在这里守：断言对象是**可发布的形态**，不是 src 本身——`lib/client.js` 的
+ * 产物内容（诊断行真的被打进包里）、in-place esbuild 的**打包不变量**（type-only 引用真被擦除、
+ * 浏览器包里不含服务端标识符与 node 内置），以及 `src/client/**` 的跨端 import 边界；
+ * 卡体/权限行/历史明细的真实 DOM 渲染已迁到 test/client-dom/。
  *
  * 跨端一致性与纯函数行为判据已搬到 test/client-unit/ 直连源码：原先把它们建在 esbuild 产物副本
  * 上，静态导入图里没有目标模块，perTest 覆盖分析据此把 `src/client/capabilities.ts` 判成零覆盖。
@@ -32,39 +32,13 @@ describe("产物契约：能力自检面真的被界面挂上（源码 + 产物�
     assertClientSourceContract(pkgDir);
   });
 
-  // 纯函数的判据不能证明「界面真的挂了它」：删掉 builtinCard 里那两行调用，上面的用例照样全绿。
-  it("两张内置频道卡的卡体各挂了自己的诊断行，且都没有挤进卡头 summary", () => {
+  // 纯函数的判据不能证明「界面真的挂了它」：删掉设置卡入口里那次诊断投影，纯函数用例照样全绿。
+  // 卡体渲染接线（builtinCard 按 type 分派诊断行、summary 与卡体隔离）已迁到
+  // test/client-dom/settings-render-wiring.test.ts，用真实 DOM 渲染判定；权限行 DOM 由
+  // test/client-dom/diagnostics.test.ts 覆盖。这里保留源码面唯一缺口：入口把诊断模型交给卡片。
+  it("设置卡入口经 clientDiagnosticsOf 投影诊断模型（源码接线锚）", () => {
     const src = readFileSync(join(pkgDir, "src/client/index.tsx"), "utf8");
     expect(src).toMatch(/clientDiagnosticsOf\(diagnostics, clientFacts\(\), t\)/u);
-    // builtinCard 已整体搬去 settings/channels/builtin-card.tsx（该文件整体即 builtinCard 本体），
-    // 故不再对 index.tsx 做 indexOf 切片：直接读卡文件。函数名锚显式判在位——锚一旦失效这条
-    // 先红，免得判据退化成「对着另一个文件恒绿」（原切片形态下 indexOf 返回 -1 会静默退化）。
-    const card = readFileSync(
-      join(pkgDir, "src/client/settings/channels/builtin-card.tsx"),
-      "utf8",
-    );
-    expect(card).toContain("export function builtinCard(");
-    // 诊断行按类型分派已收进 builtinTypeRows（#732 E6）：卡体调用点 + 分派守卫 + 两处行渲染
-    // 三个锚一起判——只看行渲染会漏掉「行还在但卡不挂」，只看调用点会漏掉「挂了但不按类型分派」。
-    expect(card).toContain("{builtinTypeRows({");
-    expect(card).toContain('if (type === "browser") {');
-    expect(card).toContain('if (type === "system") {');
-    expect(card).toContain("{browserDiagnosticsLine(diag)}");
-    expect(card).toContain("{hostDiagnosticsBlock(diag)}");
-    // 卡头那行在窄屏 @media (max-width: 480px) 下 display:none——诊断结论必须落在卡体。
-    expect(card).toContain("<summary>");
-    expect(card).toContain("</summary>");
-    const summary = card.slice(card.indexOf("<summary>"), card.indexOf("</summary>"));
-    expect(summary).not.toMatch(/hostDiagnosticsBlock|browserDiagnosticsLine/u);
-    expect(card).toMatch(/className="dn-ch-body"/u);
-  });
-
-  // 权限状态行是显式契约锚点（style.css 头部登记），改结构会让既有窄屏/权限断言落空。
-  it("权限状态行的结构没被改动（dn-ch-perm 锚点仍在）", () => {
-    // browserPermLine 已搬去 settings/parts/diagnostics.tsx：只改读取路径，断言字面量不变。
-    const src = readFileSync(join(pkgDir, "src/client/settings/parts/diagnostics.tsx"), "utf8");
-    expect(src).toContain('<div className="dn-ch-perm">');
-    expect(src).toContain('<span className="dn-ch-permText">{text}</span>');
   });
 
   // 构建面：源码有而产物没有，说明那个模块没被打进 client.js（用户侧就是一片空白）。

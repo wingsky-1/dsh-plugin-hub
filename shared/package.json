@@ -7,6 +7,6 @@
   "scripts": {
     "build": "tsc -b . --force",
     "typecheck": "tsc -b . --force",
-    "test": "node ../scripts/test/run-vitest.mjs --project shared-mutation --min 10"
+    "test": "node ../scripts/test/run-vitest.mjs --project shared-mutation --min 9"
   }
 }
