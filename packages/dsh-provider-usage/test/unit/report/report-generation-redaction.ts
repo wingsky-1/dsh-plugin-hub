@@ -49,6 +49,7 @@ const EXPECTED_REDACTION_DIRS = [
 ];
 
 function registerRedactionDirCases(state: RedactionState): void {
+  // 注册期只读纯测试常量；state.allDirs 是运行期实测输出，由下方断言与常量精确对照。
   for (const [index, expectedDir] of EXPECTED_REDACTION_DIRS.entries()) {
     it(`注入 JSON 目录键无路径分隔符：${JSON.stringify(expectedDir)}`, () => {
       const d = state.allDirs[index];
@@ -68,6 +69,11 @@ function registerRedactionDirCases(state: RedactionState): void {
 
   it("净化后目录条数与输入一致（逐条断言不丢不增）", () => {
     expect(state.allDirs).toHaveLength(EXPECTED_REDACTION_DIRS.length);
+  });
+
+  it("净化后目录键集合与期望集合精确一致（不漏覆盖、不多输出、不漂移）", () => {
+    // 精确集合对照：不只比条数/子串命中，任何键被改写或替换都会在此判红。
+    expect([...state.allDirs].sort()).toEqual([...EXPECTED_REDACTION_DIRS].sort());
   });
 
   it("POSIX 绝对路径出口 = basename", () => {

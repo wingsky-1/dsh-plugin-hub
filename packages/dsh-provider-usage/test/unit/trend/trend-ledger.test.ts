@@ -457,12 +457,22 @@ describe("台账守恒对账（a→b→c→d 四视角逐日）", () => {
     { label: "a→d：Σ事件 vs dirRows() 快照（残差应为 0）", totalsOf: dirSnapshotTotalsOf },
   ];
 
+  it("回放实际目录键按日集合与期望常量一致（无漏日/漏目录）", () => {
+    expect([...expectByDayDir.keys()].sort()).toEqual([...EXPECTED_DAYS].sort());
+  });
+
   for (const day of EXPECTED_DAYS) {
     for (const v of views) {
       it(`[${day}] ${v.label}`, () => {
         assertEqualTotals(`[${day}] ${v.label}`, expectByDay.get(day)!, v.totalsOf(day));
       });
     }
+
+    it(`[${day}] 实际目录键集合与期望完全一致（不漏不多）`, () => {
+      expect([...expectByDayDir.get(day)!.keys()].sort()).toEqual(
+        [...EXPECTED_DIRS_BY_DAY[day]!].sort(),
+      );
+    });
   }
 
   // 未识别桶份额逐键对齐（归属/目录缺失不静默丢弃、不双计）

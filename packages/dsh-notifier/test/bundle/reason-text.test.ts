@@ -1,9 +1,9 @@
 /**
  * dsh-notifier — 投递明细的产物外壳与打包不变量（#782 批 1）。
  *
- * 为什么这些判据只能在这里守：断言对象是**可发布的形态**，不是 src 本身——`src/client/settings/**`
- * 的源码文本（历史条目真的挂上了 deliveryLines、渲染体输出明细类名）、`lib/client.js` 的产物内容
- * （明细渲染真的被打进包里），以及 in-place esbuild 的**打包不变量**。
+ * 为什么这些判据只能在这里守：断言对象是**可发布的形态**，不是 src 本身——`lib/client.js` 的
+ * 产物内容（明细渲染真的被打进包里），以及 in-place esbuild 的**打包不变量**；
+ * 历史条目真的挂上 deliveryLines 的 DOM 渲染判据已迁到 test/client-dom/settings-render-wiring.test.ts。
  *
  * 打包不变量为什么必须留在这里：esbuild 默认 platform 是浏览器，若哪天有人把
  * `../server/shared/reason.ts` 的 **type-only** 引用改成值引用、而那个模块又引了 node 内置，
@@ -37,18 +37,9 @@ describe("产物契约：逐出口明细真的被渲染出来（判据 7 的判�
     assertClientSourceContract(pkgDir);
   });
 
-  // 纯函数的判据不能证明「界面真的挂了它」：删掉 historyPane 里那一行调用，纯函数用例照样全绿。
-  // 故这里对源码形态与产物形态各判一次，三者互补（调用点 / 渲染体 / 构建是否真的带上了它）。
-  it("历史条目挂上了 deliveryLines（源码契约：删掉这行调用即判红）+ 渲染体输出明细类名", () => {
-    // 调用点随 history pane 搬到 settings/panes/history.tsx，渲染体在 settings/parts/rows.tsx：
-    // 两处各读各的文件，判据强度不变——调用点被删或渲染体类名被改写，各自判红。
-    const src = readFileSync(join(pkgDir, "src/client/settings/panes/history.tsx"), "utf8");
-    expect(src).toMatch(/\{deliveryLines\(r, t\)\}/u);
-    const rows = readFileSync(join(pkgDir, "src/client/settings/parts/rows.tsx"), "utf8");
-    expect(rows).toMatch(/className=\{"dn-ch-delivery dn-ch-delivery-" \+ view\.status\}/u);
-  });
-
-  // 构建面：源码有而产物没有，说明那个模块没被打进 client.js（判据 7 会在用户侧归零）。
+  // 「历史条目真的挂上了 deliveryLines 且渲染体输出明细类名」已迁到
+  // test/client-dom/settings-render-wiring.test.ts：直接渲染 historyPane 断言投递明细 DOM，
+  // 比源码字符串匹配更强（删调用、改类名或明细不再输出都会真红）。
   // 断言的是 JS 侧的字符串拼接形态，CSS 文本里的 `.dn-ch-delivery` 选择器不会误命中。
   it("产物 client.js 带上了明细渲染（JS 侧拼接字面量存在，排除只剩 CSS 选择器的情况）", () => {
     const code = readFileSync(join(pkgDir, "lib/client.js"), "utf8");
