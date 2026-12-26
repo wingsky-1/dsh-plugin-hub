@@ -18,7 +18,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { mkdtempSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // 白盒直连深路径（#768 B波）：日界纯面经 shared 门面，不走组合根转发。
 import { dayKey } from "../../../src/shared/interface.ts";
 // 白盒直连深路径（#768 B波）：契约/净化纯面经 shared 门面，不走组合根转发。
@@ -178,7 +178,7 @@ describe("B2/K1 余额解析 + 归一化输出", () => {
   let out: Record<string, unknown>;
   let calls: Array<{ url: string; init: { headers: Record<string, string> } }>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const captured = capturingFetch(mockRes(200, officialBody()));
     calls = captured.calls;
     out = await deepSeekOfficialAdapter.fetchData(
@@ -226,7 +226,7 @@ describe("B2/K1 余额解析 + 归一化输出", () => {
 describe("B2 金额非法形态 → null（杜绝 NaN 落盘）", () => {
   let out: Record<string, unknown>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     // 金额非法形态 → null（杜绝 NaN 落盘）
     const { f } = capturingFetch(
       mockRes(
@@ -298,7 +298,7 @@ describe("parseAmount", () => {
 describe("B3 多币种仅留 CNY", () => {
   let out: Record<string, unknown>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const usd = {
       currency: "USD",
       total_balance: "15.50",
@@ -320,7 +320,7 @@ describe("B4（修订版）无 CNY → null 正常帧", () => {
   for (const infos of [[{ currency: "USD", total_balance: "15.50" }], []]) {
     let out: Record<string, unknown>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const { f } = capturingFetch(mockRes(200, { is_available: true, balance_infos: infos }));
       out = await deepSeekOfficialAdapter.fetchData(fetchCtx({ fetch: f }));
     });
@@ -454,7 +454,7 @@ describe("K2 端点解析（/v1 剥离）", () => {
 describe("K2 实际请求 URL 经捕获断言（mock 注入）", () => {
   let calls: Array<{ url: string; init: { headers: Record<string, string> } }>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const captured = capturingFetch(mockRes(200, officialBody()));
     calls = captured.calls;
     await deepSeekOfficialAdapter.fetchData(
@@ -539,7 +539,7 @@ describe("E3 适配器内自查 DEEPSEEK_API_KEY 兜底（llm 能跑、余额接
   let calls: Array<{ url: string; init: { headers: Record<string, string> } }>;
   let out: Record<string, unknown>;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const savedDs = process.env.DEEPSEEK_API_KEY;
     restore = () => {
       if (savedDs === undefined) delete process.env.DEEPSEEK_API_KEY;
@@ -560,7 +560,7 @@ describe("E3 适配器内自查 DEEPSEEK_API_KEY 兜底（llm 能跑、余额接
     );
   });
 
-  afterAll(() => restore?.());
+  afterEach(() => restore?.());
 
   it("DEEPSEEK_API_KEY 自查兜底生效", () => {
     expect(calls[0].init.headers.Authorization).toBe("Bearer sk-ds-fallback");
@@ -906,7 +906,7 @@ describe("K8 日聚合时区口径", () => {
   describe("lastNDayKeys 逐日 setDate 回退：跨月/数量/升序/今日收尾", () => {
     let keys: string[];
 
-    beforeAll(() => {
+    beforeEach(() => {
       const now = new Date(2026, 2, 1, 12, 0).getTime(); // 2026-03-01 本地
       keys = lastNDayKeys(15, now);
     });
@@ -1284,7 +1284,7 @@ describe("G7c UTC 跨日边界（#945）", () => {
 describe("G4e 节假日胶囊渲染（#945 P4：v2 契约恒用默认集）", () => {
   let caps = "";
 
-  beforeAll(() => {
+  beforeEach(() => {
     caps = deepSeekOfficialAdapter.formatCapsule({
       time: utc(2026, 2, 17, 2, 0),
       data: { balance: 110.5, isAvailable: true },
@@ -1361,7 +1361,7 @@ describe('G6 边界钳制翻转：边界后滞后时刻显示新状态且倒计�
   let badge: string;
   let justBefore: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     justAfter = MON(4, 0, 0, 500); // 04:00:00.500
     tr = nextPeakTransition(justAfter);
     badge = peakBadgeHtml(justAfter);
@@ -1408,7 +1408,7 @@ describe("G7 倒计时单调递减 + 长谷段有效非负", () => {
   let badge: string;
   let friAfter: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     t1 = MON(1, 30);
     t2 = MON(1, 31);
     tr1 = nextPeakTransition(t1);
@@ -1460,7 +1460,7 @@ describe("G5/G9 徽标渲染", () => {
   let unavail: string;
   let css: string;
 
-  beforeAll(() => {
+  beforeEach(() => {
     caps = deepSeekOfficialAdapter.formatCapsule({
       time: SUN(12, 0),
       data: { balance: 110.5, isAvailable: true },
@@ -2125,7 +2125,7 @@ describe("#592 formatPanel 集成：柱图渲染路径（六态混合采样）",
   let panel: string;
   let rectCount: number;
 
-  beforeAll(() => {
+  beforeEach(() => {
     // 固定 now：UTC 正午。采样间隔全部 26~28h（>24h 保证任意时区下相邻区间
     // 结束端落不同日桶，断言与时区无关；首段 28h > GAP_MS 触发中断层）。
     const NOW = utc(2026, 9, 1, 12, 0);

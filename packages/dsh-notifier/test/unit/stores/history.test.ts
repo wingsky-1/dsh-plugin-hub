@@ -33,7 +33,7 @@ import { makeLogger, pollUntil, tempDshHome } from "../../helpers.ts";
 // DSH_HOME 必须先于被测模块导入：历史存储是模块级单例，落盘路径在构造时定下，而静态 import
 // 会在任何语句之前求值——顺序反了，本节全部落盘就写进真实 `~/.dsh`（正在跑的 dsh web 的 home）。
 const home = tempDshHome();
-const historyFile = notifierFile(HISTORY_FILE_NAME);
+let historyFile = "";
 const { installStores, releaseStores, appendHistory, readHistory, clearHistory } =
   await import("../../../src/server/stores/interface.ts");
 
@@ -93,6 +93,7 @@ async function withReadOnlyStorageDir<T>(task: () => Promise<T>): Promise<T> {
 }
 
 beforeEach(() => {
+  historyFile = notifierFile(HISTORY_FILE_NAME);
   keepDays = 0;
   // recursive：下面的失败面用例会把目标位置占成目录，非递归的 rm 在它上面会直接抛。
   rmSync(historyFile, { recursive: true, force: true });

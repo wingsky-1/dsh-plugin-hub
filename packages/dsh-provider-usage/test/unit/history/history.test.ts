@@ -13,7 +13,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 console.error("EVAL-ORDER-TAG: HISTORY");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { pickWindow } from "../../../src/server/adapters/interface.ts";
 // 白盒直连深路径（#768 B波续批）：历史存储与纯面经域门面，不走组合根转发。
 import {
@@ -90,7 +90,7 @@ describe("startOfDay", () => {
   describe("普通日期（本地时区）", () => {
     let s: Date;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const d = new Date(2026, 5, 15, 13, 45, 30);
       s = new Date(startOfDay(d.getTime()));
     });
@@ -119,7 +119,7 @@ describe("startOfDay", () => {
   describe("闰年 2 月 29 日", () => {
     let s: Date;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const d = new Date(2024, 1, 29, 10, 0);
       s = new Date(startOfDay(d.getTime()));
     });
@@ -136,7 +136,7 @@ describe("startOfDay", () => {
   describe("DST 切换日（春季调快，夏季时间）", () => {
     let s: Date;
 
-    beforeAll(() => {
+    beforeEach(() => {
       const d = new Date(2026, 2, 8, 12, 0); // 2026-03-08（美国 DST 生效日）
       s = new Date(startOfDay(d.getTime()));
     });
@@ -309,10 +309,15 @@ import { listAdapters } from "../../../src/server/history/interface.ts";
 
 describe("构造缺省值", () => {
   let store: HistoryStore;
+  let root: string;
 
-  beforeAll(() => {
-    const root = mkdtempSync(join(tmpdir(), "dou-hist-defaults-"));
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "dou-hist-defaults-"));
     store = new HistoryStore({ root });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("maxAgeMs 缺省 30 天", () => {
@@ -585,13 +590,18 @@ describe("writeDirect", () => {
 describe("listAdapters", () => {
   let empty: Array<{ provider: string; name: string }>;
   let found: Array<{ provider: string; name: string }>;
+  let root: string;
 
-  beforeAll(async () => {
-    const root = mkdtempSync(join(tmpdir(), "dou-listadp-"));
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), "dou-listadp-"));
     empty = await listAdapters(root);
     mkdirSync(join(root, "pv1", "adapter-a"), { recursive: true });
     mkdirSync(join(root, "pv2", "adapter-b"), { recursive: true });
     found = await listAdapters(root);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("listAdapters 根目录缺失返回空数组", () => {

@@ -72,7 +72,7 @@ function registerImageAdmissionSwapCases() {
     });
     const exec = makeExec({ definition: fixture.call });
     // exec 桩只实现 finalize/execute 触达的 ToolExecution 面：execute 要的后两键按接缝收窄。
-    const returned = await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
+    const returned = await fixture.call.execute(makeCallArgs(), exec as unknown as ToolRunContext);
     // render 兜底保持现状（无 exec 的既有投影 + 图片占位串）。
     // render 入参是 JSON 值面：本文件传入的字面量恒为 JSON，此处收窄不断言。
     const rendered = fixture.call.output.render({}, returned as Json);
@@ -111,7 +111,7 @@ function registerImageAdmissionIdentityCases() {
     });
     const exec = makeExec({ definition: fixture.call });
     // exec 桩只实现 finalize/execute 触达的 ToolExecution 面：execute 要的后两键按接缝收窄。
-    const returned = await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
+    const returned = await fixture.call.execute(makeCallArgs(), exec as unknown as ToolRunContext);
     // render 入参是 JSON 值面：本文件传入的字面量恒为 JSON，此处收窄不断言。
     const rendered = fixture.call.output.render({}, returned as Json);
     expect(
@@ -143,7 +143,7 @@ function registerImageAdmissionIdentityCases() {
     });
     const exec = makeExec({ definition: fixture.call });
     // exec 桩只实现 finalize/execute 触达的 ToolExecution 面：execute 要的后两键按接缝收窄。
-    const returned = await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
+    const returned = await fixture.call.execute(makeCallArgs(), exec as unknown as ToolRunContext);
     // render 入参是 JSON 值面：本文件传入的字面量恒为 JSON，此处收窄不断言。
     const rendered = fixture.call.output.render({}, returned as Json);
     // isError:true 时实现短路（middleware-register 的 finalizeContent 首行即 return，不读 value）：
@@ -182,8 +182,8 @@ function registerImageAdmissionIdentityCases() {
     });
     const e1 = makeExec({ callId: "c1", definition: fixture.call });
     const e2 = makeExec({ callId: "c2", definition: fixture.call });
-    const v1 = await fixture.call.execute(callArgs, e1 as unknown as ToolRunContext);
-    const v2 = await fixture.call.execute(callArgs, e2 as unknown as ToolRunContext);
+    const v1 = await fixture.call.execute(makeCallArgs(), e1 as unknown as ToolRunContext);
+    const v2 = await fixture.call.execute(makeCallArgs(), e2 as unknown as ToolRunContext);
     const swap = (exec: Readonly<ToolExecution>, val: unknown) =>
       fixture.call.finalizeContent!(exec, { isError: false, content: [], value: val as Json });
     // 换入的恒为图片块（实现保证），此处按测试前置收窄。
@@ -201,7 +201,7 @@ function registerImageAdmissionForwardCases() {
     });
     const toolStep = { agent: ROUTE_AGENT, declares: () => true };
     const exec = makeExec({ definition: fixture.call, toolStep });
-    await fixture.call.execute(callArgs, exec as unknown as ToolRunContext);
+    await fixture.call.execute(makeCallArgs(), exec as unknown as ToolRunContext);
     // 发送记录的形状由公开 pipeline 契约约定；此处核对中间层没有丢掉外层身份。
     const sent = fixture.tools.executed[0] as {
       name: unknown;
@@ -284,7 +284,9 @@ function makeExec(overrides: Record<string, unknown> = {}): Readonly<ToolExecuti
     ...overrides,
   } as unknown as Readonly<ToolExecution>;
 }
-const callArgs = { server: fullServerName(ROOT, "py"), tool: "echo" };
+function makeCallArgs() {
+  return { server: fullServerName(ROOT, "py"), tool: "echo" };
+}
 describe("#767 笔 1b：A+ 图片准入接线与 F4 转发去 agent", () => {
   /** canonical base64 的合法图片。 */
   /** 官方 LlmResolvedModelInfo 的最小合法形状：本组只关心模态，其余键是官方必填项。 */

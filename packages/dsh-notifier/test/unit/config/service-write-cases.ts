@@ -18,7 +18,7 @@ import {
 
 export type ServiceWriteContext = ServiceApi & {
   readonly assemble: () => ReturnType<typeof import("../../helpers.ts").makeLogger>;
-  readonly configFile: string;
+  readonly configFile: () => string;
   readonly onDisk: () => Record<string, RawSettingValue>;
   readonly revisionOfFile: (text: string) => number;
   readonly writeConfigFile: (text: string) => void;
@@ -33,7 +33,7 @@ export function registerPersistenceAndReplay(context: ServiceWriteContext): void
     expect(result.ok).toBe(true);
     expect(onDisk().notifyTaskDone).toBe(false);
     expect(onDisk().historyMaxAgeDays).toBe(32);
-    expect(readdirSync(dirname(configFile)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    expect(readdirSync(dirname(configFile())).filter((name) => name.includes(".tmp-"))).toEqual([]);
   });
 
   it("写后再装配（进程重启）用户层从文件恢复：设置不丢", async () => {
@@ -51,10 +51,10 @@ export function registerValidationAndMaskedCredentialCases(context: ServiceWrite
   it("校验失败：不落盘、不改内存快照，并带上首个非法键（非法值先写进文件就没救了）", async () => {
     assemble();
     await writeConfig({ notifyAsk: false });
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
     const error = invalidOf(await writeConfig({ historyMaxAgeDays: -1, notifyAsk: "yes" }));
     expect(error.key).toBe("historyMaxAgeDays");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
     expect(readConfig().historyMaxAgeDays).toBe(DEFAULT_CONFIG.historyMaxAgeDays);
   });
 
@@ -71,7 +71,7 @@ export function registerValidationAndMaskedCredentialCases(context: ServiceWrite
     expect(error.key).toBe("channels");
     expect(error.hint).toContain("不能提交掩码占位");
     // 占位符一个字都不许进磁盘。
-    expect(existsSync(configFile)).toBe(false);
+    expect(existsSync(configFile())).toBe(false);
   });
 }
 
@@ -82,12 +82,12 @@ export function registerConcurrencyConflictCases(context: ServiceWriteContext): 
     assemble();
     const stale = readSettingsView().revision;
     await writeConfig({ notifyAsk: false });
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
 
     const conflicted = await writeConfig({ notifyTaskDone: false }, stale);
     if (conflicted.ok) throw new Error("应当冲突");
     expect(conflicted.reason).toBe("conflict");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
 
     const retried = await writeConfig({ notifyTaskDone: false }, readSettingsView().revision);
     expect(retried.ok).toBe(true);
@@ -114,8 +114,8 @@ export function registerWriteFailureCases(context: ServiceWriteContext): void {
   it("写失败经失败出口报告（unavailable + 日志），而不是静默成功", async () => {
     const logger = assemble();
     // 目标路径上放一个非空目录：原子写的 rename 必然失败。
-    mkdirSync(configFile, { recursive: true });
-    writeFileSync(join(configFile, "blocker"), "x");
+    mkdirSync(configFile(), { recursive: true });
+    writeFileSync(join(configFile(), "blocker"), "x");
 
     const result = await writeConfig({ notifyAsk: false });
     if (result.ok) throw new Error("应当写失败");
@@ -218,14 +218,14 @@ export function registerMergeAndCredentials(context: ServiceWriteContext): void 
   it("提交里契约不认识的顶层键 400 且不落盘；存量里的同名键照旧保留", async () => {
     writeConfigFile(JSON.stringify({ futureFlag: "stored" }));
     assemble();
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
 
     const error = invalidOf(
       await writeConfig({ futureFlag: "submitted" } as unknown as SettingsPatch),
     );
     expect(error.key).toBe("futureFlag");
     expect(error.hint).toContain("不是已知配置键");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
 
     // 前提事实：只提交认识的键时，存量那份陌生键原样留在文件里（视图也仍看得见它）。
     expect((await writeConfig({ notifyAsk: false })).ok).toBe(true);
@@ -275,7 +275,7 @@ export function registerMergeAndCredentials(context: ServiceWriteContext): void 
     assemble();
     // 先落一次合法写入：下面「文件逐字未变」这条断言才有东西可比。
     expect((await writeConfig({ historyMaxAgeDays: 5 })).ok).toBe(true);
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
     const effectiveBefore = readConfig();
 
     const result = await writeConfig({ browserNotify: false } as unknown as SettingsPatch);
@@ -290,13 +290,13 @@ export function registerMergeAndCredentials(context: ServiceWriteContext): void 
     });
     // 拒绝发生在落盘之前：生效设置与文件都不该有任何变化
     expect(readConfig()).toEqual(effectiveBefore);
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
   });
 
   it("maxConnections 写拒：0.2.5 退役的连接上限键返回 invalid 且话术是它自己的", async () => {
     assemble();
     expect((await writeConfig({ historyMaxAgeDays: 5 })).ok).toBe(true);
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
     const effectiveBefore = readConfig();
 
     const error = invalidOf(await writeConfig({ maxConnections: 64 } as unknown as SettingsPatch));
@@ -305,7 +305,7 @@ export function registerMergeAndCredentials(context: ServiceWriteContext): void 
     expect(error.hint).toContain("0.2.5");
     expect(error.hint).not.toContain("已移入渠道条目");
     expect(readConfig()).toEqual(effectiveBefore);
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
   });
 }
 
@@ -357,6 +357,6 @@ export function registerOptionalChannelKeys(context: ServiceWriteContext): void 
       ],
     });
     expect(invalidOf(badPreset).hint).toContain("preset");
-    expect(existsSync(configFile)).toBe(false);
+    expect(existsSync(configFile())).toBe(false);
   });
 }
