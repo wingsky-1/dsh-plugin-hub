@@ -34,7 +34,7 @@ MCP 客户端只经 `McpClientHost` 创建/挂载实例并取得连接状态句�
 5. **组合根唯一**：`src/index.ts` 是唯一装配入口；跨域引用只经各域 `interface.ts` 门面；
    官方客户端不打包，零运行时依赖（构建期 esbuild 内联）。
 6. **废除即废除**：`middleware` / `middlewarePolicy` 已废除不生效，不得复活引用。
-7. **0.4 契约不可回退**：`ToolsService.schemas()/executable()/definitions()`、
+7. **0.3 起契约不可回退（0.4 同）**：`ToolsService.schemas()/executable()/definitions()`、
    `ToolRunContext.toolSet`、`ToolExecutionSource.reject(name, nested)` 与
    `connection.requestRejection()` 均已移除；可见性/目录/六态投影读自有注册账本，
    PTC `tools:sdk` 擦除覆盖 `ToolArgsMap`/`ToolOutputMap`（含引号 key 与多行类型）；

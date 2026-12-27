@@ -36,7 +36,7 @@ export function overlayProbeContract() {
       expect(skipButtonTexts).toEqual(["Continue", "Configure later", "继续", "稍后配置"]);
     });
 
-    it("DSH 0.4 Get started 弹窗可按 Close 关闭（aria-label 与标记文案限定）", () => {
+    it("「Get started / 添加 API Key」引导弹窗可按 Close 关闭（aria-label 与标记文案限定）", () => {
       expect(closeLabels).toEqual(["Close", "关闭"]);
       expect(dialogMarkers).toContain("Get started");
       expect(probes.auto.includes("closeLabels")).toBeTruthy();

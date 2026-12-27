@@ -293,7 +293,7 @@ admission gate.
 | `/api/dsh-mcp/tool-disable` | Per-tool disable toggle (PATCH; loopback or successful official identity admission) |
 | `/api/dsh-mcp/*` | Server management / connection control / tool listing / SSE events, etc. |
 
-> In DSH 0.4, WebServer routes default to `auth: "required"`. Every `/api/dsh-mcp/*`
+> Starting in DSH 0.3 (and still true in DSH 0.4), WebServer routes default to `auth: "required"`. Every `/api/dsh-mcp/*`
 > route here explicitly declares `auth: "anonymous"` and keeps this package's own fence
 > (`routeFenceRejection` / `guardLoopbackMethod`) plus the official connection Host/Origin source
 > checks; admission is not delegated to the WebServer trailing peer argument.
@@ -367,7 +367,7 @@ await ctx.wsMcpManager.registerServer({
   secrets themselves**); on-disk 0600 permissions + same-directory temporary-file atomic replacement.
   On Windows, `EPERM` / `EBUSY` replacement errors receive bounded asynchronous retries; an external
   change detected during the wait aborts the save and preserves the external contents.
-- Every `/api/dsh-mcp/*` route explicitly declares `auth: "anonymous"` (DSH 0.4 WebServer
+- Every `/api/dsh-mcp/*` route explicitly declares `auth: "anonymous"` (DSH 0.3+ WebServer
   defaults to `required`) and keeps the loopback fast path. A non-loopback short request must
   pass official `connection.admit` (0.4) Host/Origin, cross-site, and cookie/API peer checks:
   401 stays `unauthorized`, 403 `forbidden: loopback-only`, 503 `authentication unavailable`;
@@ -375,23 +375,23 @@ await ctx.wsMcpManager.registerServer({
   request reaches the 405 method check. A non-loopback SSE stream also retains the admitted
   PeerScope from `connection.admit`; peer release stops broadcasts, removes it and closes the
   response
-- **Tool registration and visibility ledger**: 0.4 removed
-  `ToolsService.schemas()/executable()/definitions()`, and under a PTC root
+- **Tool registration and visibility ledger**: 0.3 removed
+  `ToolsService.schemas()/executable()/definitions()` (still absent in 0.4), and under a PTC root
   `ctx.tools.get/getAll` only returns `run_code`. This package therefore records registrations
   through an isolated `tools` facade: `mcp__<id>__*` registered by official `McpClientHost`
   instances and the middleware tools share one live ledger read by catalog projection,
   six-state projection and model-visibility hiding (no host enumeration)
-- **Tool loading mode**: DSH 0.4 `toolLoading` accepts only `eager` here (the default, passed
+- **Tool loading mode**: DSH 0.3+ `toolLoading` accepts only `eager` here (the default, passed
   explicitly to the official config). `on-demand`, which produces `mcp__<id>__load_tools`, is
   rejected during config normalization instead of silently degraded; prefix matching and
   hiding/erasure still handle `mcp__<id>__*` including `load_tools`
-- **Connection status source (0.4)**: subscribe through the connection-status handle returned
+- **Connection status source (0.3 and 0.4)**: subscribe through the connection-status handle returned
   by `McpClientHost.mount()` (`current` / `onChange`). `waiting-authorization` (`reason` is
   `missing`/`expired`/`binding`/`rejected`/`scope` plus `lastError`), `waiting-credentials` and
   `failed` map to the local failed state; `connected` reads `toolCount`/`connectedAt`;
   `reconnecting` reads `attempt`/`maxAttempts`/`nextRetryAtMs`/`lastError`; `closed` maps to
   stopped; error text is redacted before it enters status fields
-- **PTC `tools:sdk` erasure backstop**: assembly-side declaration erasure covers 0.4
+- **PTC `tools:sdk` erasure backstop**: assembly-side declaration erasure covers 0.3 and 0.4
   `renderToolsSdk` `ToolArgsMap` / `ToolOutputMap` members, bare keys and `renderKey`
   double-quoted/escaped keys, multi-line object/union types, and attached JSDoc; legacy
   `unknown;` / block shapes remain compatible
@@ -570,7 +570,7 @@ pnpm --filter @wingsky-1/dsh-mcp-manager test
   explicitly has no workspace, i.e. `cwd:""`, pins `@global` instead of falling back to
   someone else's projectRoot); the client recovery throttle covers resume keyed by cwd, so
   recoveries for different cwds never swallow each other.
-- Requires Node `^24.22.3 || >=26.13.1` (the DSH 0.4 runtime prerequisite; see package.json engines)
+- Requires Node `^24.22.3 || >=26.13.1` (the DSH 0.3+ runtime prerequisite; see package.json engines)
 
 ## Version support (0.4.0-rc.1 only)
 
