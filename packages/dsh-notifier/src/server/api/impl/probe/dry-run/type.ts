@@ -1,5 +1,5 @@
 /** api 域 probe 块 dry-run 的形状与预算常量。 */
-import type { NotifyRequest, RawSettingValue } from "../../../deps.ts";
+import type { NotifyRequest } from "../../../deps.ts";
 import type { NotificationLocale } from "../../../../shared/interface.ts";
 
 /** 测试通知的固定文案；每条请求按当前语言生成，dry-run 与普通测试共用。 */
@@ -16,9 +16,6 @@ export function testNotification(locale: NotificationLocale): NotifyRequest {
         body: "通知链路工作正常（此通知来自测试按钮）",
       };
 }
-
-/** 中文固定文案，保留旧导出。 */
-export const TEST_NOTIFICATION: NotifyRequest = testNotification("zh");
 
 /** dry-run 结果状态：与 DeliverResult 同值（ok 无理由，failed/skipped 带理由）。 */
 export type DryRunStatus = "ok" | "failed" | "skipped";
@@ -49,11 +46,6 @@ export const DRY_RUN_BUDGET_MS = 15_000;
 
 /** 并发帽：提案 B5，同时最多 2 个 dry-run，超限 429（不排队，面板提示手动重试）。 */
 export const DRY_RUN_MAX_INFLIGHT = 2;
-
-/** dry-run 请求里的 draft 形态：只认 channels（B1），其它顶层键与 revision 由调用方忽略。 */
-export interface DryRunDraftShape {
-  readonly channels?: RawSettingValue;
-}
 
 /** 输入错误（→ 400）：draft 非法、掩码无源、目标不在草稿里。永不经过路由收口（那会记 warn）。 */
 export class DryRunInputError extends Error {}

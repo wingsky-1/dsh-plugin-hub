@@ -40,14 +40,8 @@ import {
 // I8①：单元层不得值引组合根 src/index.ts——路由工厂、管理器与中间层改经各自域门面直取，
 // sseData 取仓库共享层（包内无域门面，其物理定义本就在 shared/host-utils.js），
 // 组合根顶层那六张静态端口表由 helpers 以同实参、同顺序手装。
-const {
-  makeEventsRoute,
-  makeHealthRoute,
-  uiConfigChangedFrame,
-  broadcastFrame,
-  SSE_HEARTBEAT_MS,
-  SSE_PING_FRAME,
-} = await import("../../src/server/api/interface.ts");
+const { makeEventsRoute, makeHealthRoute, uiConfigChangedFrame, broadcastFrame, SSE_PING_FRAME } =
+  await import("../../src/server/api/interface.ts");
 const { McpMiddleware } = await import("../../src/server/connection/runtime/interface.ts");
 const { sseData } = await import("../../../../shared/host-utils.js");
 
@@ -205,13 +199,9 @@ describe("events 路由", () => {
   });
 });
 
-describe("SSE 心跳常量契约", () => {
-  // 常量契约：间隔对齐 dsh-notifier HEARTBEAT_MS（30s）；心跳必须是 data 帧而非
-  // 注释帧——注释帧不触发客户端 onmessage，watchdog 无失活信号可依。
-  it("心跳间隔 30s（对齐 notifier）", () => {
-    expect(SSE_HEARTBEAT_MS).toBe(30_000);
-  });
-
+describe("SSE ping 帧契约", () => {
+  // 心跳间隔（30s）由共享 hub（shared/sse-hub.js 缺省 DEFAULT_HEARTBEAT_MS）统一管理；
+  // 心跳必须是 data 帧而非注释帧——注释帧不触发客户端 onmessage，watchdog 无失活信号可依。
   it("心跳为 data ping 帧", () => {
     expect(SSE_PING_FRAME).toBe('data: {"type":"ping"}\n\n');
   });

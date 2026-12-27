@@ -130,16 +130,6 @@ export interface ModelSelectionProjectionLike {
 }
 
 /**
- * 会话行投影值（0.1.2 客户端 list 快照行 SessionSummary.projectionValues——
- * 对象层把 per-session ProjectionValueStore.values() 拍平挂回行，键=投影键）。
- * 注意与 wire session.list 原始行的 `projections: {asOfSeq, values}` baseline block
- * 形状区分：store 行只有拍平的 projectionValues，不存在 projections 字段。
- */
-export interface SessionRowProjectionValuesLike {
-  modelSelection?: ModelSelectionProjectionLike;
-}
-
-/**
  * 客户端 ctx.remote（dsh 0.3 Typert Remote 网关）防御式面：
  * 仅声明 provider 检测实际消费的 `models.catalog`（全局目录，兜底 provider）。
  */

@@ -33,12 +33,6 @@ import type { LocaleRuntime } from "@deepseek-ai/dsh-client-locale/client";
 import type { Translate } from "@deepseek-ai/dsh-client-ui-slots";
 
 /**
- * 翻译函数形态：直接取官方 Translate（key + {name} 占位参数），本层不再自带一份手抄形态
- * ——上游改签名即判红。仅类型导入，编译期擦除，实现（i18n.js）仍零依赖。
- */
-export type TranslateFn = Translate;
-
-/**
  * 当前翻译函数（apply 时由各包 index.ts 经 bindLocale 装配）。
  * 未装配时回落 key 本体（行为零变化）。
  */

@@ -587,17 +587,6 @@ export class TrendAggregator {
   }
 
   /**
-   * 按日键消费 pending 行（兼容面）。
-   * @deprecated 按日键删除会在压实 await 窗口内连带删除新到达的同日行（丢行），
-   * 不再用于压实路径。新代码请用 {@link rollupSnapshot} + {@link consume}（按身份消费）；
-   * 本方法保留仅为不破坏已发布的公开面，实现已委托为「按日取快照后按身份消费」。
-   */
-  dropPending(day: string, today: string): void {
-    void today;
-    this.consume(this.pending.filter((p) => p.row.day === day));
-  }
-
-  /**
    * 裁剪内存日桶（prune 同步收缩，长期运行不重启时 days 有界；cells 随桶整体丢弃）。
    * dirDays 联动删除（与压实消费对称，生命周期与 days 一致；
    * 独立遍历不依赖 days 键集，纯 dir 日桶（无 agg 行的防御形态）也能清）。

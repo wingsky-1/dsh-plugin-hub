@@ -21,8 +21,6 @@ import { agentStates } from "../../../src/server/events/impl/state/index.ts";
 import {
   formatDurationForLocale,
   getNotifyKinds,
-  NOTIFY_KINDS,
-  formatDuration,
   prettyToolName,
 } from "../../../src/server/events/impl/translate/catalog.ts";
 import {
@@ -253,17 +251,7 @@ describe("agent 生命周期与错误", () => {
 });
 
 describe("文案表：本域翻得出来的种类恰好六个", () => {
-  it("表里没有 test（它不对应任何宿主事件，文案归 api 域的测试端点唯一产出）", () => {
-    expect(Object.keys(NOTIFY_KINDS).sort()).toEqual([
-      "ask",
-      "done",
-      "error",
-      "question",
-      "subagent-done",
-      "turn-end",
-    ]);
-  });
-
+  // 六个键的完整清单由下一张表按 zh/en 两种语言逐字钉住（含「没有 test」：该kind不对应任何宿主事件，文案归 api 域的测试端点唯一产出）。
   it.each(["zh", "en"] as const)("%s 字典包含同构的六个内置种类", (locale) => {
     expect(Object.keys(getNotifyKinds(locale)).sort()).toEqual([
       "ask",
@@ -273,22 +261,6 @@ describe("文案表：本域翻得出来的种类恰好六个", () => {
       "subagent-done",
       "turn-end",
     ]);
-  });
-});
-
-describe("formatDuration：耗时的人类可读形式", () => {
-  it.each<[number, string]>([
-    [0, "0 秒"],
-    [45_000, "45 秒"],
-    [135_000, "2 分 15 秒"],
-    [3_600_000, "1 小时"],
-    [3_661_000, "1 小时 1 分 1 秒"],
-  ])("%i 毫秒 → %s", (ms, text) => {
-    expect(formatDuration(ms)).toBe(text);
-  });
-
-  it("负耗时按 0 处理（时钟回拨不能渲染出「-1 秒」这种通知）", () => {
-    expect(formatDuration(-1000)).toBe("0 秒");
   });
 });
 
@@ -400,6 +372,7 @@ describe("formatDurationForLocale：单位来自 locale 字典", () => {
     [0, "zh", "0 秒"],
     [45_000, "zh", "45 秒"],
     [135_000, "zh", "2 分 15 秒"],
+    [3_600_000, "zh", "1 小时"],
     [3_661_000, "zh", "1 小时 1 分 1 秒"],
     [0, "en", "0s"],
     [45_000, "en", "45s"],
@@ -409,7 +382,7 @@ describe("formatDurationForLocale：单位来自 locale 字典", () => {
     expect(formatDurationForLocale(ms, locale)).toBe(text);
   });
 
-  it("负耗时在两种语言都按零处理", () => {
+  it("负耗时在两种语言都按零处理（时钟回拨不能渲染出「-1 秒」这种通知）", () => {
     expect(formatDurationForLocale(-1000, "zh")).toBe("0 秒");
     expect(formatDurationForLocale(-1000, "en")).toBe("0s");
   });

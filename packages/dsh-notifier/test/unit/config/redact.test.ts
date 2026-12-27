@@ -13,8 +13,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { redactConfig, unmaskChannels } from "../../../src/server/config/impl/redact/index.ts";
-import type { NotifyConfig, RawSettingValue } from "../../../src/server/config/impl/model/type.ts";
+import { redactStored, unmaskChannels } from "../../../src/server/config/impl/redact/index.ts";
+import type {
+  RawSettingValue,
+  StoredSettings,
+} from "../../../src/server/config/impl/model/type.ts";
 
 /** 掩码占位：与设置页共享的契约字面量。 */
 const MASK = "********";
@@ -56,6 +59,18 @@ function bare(value: unknown): RawSettingValue {
   return value as RawSettingValue;
 }
 
+/** 对象守卫（与 redact 域的局部判定同形）：只为把读出口输出收窄回频道对象。 */
+function isRecord(raw: RawSettingValue): raw is Record<string, RawSettingValue> {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw);
+}
+
+/** 读出口的 channels 必须是数组（否则断言会落在一个不存在的数组上）。 */
+function maskedChannelsOf(stored: StoredSettings): RawSettingValue[] {
+  const channels = redactStored(stored).channels;
+  if (!Array.isArray(channels)) throw new Error("夹具形状不对：channels 不是数组");
+  return channels;
+}
+
 /** 取还原后的频道数组；被拒即当场失败（否则断言会落在一个不存在的数组上）。 */
 function restoredOf(
   patch: RawSettingValue,
@@ -66,11 +81,11 @@ function restoredOf(
   return result.channels as Array<Record<string, RawSettingValue>>;
 }
 
-describe("redactConfig：读出口只出掩码", () => {
+describe("redactStored：读出口只出掩码", () => {
   it("密钥字段换成掩码占位，非密钥字段保持明文（把用户名或头名一起掩掉，设置页就看不清自己填过什么）", () => {
-    const masked = redactConfig({ channels: [BARK_A, WEBHOOK] });
-    const [bark, webhook] = masked.channels ?? [];
-    if (bark?.type !== "bark" || webhook?.type !== "webhook") throw new Error("夹具形状不对");
+    const [bark, webhook] = maskedChannelsOf({ channels: [BARK_A, WEBHOOK] });
+    if (!isRecord(bark) || bark.type !== "bark" || !isRecord(webhook) || webhook.type !== "webhook")
+      throw new Error("夹具形状不对");
 
     expect(bark.deviceKey).toBe(MASK);
     expect(bark.name).toBe("A");
@@ -84,35 +99,36 @@ describe("redactConfig：读出口只出掩码", () => {
 
   it("原对象不被就地改写（同一份设置在域内还要以明文参与投递）", () => {
     const source = { channels: [{ ...BARK_A }] };
-    redactConfig(source);
+    redactStored(source);
     expect(source.channels[0].deviceKey).toBe("key-a");
   });
 
   it("没有 channels 或 channels 不是数组时原样送出、不抛（用户层可能还没有频道；手改过的文件里它可能是字符串）", () => {
-    expect(redactConfig({ notifyAsk: false })).toEqual({ notifyAsk: false });
-    const broken = { channels: "oops" } as unknown as Partial<NotifyConfig>;
-    expect(redactConfig(broken).channels).toBe("oops");
+    expect(redactStored({ notifyAsk: false })).toEqual({ notifyAsk: false });
+    const broken = { channels: "oops" } as unknown as StoredSettings;
+    expect(redactStored(broken).channels).toBe("oops");
   });
 
   it("陌生频道类型原样送出、不抛（读出口报错时，用户看到的是设置页整页 500，而原因指向不了那个频道）", () => {
     const unknown = { type: "future", id: "future:a", note: "本版本不认识的频道" };
     // 存储层不受契约约束，构造这个形状必须绕过类型（这正是读出口要兜住的那一侧）。
-    const stored = { channels: [unknown] } as unknown as Partial<NotifyConfig>;
-    expect(redactConfig(stored).channels?.[0]).toEqual(unknown);
+    const stored = { channels: [unknown] } as unknown as StoredSettings;
+    expect(maskedChannelsOf(stored)[0]).toEqual(unknown);
   });
 
   it("非对象项原样送出且不抛：字符串 / null / 数组都可能躺在存储层里（同一个对象守卫的两侧出口，读面原样送出、写面原样通过）", () => {
     for (const item of ["not-a-channel", null, []]) {
-      const stored = { channels: [item] } as unknown as Partial<NotifyConfig>;
-      expect(redactConfig(stored).channels?.[0], JSON.stringify(item)).toEqual(item);
+      // 存储层不受契约约束，构造这个形状必须绕过类型（这正是读出口要兜住的那一侧）。
+      const stored = { channels: [item] } as unknown as StoredSettings;
+      expect(maskedChannelsOf(stored)[0], JSON.stringify(item)).toEqual(item);
       expect(restoredOf([bare(item)], []), JSON.stringify(item)).toEqual([item]);
     }
   });
 
   it("只掩字符串：非字符串值不是凭据，掩掉它等于把一个坏值换成另一个坏值（原文还在域内参与投递，改了就送不出去）", () => {
-    const stored = { channels: [{ ...WEBHOOK, token: 42 }] } as unknown as Partial<NotifyConfig>;
-    const channel = redactConfig(stored).channels?.[0];
-    if (channel?.type !== "webhook") throw new Error("夹具形状不对");
+    const stored = { channels: [{ ...WEBHOOK, token: 42 }] } as unknown as StoredSettings;
+    const channel = maskedChannelsOf(stored)[0];
+    if (!isRecord(channel) || channel.type !== "webhook") throw new Error("夹具形状不对");
     expect(channel.token).toBe(42);
   });
 
@@ -124,9 +140,9 @@ describe("redactConfig：读出口只出掩码", () => {
   it("只掩非空串：空串是「未设置」而不是一个空凭据，掩了它还原侧就会拒掉整批（空串必须原样透出）", () => {
     const stored = {
       channels: [{ ...WEBHOOK, token: "", password: "", headerValue: "" }],
-    } as unknown as Partial<NotifyConfig>;
-    const channel = redactConfig(stored).channels?.[0];
-    if (channel?.type !== "webhook") throw new Error("夹具形状不对");
+    } as unknown as StoredSettings;
+    const channel = maskedChannelsOf(stored)[0];
+    if (!isRecord(channel) || channel.type !== "webhook") throw new Error("夹具形状不对");
 
     expect(channel.token).toBe("");
     expect(channel.password).toBe("");
@@ -136,9 +152,9 @@ describe("redactConfig：读出口只出掩码", () => {
   it("只掩非空串的另一半：非空的真凭据照旧掩码（判据放窄不得顺手把脱敏也一起关了）", () => {
     const stored = {
       channels: [{ ...WEBHOOK, token: "", headerValue: "h-1" }],
-    } as unknown as Partial<NotifyConfig>;
-    const channel = redactConfig(stored).channels?.[0];
-    if (channel?.type !== "webhook") throw new Error("夹具形状不对");
+    } as unknown as StoredSettings;
+    const channel = maskedChannelsOf(stored)[0];
+    if (!isRecord(channel) || channel.type !== "webhook") throw new Error("夹具形状不对");
 
     // 同一条频道上两个字段，两种判据：空的那侧透出，非空的那侧仍是占位。
     expect(channel.token).toBe("");

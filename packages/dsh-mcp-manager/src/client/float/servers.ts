@@ -138,18 +138,6 @@ export function jsonPatchInit(enabled: boolean): {
   };
 }
 
-/** POST 后刷新（连接/断开/重连三个动作的执行体同式）。 */
-export function postThenRefresh(
-  state: McpState,
-  actions: UiActions,
-  url: string,
-): () => Promise<void> {
-  return async () => {
-    await api<unknown>(url, { method: "POST" });
-    await actions.refresh();
-  };
-}
-
 /** 状态动作：connected → 断开 + 重连；disabled → 启用并连接；其余 → 连接。 */
 export function statusActions(
   server: McpServerListEntry,

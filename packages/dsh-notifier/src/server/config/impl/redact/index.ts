@@ -5,12 +5,7 @@
  */
 import { CHANNEL_SECRET_FIELDS } from "../../../../shared/interface.ts";
 import type { ChannelType } from "../../../../shared/interface.ts";
-import type {
-  ChannelConfig,
-  NotifyConfig,
-  RawSettingValue,
-  StoredSettings,
-} from "../model/type.ts";
+import type { RawSettingValue, StoredSettings } from "../model/type.ts";
 
 /** 掩码占位：提交整值等于它 = 该字段「未修改」。 */
 const SECRET_MASK = "********";
@@ -26,20 +21,11 @@ type UnmaskedChannel = { ok: true; channel: RawSettingValue } | { ok: false };
 // 键集由本域的类型面复核：新增频道类型而共享表漏登记，赋值处即编译失败。
 const SECRET_FIELDS: Record<ChannelType, readonly string[]> = CHANNEL_SECRET_FIELDS;
 
-/** 读出口脱敏：深拷贝后把密钥字段掩码。拷贝而非原地改，是因为它作用于**即将外发的视图**，而同一份设置在域内还要以
- * 明文参与投递；频道项按**原始值**处理——存储层不受契约约束，里面可能躺着更高版本写的频道类型。 */
-export function redactConfig(value: Partial<NotifyConfig>): Partial<NotifyConfig> {
-  const copy = structuredClone(value);
-  const channels = copy.channels;
-  if (!Array.isArray(channels)) return copy;
-  // 断言只声明"这是同一批频道，只是密钥被换成了掩码"——掩码不会改变项的形状。
-  copy.channels = channels.map(maskChannel) as ChannelConfig[];
-  return copy;
-}
-
 /**
  * 存储层的读出口脱敏：视图的 `user` 要**原样带陌生键**（只掩码凭据），所以不能先过净化——
  * 净化会把用户手写的未来键从视图里摘掉，而它们其实还在文件里，界面与文件就此各说各话。
+ * 拷贝而非原地改：同一份设置在域内还要以明文参与投递；频道项按原始值处理——存储层不受契约
+ * 约束，里面可能躺着更高版本写的频道类型。
  */
 export function redactStored(stored: StoredSettings): StoredSettings {
   const masked: Record<string, RawSettingValue> = {};
