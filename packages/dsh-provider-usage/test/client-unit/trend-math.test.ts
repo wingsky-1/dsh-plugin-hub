@@ -18,6 +18,7 @@ import {
   fmtCompact,
   trendDelta,
   fmtAxisLabel,
+  fmtBucketHuman,
   bucketStartKey,
   trendRangeOptions,
   trendDefaultRange,
@@ -1015,6 +1016,390 @@ describe("isDirMode：目录维度生效判定", () => {
   it("provider 面全空即假", () => {
     expect(isDirMode({}, "")).toBe(false);
     expect(isDirMode({ dirs: [] }, "")).toBe(false);
+  });
+});
+
+describe("fmtCompact：K/M/B 档位阈值边界与负数/无穷", () => {
+  it("1e4 边界：9999 走千分位，10000 进 K 档", () => {
+    expect(fmtCompact(9_999)).toBe("9,999");
+    expect(fmtCompact(10_000)).toBe("10.0K");
+  });
+
+  it("1e6/1e7 边界：999999 仍按 K，1e6 进 M，1e7 去小数", () => {
+    expect(fmtCompact(999_999)).toBe("1000.0K");
+    expect(fmtCompact(1_000_000)).toBe("1.0M");
+    expect(fmtCompact(9_999_999)).toBe("10.0M");
+    expect(fmtCompact(10_000_000)).toBe("10M");
+  });
+
+  it("1e9/1e10 边界：1e9 进 B 保一位，1e10 去小数", () => {
+    expect(fmtCompact(999_999_999)).toBe("1000M");
+    expect(fmtCompact(1_000_000_000)).toBe("1.0B");
+    expect(fmtCompact(9_999_999_999)).toBe("10.0B");
+    expect(fmtCompact(10_000_000_000)).toBe("10B");
+    expect(fmtCompact(12_000_000_000)).toBe("12B");
+  });
+
+  it("负数按绝对值分档并保留负号", () => {
+    expect(fmtCompact(-1_500)).toBe("-1,500");
+    expect(fmtCompact(-1_200_000_000)).toBe("-1.2B");
+    expect(fmtCompact(-10_000_000_000)).toBe("-10B");
+  });
+
+  it("±Infinity 回落占位符（不产生 Infinity 文本）", () => {
+    expect(fmtCompact(Number.POSITIVE_INFINITY)).toBe("-");
+    expect(fmtCompact(Number.NEGATIVE_INFINITY)).toBe("-");
+  });
+});
+
+describe("trendDelta：默认基准完整、零变化与负基准", () => {
+  it("省略第三参默认可比（prevComplete=true）", () => {
+    expect(trendDelta(100, 50)).toEqual({ text: "+100.0%", up: true, down: false });
+  });
+
+  it("零变化：+0.0% 且 up/down 皆为 false（不误报涨跌）", () => {
+    expect(trendDelta(100, 100)).toEqual({ text: "+0.0%", up: false, down: false });
+  });
+
+  it("当期 null 时不给环比", () => {
+    expect(trendDelta(null, 50, true)).toBeNull();
+  });
+
+  it("负基准用绝对值作分母", () => {
+    expect(trendDelta(0, -50, true)).toEqual({ text: "+100.0%", up: true, down: false });
+    expect(trendDelta(-25, -50, true)).toEqual({ text: "+50.0%", up: true, down: false });
+  });
+});
+
+describe("fmtBucketHuman：月/周/日人话化与参数", () => {
+  beforeEach(() => {
+    bindLocale(
+      {
+        bind:
+          () =>
+          (key: string, params?: Record<string, unknown>): string => {
+            if (params === undefined) return key;
+            const details = Object.entries(params)
+              .map(([name, value]) => `${name}=${String(value)}`)
+              .join(",");
+            return `${key}:${details}`;
+          },
+      },
+      "providerUsage",
+    );
+  });
+
+  it("月键：年 + 去前导零月份", () => {
+    expect(fmtBucketHuman("2026-09", "month")).toBe("trendPeakMonth:y=2026,m=9");
+    expect(fmtBucketHuman("2025-12", "month")).toBe("trendPeakMonth:y=2025,m=12");
+  });
+
+  it("日键：MM-DD", () => {
+    expect(fmtBucketHuman("2026-09-21", "day")).toBe("trendPeakDay:day=09-21");
+  });
+
+  it("周键：MM-DD 走周文案", () => {
+    expect(fmtBucketHuman("2026-09-21", "week")).toBe("trendPeakWeek:day=09-21");
+  });
+});
+
+describe("trendRangeOptions / trendDefaultRange：更细的留存裁剪边界", () => {
+  it("day 留存 30 含 30；留存 29 裁掉 30；留存 6.9 向下取整回退单档", () => {
+    expect(trendRangeOptions("day", 30)).toEqual([7, 30]);
+    expect(trendRangeOptions("day", 29)).toEqual([7]);
+    expect(trendRangeOptions("day", 6.9)).toEqual([6]);
+  });
+
+  it("week 留存不足 4 周回退单档；2 个月起出现 4 周档", () => {
+    expect(trendRangeOptions("week", 27)).toEqual([4]);
+    expect(trendRangeOptions("week", 20)).toEqual([3]);
+    expect(trendRangeOptions("week", 91)).toEqual([4, 13]);
+  });
+
+  it("month 档位按 ceil(retention/30) 裁剪", () => {
+    expect(trendRangeOptions("month", 89)).toEqual([3]);
+    expect(trendRangeOptions("month", 180)).toEqual([3, 6]);
+    expect(trendRangeOptions("month", 330)).toEqual([3, 6]);
+    expect(trendRangeOptions("month", 359)).toEqual([3, 6, 12]);
+  });
+
+  it("留存下限为 1 天（0/负数/小数不产生 0/负档位）", () => {
+    expect(trendRangeOptions("day", 0)).toEqual([1]);
+    expect(trendRangeOptions("week", -5)).toEqual([1]);
+    expect(trendRangeOptions("month", 0.5)).toEqual([1]);
+  });
+
+  it("默认档被裁掉时取最大可得档", () => {
+    expect(trendDefaultRange("day", 10)).toBe(7);
+    expect(trendDefaultRange("month", 100)).toBe(3);
+    expect(trendDefaultRange("month", 10)).toBe(1);
+  });
+});
+
+describe("niceTicks：1/2/2.5/5 步长档位边界与非法输入", () => {
+  it("norm=1（50）→ 步长 10", () => {
+    expect(niceTicks(50)).toEqual({
+      ticks: [0, 10, 20, 30, 40, 50],
+      top: 50,
+    });
+  });
+
+  it("norm=2（100）→ 步长 20", () => {
+    expect(niceTicks(100)).toEqual({
+      ticks: [0, 20, 40, 60, 80, 100],
+      top: 100,
+    });
+  });
+
+  it("norm=2.5（125）→ 步长 25", () => {
+    expect(niceTicks(125)).toEqual({
+      ticks: [0, 25, 50, 75, 100, 125],
+      top: 125,
+    });
+  });
+
+  it("norm=5（250）→ 步长 50", () => {
+    expect(niceTicks(250)).toEqual({
+      ticks: [0, 50, 100, 150, 200, 250],
+      top: 250,
+    });
+  });
+
+  it("norm 落在 2.5~5 之间（150）→ 步长 50", () => {
+    expect(niceTicks(150)).toEqual({
+      ticks: [0, 50, 100, 150],
+      top: 150,
+    });
+  });
+
+  it("norm > 5（350）→ 步长 100", () => {
+    expect(niceTicks(350)).toEqual({
+      ticks: [0, 100, 200, 300, 400],
+      top: 400,
+    });
+  });
+
+  it("负值 / Infinity / -Infinity 均回退单档", () => {
+    expect(niceTicks(-10)).toEqual({ ticks: [0, 1], top: 1 });
+    expect(niceTicks(Number.POSITIVE_INFINITY)).toEqual({ ticks: [0, 1], top: 1 });
+    expect(niceTicks(Number.NEGATIVE_INFINITY)).toEqual({ ticks: [0, 1], top: 1 });
+  });
+});
+
+describe("trendYTicks：负值/零与后出现更大值", () => {
+  it("仅负值与 null/零 → 回退单刻度", () => {
+    expect(trendYTicks([{ total: -5 }, { total: null }, { total: 0 }])).toEqual({
+      ticks: [0, 1],
+      top: 1,
+    });
+  });
+
+  it("最大值在序列后段时更新上界", () => {
+    expect(trendYTicks([{ total: 10 }, { total: 50 }])).toEqual({
+      ticks: [0, 10, 20, 30, 40, 50],
+      top: 50,
+    });
+  });
+});
+
+describe("stackedBarsSvg / stackedAreasSvg：空输入、无数据与轴标签抽稀/峰值标记边界", () => {
+  it("空 bars 一律返回空串（两形态）", () => {
+    expect(stackedBarsSvg({ bars: [], gran: "day", ticks: [0, 1], width: 480 })).toBe("");
+    expect(
+      stackedAreasSvg({
+        bars: [],
+        gran: "day",
+        ticks: [0, 1],
+        stackOrder: ["p1"],
+        width: 480,
+      }),
+    ).toBe("");
+  });
+
+  it("部分桶无任何可见段（acc=0）不画描边", () => {
+    const svg = stackedBarsSvg({
+      bars: [{ key: "2026-02-01", segs: [], visibleTotal: null, none: false, mark: "ongoing" }],
+      gran: "day",
+      ticks: [0, 10],
+      width: 480,
+    });
+    expect(svg.includes("stroke-dasharray:3 2")).toBe(false);
+  });
+
+  it("12 桶按最大标签数抽稀：首尾必显、中段有 middle 锚点", () => {
+    const bars = Array.from({ length: 12 }, (_, i) => ({
+      key: `2026-02-${String(i + 1).padStart(2, "0")}`,
+      segs: [{ id: "p1", value: i + 1 }],
+      visibleTotal: i + 1,
+      none: false,
+      mark: null,
+    }));
+    const svg = stackedBarsSvg({
+      bars,
+      gran: "day",
+      ticks: [0, 10],
+      width: 480,
+    });
+    expect((svg.match(/y="182\.0"/g) ?? []).length).toBe(7);
+    expect(svg).toMatch(/text-anchor="start"/);
+    expect(svg).toMatch(/text-anchor="middle"/);
+    expect(svg).toMatch(/text-anchor="end"/);
+  });
+
+  it("单桶轴标签用 start 锚点（不落 end）", () => {
+    const svg = stackedBarsSvg({
+      bars: [
+        {
+          key: "2026-02-01",
+          segs: [{ id: "p1", value: 1 }],
+          visibleTotal: 1,
+          none: false,
+          mark: null,
+        },
+      ],
+      gran: "day",
+      ticks: [0, 1],
+      width: 480,
+    });
+    // 轴标签 y=182 的 text-anchor=start；Y 轴刻度亦有 end 锚点，故只看轴标签行
+    expect(svg).toMatch(/y="182\.0" text-anchor="start"/);
+  });
+
+  it("峰值标注边界：index=0 可标注；空 key 或 index<0 不画", () => {
+    const bars = [
+      {
+        key: "2026-02-01",
+        segs: [{ id: "p1", value: 10 }],
+        visibleTotal: 10,
+        none: false,
+        mark: null,
+      },
+      {
+        key: "2026-02-02",
+        segs: [{ id: "p1", value: 20 }],
+        visibleTotal: 20,
+        none: false,
+        mark: null,
+      },
+    ];
+    const atZero = stackedBarsSvg({
+      bars,
+      gran: "day",
+      ticks: [0, 10, 20],
+      width: 480,
+      peakIndex: 0,
+      peakKey: "2026-02-01",
+    });
+    expect(atZero).toMatch(/<g aria-hidden="true"[^>]*style="pointer-events:none"/);
+    const emptyKey = stackedBarsSvg({
+      bars,
+      gran: "day",
+      ticks: [0, 10, 20],
+      width: 480,
+      peakIndex: 0,
+      peakKey: "",
+    });
+    expect(emptyKey.includes('<g aria-hidden="true"')).toBe(false);
+    const negIndex = stackedBarsSvg({
+      bars,
+      gran: "day",
+      ticks: [0, 10, 20],
+      width: 480,
+      peakIndex: -1,
+      peakKey: "2026-02-01",
+    });
+    expect(negIndex.includes('<g aria-hidden="true"')).toBe(false);
+  });
+
+  it("面积图无 stackOrder 时只出网格与命中区，不出面积 path", () => {
+    const svg = stackedAreasSvg({
+      bars: [
+        {
+          key: "2026-02-01",
+          segs: [{ id: "p1", value: 10 }],
+          visibleTotal: 10,
+          none: false,
+          mark: null,
+        },
+      ],
+      gran: "day",
+      ticks: [0, 10],
+      stackOrder: [],
+      width: 480,
+    });
+    expect(svg.includes("<path")).toBe(false);
+    expect(svg.includes('data-bucket="0"')).toBe(true);
+  });
+});
+
+describe("donutSvg：负值混入正扇区按零计且不污染占比", () => {
+  it("负值扇区占比 0.0%，正扇区 100.0%，无 NaN", () => {
+    const svg = donutSvg(
+      [
+        { label: "neg", value: -5, color: "#111" },
+        { label: "pos", value: 3, color: "#222" },
+      ],
+      80,
+    );
+    expect(svg.includes("neg 0.0%")).toBe(true);
+    expect(svg.includes("pos 100.0%")).toBe(true);
+    expect(svg.includes("NaN")).toBe(false);
+    expect(svg).toContain('viewBox="0 0 80 80"');
+  });
+});
+
+describe("activeDayCount / heatCells / composeShares 边界", () => {
+  it("total=0 视为有记录日（仅 null 不计）", () => {
+    expect(
+      activeDayCount([
+        { key: "a", total: 0, parts: [] },
+        { key: "b", total: null, parts: [] },
+      ]),
+    ).toBe(1);
+  });
+
+  it("heatCells days<=0 返回空数组", () => {
+    const series = [{ key: "d1", total: 5, parts: [] }];
+    expect(heatCells(series, 0)).toEqual([]);
+    expect(heatCells(series, -3)).toEqual([]);
+  });
+
+  it("composeShares 只列 Top3 但分母含全部 provider", () => {
+    const line = composeShares([
+      {
+        key: "d",
+        total: 100,
+        parts: [
+          { provider: "a", value: 10 },
+          { provider: "b", value: 20 },
+          { provider: "c", value: 30 },
+          { provider: "d", value: 40 },
+        ],
+      },
+    ]);
+    expect(line).toBe("d 40% · c 30% · b 20%");
+  });
+});
+
+describe("A1 口径映射补充边界", () => {
+  it("模型口径 + 非空对象：落到 provider 面并携带 provider 参数", () => {
+    const p = trendRequestParamsFor("model", "day", "total", 30, "p1");
+    expect(p.get("provider")).toBe("p1");
+    expect(p.get("byDir")).toBeNull();
+    expect(p.get("dir")).toBeNull();
+    expect(p.get("byModel")).toBeNull();
+  });
+
+  it("同口径即使候选集不含对象也不算重置（from===to 优先）", () => {
+    expect(caliberResetsObject("dir", "dir", "proj", () => false)).toBe(false);
+  });
+});
+
+describe("dirDisplayLabel：非字符串异常值归未识别", () => {
+  it("number / boolean / object 归未识别展示", () => {
+    expect(dirDisplayLabel(42)).toBe("trendDirUnidentified");
+    expect(dirDisplayLabel(false)).toBe("trendDirUnidentified");
+    expect(dirDisplayLabel({})).toBe("trendDirUnidentified");
   });
 });
 

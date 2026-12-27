@@ -132,6 +132,16 @@ function registerRouteDeadlineAssertions(): void {
     expect(f.seen.calls).toHaveLength(1);
   });
 
+  it("立即解析的 listModels 成功路径清理超时 timer（不残留 5s 定时器）", async () => {
+    const f = fakeLlm(CHUNKS);
+
+    const route = await resolveGenerateRoute({ llm: f.llm, provider: "", model: "" });
+
+    expect(route.status).toBe("success");
+    expect(f.seen.listModelsCalls).toEqual(["prov-a"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("超时后不遗留 timer（进程可自然退出）", async () => {
     const f = fakeLlm(CHUNKS);
     Object.assign(f.llm, {

@@ -35,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { registerReportRoutesWiringCases } from "./report-routes-composition-wiring.ts";
 import { registerReportRoutesHandlerCases } from "./report-routes-composition-handlers.ts";
 import { registerReportRoutesFenceCases } from "./report-routes-composition-fence.ts";
+import { registerReportRoutesEdgeCases } from "./report-routes-composition-edge-cases.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, "..", "..", "..", "src");
@@ -70,3 +71,5 @@ registerReportRoutesFenceCases({
   reportsSrc,
   clientContractSrc,
 });
+
+registerReportRoutesEdgeCases();

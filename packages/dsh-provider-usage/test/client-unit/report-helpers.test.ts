@@ -24,6 +24,8 @@ import {
   locatePendingRow,
   reportRetryView,
   HISTORY_PAGE_SIZE,
+  scheduleSummaryParts,
+  routingSummaryData,
 } from "../../src/client/report-helpers.ts";
 
 // 第二事实源：手写标准四段模板（不从实现 import，避免同源期望）
@@ -512,5 +514,436 @@ describe("B2-3 locales：T4 footnote/重试指引/hero 峰值钟点中英齐备"
     expect(en.reportHeroPeakHour.length > 0).toBe(true);
     expect(zh.reportPeakHourValue.includes("{n}")).toBe(true);
     expect(en.reportPeakHourValue.includes("{n}")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- 边界与分支补强（#1248）
+describe("parsePrompt：块头两侧空白、单块缺失与相邻块顺序", () => {
+  it("块头两侧空白/制表符被忽略，块内容与结构头原样保留", () => {
+    const padded = [
+      "  【任务目标】  ",
+      "目标正文",
+      "",
+      "\t【统计数据】\t",
+      "{stats}",
+      "",
+      " 【撰写结构】 ",
+      "结构正文",
+      "",
+      " 【硬性约束（违背将视为严重错误）】 ",
+      "- 约束一",
+    ].join("\n");
+    const r = parsePrompt(padded);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.sections.goal).toBe("目标正文");
+      expect(r.sections.stats).toBe("{stats}");
+      expect(r.sections.structure).toBe("结构正文");
+      expect(r.sections.structureHeader).toBe("【撰写结构】");
+      expect(r.sections.constraints).toBe("- 约束一");
+    }
+  });
+
+  it.each([["任务目标"], ["统计数据"], ["撰写结构"], ["硬性约束"]] as const)(
+    "只缺 %s 一块即 ok:false（单块缺失各自判假）",
+    (missing) => {
+      const lines: string[] = [];
+      if (missing !== "任务目标") lines.push("【任务目标】", "目标");
+      if (missing !== "统计数据") lines.push("【统计数据】", "{stats}");
+      if (missing !== "撰写结构") lines.push("【撰写结构】", "结构");
+      if (missing !== "硬性约束") lines.push("【硬性约束（违背将视为严重错误）】", "- 约束");
+      const r = parsePrompt(lines.join("\n"));
+      expect(r.ok).toBe(false);
+    },
+  );
+
+  it.each([
+    [
+      "任务目标",
+      [
+        "【统计数据】",
+        "{stats}",
+        "【任务目标】",
+        "目标",
+        "【撰写结构】",
+        "结构",
+        "【硬性约束（违背将视为严重错误）】",
+        "- 约束",
+      ].join("\n"),
+    ],
+    [
+      "统计数据",
+      [
+        "【任务目标】",
+        "目标",
+        "【撰写结构】",
+        "结构",
+        "【统计数据】",
+        "{stats}",
+        "【硬性约束（违背将视为严重错误）】",
+        "- 约束",
+      ].join("\n"),
+    ],
+    [
+      "撰写结构",
+      [
+        "【任务目标】",
+        "目标",
+        "【统计数据】",
+        "{stats}",
+        "【硬性约束（违背将视为严重错误）】",
+        "- 约束",
+        "【撰写结构】",
+        "结构",
+      ].join("\n"),
+    ],
+  ] as const)("任意相邻块逆序（%s 在错误位置）即 ok:false", (_label, text) => {
+    expect(parsePrompt(text).ok).toBe(false);
+  });
+
+  it("空内容的四段结构仍可解析（边界：相邻块头无正文）", () => {
+    const r = parsePrompt(
+      ["【任务目标】", "【统计数据】", "【撰写结构】", "【硬性约束（违背将视为严重错误）】"].join(
+        "\n",
+      ),
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.sections.goal).toBe("");
+      expect(r.sections.stats).toBe("");
+      expect(r.sections.structure).toBe("");
+      expect(r.sections.constraints).toBe("");
+    }
+  });
+});
+
+describe("composePrompt：默认结构头、逐块 trim 与显式空结构头", () => {
+  it("省略 structureHeader 时按周期取默认头（日报带按顺序，周/月 plain）", () => {
+    const sections = { goal: "G", stats: "", structure: "S", constraints: "C" };
+    expect(composePrompt(sections, "daily")).toBe(
+      [
+        "【任务目标】",
+        "G",
+        "",
+        "【统计数据】",
+        "{stats}",
+        "",
+        "【撰写结构（按顺序）】",
+        "S",
+        "",
+        "【硬性约束（违背将视为严重错误）】",
+        "C",
+      ].join("\n"),
+    );
+    expect(composePrompt(sections, "weekly")).toContain("\n【撰写结构】\n");
+    expect(composePrompt(sections, "monthly")).toContain("\n【撰写结构】\n");
+  });
+
+  it("四块内容两端空白被 trim；stats 空白回填 {stats}", () => {
+    expect(
+      composePrompt(
+        { goal: "  G  ", stats: "   ", structure: "  S  ", constraints: "  C  " },
+        "daily",
+      ),
+    ).toBe(
+      [
+        "【任务目标】",
+        "G",
+        "",
+        "【统计数据】",
+        "{stats}",
+        "",
+        "【撰写结构（按顺序）】",
+        "S",
+        "",
+        "【硬性约束（违背将视为严重错误）】",
+        "C",
+      ].join("\n"),
+    );
+  });
+
+  it("显式 structureHeader 被采用而不是回落默认", () => {
+    const out = composePrompt(
+      {
+        goal: "G",
+        stats: "{stats}",
+        structure: "S",
+        constraints: "C",
+        structureHeader: "【自定义结构】",
+      },
+      "daily",
+    );
+    expect(out).toContain("【自定义结构】");
+    expect(out).not.toContain("【撰写结构（按顺序）】");
+  });
+});
+
+describe("promptSectionStats：预算分隔符/约束缩进与 {range} 变量", () => {
+  it("无空格的 100-200字 可识别（\u201c字\u201d前空白非必需）", () => {
+    expect(promptSectionStats("目标 100-200字").budget).toBe("100–200");
+  });
+
+  it("em dash / 两侧空格的 100 — 200 字 可识别", () => {
+    expect(promptSectionStats("目标 100 — 200 字").budget).toBe("100–200");
+  });
+
+  it("数字与分隔符间夹字母不误匹配（负例）", () => {
+    expect(promptSectionStats("目标 100abc-200 字").budget).toBeNull();
+    expect(promptSectionStats("目标 100-200x字").budget).toBeNull();
+  });
+
+  it("未解析为标准结构时约束计数覆盖全文的缩进/尾空格 - 行", () => {
+    const text = ["纯文本", "  - 缩进条", "- 尾空格  ", "  - 另一条", "普通行"].join("\n");
+    expect(promptSectionStats(text).constraintCount).toBe(3);
+  });
+
+  it("hasRangeVar 检测 {range}（有/无）", () => {
+    expect(promptSectionStats("模板含 {range}").hasRangeVar).toBe(true);
+    expect(promptSectionStats("模板仅含 {stats}").hasRangeVar).toBe(false);
+  });
+});
+
+describe("reportConfigPayload / withReasoningEffort：空串与缺失字段语义", () => {
+  it("reasoningEffort 为空串时 payload 也省略该键", () => {
+    const config = { provider: "a", reasoningEffort: "" };
+    const body = JSON.parse(reportConfigPayload(config)) as Record<string, unknown>;
+    expect(Object.hasOwn(body, "reasoningEffort")).toBe(false);
+    expect(body.provider).toBe("a");
+  });
+
+  it("reasoningEffort 为显式 undefined 属性时同样省略", () => {
+    const config: { reasoningEffort?: string } = { reasoningEffort: undefined };
+    const body = JSON.parse(reportConfigPayload(config)) as Record<string, unknown>;
+    expect(Object.hasOwn(body, "reasoningEffort")).toBe(false);
+  });
+
+  it("withReasoningEffort 写入 non-empty 值并保留其余字段", () => {
+    const config = { provider: "a", directories: ["d"] };
+    const next = withReasoningEffort(config, "vendor::deep");
+    expect(next).toEqual({ provider: "a", directories: ["d"], reasoningEffort: "vendor::deep" });
+  });
+
+  it("withReasoningEffort 清除不存在的键不新增属性", () => {
+    const config = { provider: "a" };
+    const next = withReasoningEffort(config, "");
+    expect(Object.hasOwn(next, "reasoningEffort")).toBe(false);
+    expect(next).toEqual({ provider: "a" });
+  });
+});
+
+describe("isScheduleDirty / isRoutingDirty / isPromptsDirty：逐字段独立漂移", () => {
+  interface SchedShape {
+    daily: { enabled: boolean; time: string };
+    weekly: { enabled: boolean; time: string; weekStartsOn: 0 | 1 };
+    monthly: { enabled: boolean; time: string; dayOfMonth: number };
+  }
+  const schedBase: SchedShape = {
+    daily: { enabled: true, time: "08:00" },
+    weekly: { enabled: true, time: "09:00", weekStartsOn: 1 },
+    monthly: { enabled: true, time: "10:00", dayOfMonth: 1 },
+  };
+  const schedCase = (patch: (s: SchedShape) => void): SchedShape => {
+    const next: SchedShape = {
+      daily: { ...schedBase.daily },
+      weekly: { ...schedBase.weekly },
+      monthly: { ...schedBase.monthly },
+    };
+    patch(next);
+    return next;
+  };
+  const schedPatches: ReadonlyArray<readonly [string, (s: SchedShape) => void]> = [
+    [
+      "daily.enabled",
+      (s) => {
+        s.daily.enabled = false;
+      },
+    ],
+    [
+      "daily.time",
+      (s) => {
+        s.daily.time = "08:30";
+      },
+    ],
+    [
+      "weekly.enabled",
+      (s) => {
+        s.weekly.enabled = false;
+      },
+    ],
+    [
+      "weekly.time",
+      (s) => {
+        s.weekly.time = "09:30";
+      },
+    ],
+    [
+      "weekly.weekStartsOn",
+      (s) => {
+        s.weekly.weekStartsOn = 0;
+      },
+    ],
+    [
+      "monthly.enabled",
+      (s) => {
+        s.monthly.enabled = false;
+      },
+    ],
+    [
+      "monthly.time",
+      (s) => {
+        s.monthly.time = "10:30";
+      },
+    ],
+    [
+      "monthly.dayOfMonth",
+      (s) => {
+        s.monthly.dayOfMonth = 2;
+      },
+    ],
+  ];
+
+  it.each(schedPatches)("调度区单字段漂移（%s）即脏", (_label, mutate) => {
+    expect(isScheduleDirty(schedCase(mutate), schedBase)).toBe(true);
+    expect(isScheduleDirty(schedBase, schedBase)).toBe(false);
+  });
+
+  it("路由区：同长度但成员不同即脏；重复值与空目录边界", () => {
+    expect(
+      isRoutingDirty(routeOf("a", "m", ["x", "y"], false), routeOf("a", "m", ["x", "z"], false)),
+    ).toBe(true);
+    expect(
+      isRoutingDirty(routeOf("a", "m", ["x", "x"], false), routeOf("a", "m", ["x", "y"], false)),
+    ).toBe(true);
+    expect(isRoutingDirty(routeOf("a", "m", [], false), routeOf("a", "m", [], false))).toBe(false);
+  });
+
+  it("reasoningEffort 两值都设置且不同即脏，相同即干净", () => {
+    expect(
+      isRoutingDirty(
+        routeOf("a", "m", [], false, "v::deep"),
+        routeOf("a", "m", [], false, "v::deep"),
+      ),
+    ).toBe(false);
+    expect(
+      isRoutingDirty(
+        routeOf("a", "m", [], false, "v::deep"),
+        routeOf("a", "m", [], false, "v::fast"),
+      ),
+    ).toBe(true);
+  });
+
+  it("提示词区周三/月任一漂移即脏", () => {
+    const base = { daily: "d", weekly: "w", monthly: "m" };
+    expect(isPromptsDirty({ ...base, weekly: "w2" }, base)).toBe(true);
+    expect(isPromptsDirty({ ...base, monthly: "m2" }, base)).toBe(true);
+  });
+});
+
+describe("scheduleSummaryParts / routingSummaryData：摘要数据纯函数", () => {
+  it("scheduleSummaryParts 按日/周/月顺序返回 enabled/time", () => {
+    const parts = scheduleSummaryParts({
+      daily: { enabled: true, time: "08:00" },
+      weekly: { enabled: false, time: "09:00" },
+      monthly: { enabled: true, time: "10:00" },
+    });
+    expect(parts).toEqual([
+      { enabled: true, time: "08:00" },
+      { enabled: false, time: "09:00" },
+      { enabled: true, time: "10:00" },
+    ]);
+  });
+
+  it("routingSummaryData：空目录 scoped=false；非空 scoped=true 且带数量/推送", () => {
+    const all = routingSummaryData({
+      provider: "",
+      model: "",
+      directories: [],
+      push: { enabled: false },
+    });
+    expect(all).toEqual({ provider: "", model: "", dirCount: 0, scoped: false, push: false });
+    const scoped = routingSummaryData({
+      provider: "vendor-a",
+      model: "vendor-a::m",
+      directories: ["alpha", "beta"],
+      push: { enabled: true },
+    });
+    expect(scoped).toEqual({
+      provider: "vendor-a",
+      model: "vendor-a::m",
+      dirCount: 2,
+      scoped: true,
+      push: true,
+    });
+  });
+});
+
+describe("reportRetryView：畸形头段/usage/一致性边界的 fail-closed", () => {
+  it("非对象输入（null/undefined/数字/字符串/数组）一律 null", () => {
+    expect(reportRetryView(null)).toBeNull();
+    expect(reportRetryView(42)).toBeNull();
+    expect(reportRetryView("retry")).toBeNull();
+    expect(reportRetryView([])).toBeNull();
+    expect(reportRetryView([RETRY_WIRE])).toBeNull();
+  });
+
+  it.each([
+    ["attempts 缺失", { ...RETRY_WIRE, attempts: undefined }],
+    ["maxAttempts 缺失", { ...RETRY_WIRE, maxAttempts: undefined }],
+    ["attempts 超过 maxAttempts", { ...RETRY_WIRE, attempts: 6, maxAttempts: 5 }],
+    ["attempts 非整数", { ...RETRY_WIRE, attempts: 1.5 }],
+    ["maxAttempts 负数", { ...RETRY_WIRE, maxAttempts: -1 }],
+    ["nextRetryAt 非数字", { ...RETRY_WIRE, nextRetryAt: "soon" }],
+    ["nextRetryAt 负数", { ...RETRY_WIRE, nextRetryAt: -1 }],
+    ["terminal 非布尔", { ...RETRY_WIRE, terminal: "no" }],
+    ["terminalReason 非对象", { ...RETRY_WIRE, terminalReason: "x" }],
+    ["terminalReason 缺 kind", { ...RETRY_WIRE, terminalReason: { code: "c" } }],
+    ["usage 缺失", { ...RETRY_WIRE, usage: undefined }],
+    ["usage 为数组", { ...RETRY_WIRE, usage: [] }],
+    [
+      "usage 缺 durationMs",
+      { ...RETRY_WIRE, usage: { ...RETRY_WIRE.usage, durationMs: undefined } },
+    ],
+    ["usage 指标为负数", { ...RETRY_WIRE, usage: { ...RETRY_WIRE.usage, inputTokens: -1 } }],
+    ["usage 指标为字符串", { ...RETRY_WIRE, usage: { ...RETRY_WIRE.usage, outputTokens: "5" } }],
+  ] as const)("畸形形状 fail closed：%s", (_label, wire) => {
+    expect(reportRetryView(wire)).toBeNull();
+  });
+
+  it("终态一致性：终态无 reason / 非终态带 reason / 终态带 nextRetryAt 均 null", () => {
+    expect(
+      reportRetryView({
+        ...RETRY_WIRE,
+        terminal: true,
+        terminalReason: null,
+        nextRetryAt: null,
+      }),
+    ).toBeNull();
+    expect(
+      reportRetryView({
+        ...RETRY_WIRE,
+        terminal: false,
+        terminalReason: { code: "c", kind: "k" },
+      }),
+    ).toBeNull();
+    expect(
+      reportRetryView({
+        ...RETRY_WIRE,
+        terminal: true,
+        terminalReason: { code: "c", kind: "k" },
+        nextRetryAt: 1,
+      }),
+    ).toBeNull();
+  });
+
+  it("非终态且 nextRetryAt=null 合法（不要求必须排期）", () => {
+    expect(reportRetryView({ ...RETRY_WIRE, nextRetryAt: null })).toEqual({
+      attempts: 2,
+      maxAttempts: 5,
+      currentAttempt: 3,
+      nextRetryAt: null,
+      terminal: false,
+      terminalReason: null,
+      usage: RETRY_WIRE.usage,
+    });
   });
 });
