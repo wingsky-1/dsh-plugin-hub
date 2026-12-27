@@ -125,10 +125,11 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 
 形态为路由（本仓暴露面）、官方身份准入与方法白名单。目标 `0.4.0-rc.1` 的 `WebRoute.auth`
 默认 `required`；插件路由显式声明 `auth: "anonymous"` 保留插件自有围栏（目标 connection 对
-anonymous 路由仍做 Host/Origin 源检查）。三个宿主插件的 `export const inject` 均声明
-canonical `connection:authentication`（Cordis 4.3 以 `:` 为规范键；调用官方
+anonymous 路由仍做 Host/Origin 源检查）。三个宿主插件的 `export const inject` 在**目标态**
+均声明 canonical `connection:authentication`（Cordis 4.3 以 `:` 为规范键；调用官方
 `connection.admit()` 时其内部子服务访问要求调用方已注入该服务，缺它会让已认证 LAN 请求
-误判 403——该注入前提沿用 4.2 结论，4.3 下未验证）。loopback 走快路径；非回环短请求实时读取 `ctx.connection` 并调用官方 `admit()`，
+误判 403——该注入前提沿用 4.2 结论，4.3 下未验证）；本分支当前源码仍为点号字面量
+`connection.authentication`（同表 3 注），合并 L1-L4 后须按源码复核。loopback 走快路径；非回环短请求实时读取 `ctx.connection` 并调用官方 `admit()`，
 仅当返回 admitted Peer（有效 `PeerScope`）时准入，401/403/503/未知结果/异常/伪 Peer
 fail-closed，认证通过后才判方法错 405。非回环 SSE 另经 `ctx.connection.admit` 保留 admitted
 `PeerScope`，并绑定释放生命周期；释放后不得继续广播或写入。
