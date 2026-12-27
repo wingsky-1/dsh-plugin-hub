@@ -1467,7 +1467,8 @@ describe("#534：通知类型注入（可选 notifier 探测 + 动态 kind 注�
     }
 
     // 3) internal/service 事件补注册：notifier 后加载/HMR 重建后 kindRegistry 为空，
-    //    事件触发 → 重新注册（挂载 1 次 + 事件触发 1 次 = 2 次，幂等无害）
+    //    事件触发 → 重新注册（挂载 1 次 + 事件触发 1 次 = 2 次，幂等无害）；
+    //    Cordis 4.3 事件载荷为规范化服务名 wingsky:notifier。
     {
       const kinds: Array<{ id: string; label: string }> = [];
       const { ctx, routes, disposers, listeners } = makeCtx({
@@ -1478,9 +1479,9 @@ describe("#534：通知类型注入（可选 notifier 探测 + 动态 kind 注�
       preEventKindCount = kinds.length;
       const svcListeners = listeners.get("internal/service") ?? [];
       svcListenerCount = svcListeners.length;
-      // 手动触发 notifier 服务事件（模拟 notifier 提供/重载完成广播）
+      // 手动触发 notifier 服务事件（模拟 notifier 提供/重载完成广播，Cordis 4.3 规范化名）
       for (const cb of svcListeners) {
-        cb("wingsky.notifier");
+        cb("wingsky:notifier");
       }
       postEventKindCount = kinds.length;
       reRegisteredId = kinds[1]?.id;
@@ -2010,8 +2011,8 @@ describe("#1248 apply：autoReload 热更新启动失败/成功诊断与生命�
   });
 });
 
-describe("#1248 apply：通知 kind 仅响应 wingsky.notifier 服务事件", () => {
-  it("internal/service 广播非 notifier 服务名不补注册 kind；notifier 名才追加", async () => {
+describe("#1248 apply：通知 kind 仅响应 wingsky:notifier 服务事件", () => {
+  it("internal/service 广播非 notifier 服务名不补注册 kind；规范化 wingsky:notifier 名才追加", async () => {
     const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-notifier-event-"));
     const historyDir = join(root, "history");
     mkdirSync(historyDir, { recursive: true });
@@ -2061,6 +2062,8 @@ describe("#1248 apply：通知 kind 仅响应 wingsky.notifier 服务事件", ()
       for (const cb of listeners) cb("other.service");
       expect(kinds).toHaveLength(1);
       for (const cb of listeners) cb("wingsky.notifier");
+      expect(kinds).toHaveLength(1);
+      for (const cb of listeners) cb("wingsky:notifier");
       expect(kinds).toHaveLength(2);
       await settleWarmup(routes);
     } finally {
