@@ -52,7 +52,7 @@
 
 ### 2.1 唯一宿主组合根与八个功能域
 
-`src/index.ts#apply` 以 bindHost 收窄 ctx，经 assemble 按依赖顺序接线。inject 是 webServer/settings/connection:authentication（canonical `:` 键）；settings 虽不再保存新配置，仍是启动迁移的必需依赖；connection:authentication 是 Cordis 4.3 下非回环 admission 调用 `connection.admit()` 的注入前提。
+`src/index.ts#apply` 以 bindHost 收窄 ctx，经 assemble 按依赖顺序接线。目标态 inject 是 webServer/settings/connection:authentication（canonical `:` 键，待 L1-L4 迁移落地；当前源码仍为 `connection.authentication`）；settings 虽不再保存新配置，仍是启动迁移的必需依赖；该注入是 Cordis 4.3 下非回环 admission 调用 `connection.admit()` 的前提（4.3 下未验证）。
 
 | 域 | 装配与职责 | 实际能力依赖 |
 | --- | --- | --- |
@@ -190,7 +190,7 @@ connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求实
 并调用官方 `admit()`；只有返回 admitted Peer（有效 `PeerScope`）才可进入 notifier API，
 401/403/503、未知结果、异常或伪 Peer fail-closed。非回环 `/events` 经
 `connection.admit` 保留 `PeerScope` 并绑定释放生命周期。TLS 只提供传输安全，不替代官方认证、
-Host/Origin 或方法检查。该接缝对目标 `0.4.0-rc.1` 的隔离实测尚未执行（`NOT-RUN`）；历史代理细节见
+Host/Origin 或方法检查。目标态 `admit()` 调用待 shared 层迁移（`shared/host-utils.ts` 仍保留优先 `requestRejection()` 的历史分支）；该接缝对目标 `0.4.0-rc.1` 的隔离实测尚未执行（`NOT-RUN`）；历史代理细节见
 [LAN proxy 架构归档](dsh-lan-proxy.md)，用户迁移见
 [退役迁移](../migrations/dsh-lan-proxy.md)。
 

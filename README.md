@@ -240,7 +240,7 @@ npx @deepseek-ai/dsh plugin --profile web update @wingsky-1/dsh-plugins-all
 - `@wingsky-1/dsh-worktree-sidebar`（把某个 git worktree 登记给当前会话的侧栏文件树）
   已不再维护：DSH 0.2.1-rc.2 提供不同语义的官方替代，迁移与退役说明见
   [docs/migrations/worktree-sidebar.md](docs/migrations/worktree-sidebar.md)。退役的是旧外部适配包；
-  DSH 官方可选 Git Worktrees bundle 的可用性与 metadata 由 DSH 本体按官方机制决定，不随本插件集适配基线改写。
+  DSH 官方可选 Git Worktrees bundle 的可用性与 metadata 由 DSH 本体决定，不随本插件集适配基线改写（其在 `0.4.0-rc.1` 下的行为未验证）。
 - `@wingsky-1/dsh-lan-proxy`（局域网 HTTP/HTTPS/WebSocket 转发、TLS、压缩与保活）
   已停止独立维护并退出当前源码树与聚合包：官方原生 LAN/TLS 覆盖了主要入口；native remote
   mux 已实际协商 `permessage-deflate`，并提供 Ping/不活跃终止，但旧包的逐路径 WS 白名单、

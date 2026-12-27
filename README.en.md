@@ -61,8 +61,9 @@ This plugin set currently targets only **DeepSeek Harness `0.4.0-rc.1`** (Cordis
   normally; do not use `allow-version` to bypass the peer check
 - Per-release adaptation baselines, breaking changes and upgrade guides live in
   [Release Notes](docs/release-notes/)
-- Before the catalog is updated, no compatibility promise is made for alpha, older runtimes or
-  other versions
+- Support for newer official rc releases is evaluated individually, without a commitment to
+  follow every release; before the catalog is updated, no compatibility promise is made for
+  alpha, older runtimes or other versions
 
 ### Individual install vs. bundle: pick ONE
 
@@ -337,8 +338,8 @@ npx @deepseek-ai/dsh plugin --profile web update @wingsky-1/dsh-plugins-all
   different semantics; migration and retirement notes are in
   [docs/migrations/worktree-sidebar.md](docs/migrations/worktree-sidebar.md). Only the old
   external adapter is retired; the optional official Git Worktrees bundle is provided by DSH
-  itself, independent of this plugin set's adaptation baseline, and its metadata still loads
-  through the official mechanism.
+  itself, independent of this plugin set's adaptation baseline, and its behavior under
+  `0.4.0-rc.1` is unverified.
 - `@wingsky-1/dsh-lan-proxy` (LAN HTTP/HTTPS/WebSocket forwarding, TLS, compression and
   keep-alive) is no longer independently maintained and is removed from the current source
   tree and bundle. Native DSH LAN/TLS covers the main entry path; the native remote mux has

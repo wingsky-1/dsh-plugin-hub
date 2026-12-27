@@ -34,7 +34,8 @@
 - [shared/host-utils.js](../../shared/host-utils.ts) 导出的 `routeFenceRejection`
   与 `liveConnectionAdmission`：非回环请求实时读取官方 `ctx.connection` 并调用
   `admit()`（目标 `0.4.0-rc.1`），不缓存 connection；401/403/503 透传，
-  认证缺失、异常或伪 Peer fail-closed。目标 `0.4.0-rc.1` 下插件路由显式
+  认证缺失、异常或伪 Peer fail-closed。当前 `shared/host-utils.ts` 仍保留优先
+  `requestRejection()` 的历史分支，待 shared 层迁移。目标 `0.4.0-rc.1` 下插件路由显式
   `auth: "anonymous"`，仍由官方 connection 做 Host/Origin 源检查。
 
 客户端围栏的事实源：
@@ -62,7 +63,7 @@
 ### 3.2 执行顺序
 
 `guardLoopbackMethod` 先走既有 loopback 快路径。非 loopback 请求交给官方
-`ctx.connection`：目标 `0.4.0-rc.1` 调用 `admit()`；它先校验
+`ctx.connection`：目标 `0.4.0-rc.1` 调用 `admit()`（当前实现仍保留优先 `requestRejection()` 的历史分支）；它先校验
 Host/Origin/cross-site 与浏览器或 API 凭据，401/403/503 原样返回；只有返回
 admitted Peer（有效 `PeerScope`）后才检查方法并回 405。connection 缺失、
 读取/判定抛错、返回未知值或伪 Peer 一律 403。非 loopback SSE 等长连接走
