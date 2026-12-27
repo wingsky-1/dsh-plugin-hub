@@ -53,15 +53,15 @@
   ],
   "peerDependencies": {
     "react": "^19.3.1",
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.5"
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-host-webserver": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.1"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -97,7 +97,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.3.0-rc.5 <0.4.0-0"
+    "dsh": "0.4.0-rc.1"
   },
   "license": "MIT",
   "devDependencies": {
