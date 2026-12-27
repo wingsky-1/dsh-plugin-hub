@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 将 dsh-plugin-hub 从 DSH `0.3.0-rc.5` / Cordis `4.2.1` 基线升级到 DSH `0.4.0-rc.1` / Cordis `4.3.0`，只适配 0.4 rc 线，不做 0.2/0.3 向后兼容；完成全部兼容适配与本地隔离真实宿主验证后，再讨论发版。
+**Goal:** 将 dsh-plugin-hub 从 DSH `0.3.0-rc.5` / Cordis `4.2.1` 基线升级到 DSH `0.4.0-rc.1` / Cordis `4.3.0`，只适配唯一指定 RC `0.4.0-rc.1`，不做 0.2/0.3 向后兼容，也不放开 0.4 线其他 rc 或正式版；完成全部兼容适配与本地隔离真实宿主验证后，再讨论发版。
 
-**Architecture:** 先由单写者完成 catalog / peers / engines 基座（L0），再由 4 个包级 lane 并行适配（mcp-manager、notifier、provider-usage、verify-isolated），根文档 lane 并行处理非重叠文档，最后合并、做全量静态/单测/真实 DSH 0.4 宿主与浏览器验证。包版本、升级链、release notes、tag 均不在本计划内。
+**Architecture:** 先由单写者完成 catalog / peers / engines 基座（L0），再由 4 个包级 lane 并行适配（mcp-manager、notifier、provider-usage、verify-isolated），根文档 lane 并行处理非重叠文档，最后合并、做全量静态/单测/真实 DSH 0.4.0-rc.1 宿主与浏览器验证；真机验收全部通过后统一提交 PR 供维护者审批。包版本、升级链、release notes、tag 均不在本计划内。
 
 **Tech Stack:** pnpm workspace + TypeScript 7.0.2 + esbuild + Vitest 4.1.11 + Cordis 4.3.0 + DSH 0.4.0-rc.1；本地 Node `v24.24.0`。
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 只适配 DSH `0.4.0-rc.1` / Cordis `4.3.0`；`engines.dsh` 统一为 `>=0.4.0-rc.1 <0.5.0-0`，不保留 0.2/0.3 兼容段。
+- 只适配唯一指定 RC：DSH `0.4.0-rc.1` / Cordis `4.3.0`；五个包 `engines.dsh` 统一精确钉死为 `0.4.0-rc.1`（精确 SemVer，不用范围），不保留 0.2/0.3 兼容段，也不接受 `0.4.0-rc.2`/`0.4.0` 等 0.4 线其他版本，避免上游后续破坏性变更时用户装上并启动插件却无法使用。已核对 0.4.0-rc.1 `@deepseek-ai/dsh-app-boot` 的 `unmetRequirements`：存在 `engines.dsh` 时只按它判定（忽略 peerDependencies），`semver.satisfies(runtimeVersion, "0.4.0-rc.1", { includePrerelease: true })` 仅匹配 `0.4.0-rc.1`。
 - 关联服务键按 canonical `:` 迁移：`connection.authentication` → `connection:authentication`、`remote.models` → `remote:models`；自有服务名 `wingsky.notifier` 保持逻辑名不变（Cordis 4.3 内部规范化，不改对外插件服务契约）。
 - 本阶段不改任何包 `version`（保持 0.2.14）、不新增 upgrade chain 空步、不改 `docs/release-notes/**`、不创建/推送 `v*` tag、不发布。
 - 主 checkout `/home/tangyi/workspace/dsh-plugin-hub` 禁止写入；所有改动只在基于 `origin/main` 的独立 worktree 内进行；禁止 kill/重启用户正在运行的 `dsh web`。
@@ -28,7 +28,8 @@
   - 临时把依赖换到 0.4.0-rc.1 / cordis 4.3.0 后，`pnpm build`、各包 `typecheck`、`pnpm test` 全部 exit 0；客户端已用槽/主题变量与 API 未删改；真实宿主/浏览器行为尚未验证。
   - `dsh-plugin-manager` 0.4 会按 `engines.dsh` 或 DSH peerDependencies 阻断不满足的插件安装/激活；当前所有包 `engines.dsh` 为 `<0.4.0-0`，必须更新。
   - `dsh-verify-isolated` 的 `TARGET_DSH_VERSION` 硬编码 `0.3.0-rc.5`，对非该版本 fail-closed；必须全量改到 `0.4.0-rc.1`。
-  - Cordis 4.3 的 `normalizeServiceName` 把 `.` 规范化为 `:`，rc.1 对旧点号有过渡兼容；本计划按“只适配 0.4”直接迁移 canonical `:`，不保留旧键兼容分支。
+  - Cordis 4.3 的 `normalizeServiceName` 把 `.` 规范化为 `:`，rc.1 对旧点号有过渡兼容；本计划按“唯一目标 0.4.0-rc.1”直接迁移 canonical `:`，不保留旧键兼容分支。
+  - 用户裁决（2026-12-27）：适配范围收紧到唯一指定 RC `0.4.0-rc.1`；不使用 `>=0.4.0-rc.1 <0.5.0-0` 范围，避免上游后续 rc/正式版发生破坏性变更时用户装上并启动插件却不可用。
   - 上游 `dsh-llm/types` 成为 `MessageSourceMap` 合并目标；mcp-manager 当前 `declare module "@deepseek-ai/dsh-llm"` 需迁移。
   - 0.4 客户端 `api-session-controller/client` 删除 `ISessions.search()`/`origin:'side'`/`./client/directories` 子路径；`ui-plugin-manager` 移除 `PluginHeaderLayoutFace`；本仓库均未使用。
   - 0.4 仍保留 `plugins.row.config`、`settings.section`、`ConfigForms.whileServed`、`PluginConfigViewProps`、locale API、`--dsw-*` 主题变量全集（467 个，无增删）。
@@ -49,7 +50,7 @@
 | L5 根文档/契约 | `README.md`、`README.en.md`、`SECURITY.md`、`docs/DEVELOPMENT.md`、`docs/host-contract.md`、`docs/architecture/**` | L0 可并行；`host-contract` 在 L1-L4 合并后复核 | 版本基线/安全/契约文档更新 | `pnpm docs:check`、`pnpm format:check`、无残留 0.3-only 声明 |
 | L6 集成/真实验证 | 集成分支；不修改 lane 独占文件（发现缺陷退回对应 lane） | L0-L5 | 合并、全量检查、真实隔离 DSH 0.4 宿主/浏览器证据 | 见下方 L6 验收清单 |
 
-## L0 — 基座/元数据（串行先行）
+## Task 0 — L0 基座/元数据（串行先行）
 
 **Files:**
 - Modify: `pnpm-workspace.yaml`、`pnpm-lock.yaml`
@@ -64,7 +65,7 @@
 
 - [ ] **Step 2: 对齐 peerDependencies / engines / 聚合包**
   - 运行 `pnpm catalog:sync-peers`；核对五个 `package.json` 的 `peerDependencies` 均为 catalog 投影：`@deepseek-ai/dsh-*` `0.4.0-rc.1`、`@deepseek-ai/cordis` `4.3.0`、verify-isolated 的 `@deepseek-ai/dsh-skill-filesystem` 为 `0.4.0-rc.1`。
-  - 五个包 `engines.dsh` 均改为 `>=0.4.0-rc.1 <0.5.0-0`；notifier 删除 `>=0.2.2-rc.5 <0.2.3-0 ||` 与 `>=0.3.0-rc.5 <0.4.0-0` 旧段。
+  - 五个包 `engines.dsh` 均改为精确 `0.4.0-rc.1`（不是范围 `>=0.4.0-rc.1 <0.5.0-0`）；notifier 删除 `>=0.2.2-rc.5 <0.2.3-0 ||` 与 `>=0.3.0-rc.5 <0.4.0-0` 旧段。用 `node -e` 以工作区 semver 断言：`0.4.0-rc.1` 满足 `0.4.0-rc.1`，而 `0.4.0-rc.2`、`0.4.0`、`0.3.0-rc.5` 均不满足。
   - 运行 `node ci/checks/aggregate.mjs` 并检查 `packages/dsh-plugins-all/cordis.patch.yml` 无意外 diff；再跑 `pnpm aggregate:check`。
   - 确认 `scripts/data/plugins-manifest.json` 的 peer contract 没有缺项（新增第三方/官方类型引用时才改动；当前预计无变化）。
 
@@ -75,7 +76,7 @@
 
 **L0 接口（交给 L1-L4）：** 所有 lane 从 L0 commit 分叉；不要修改 `package.json` peer/engines 或 `pnpm-lock.yaml`。若发现需要新增官方包 peer，先回到 L0 追加提交再继续。
 
-## L1 — dsh-mcp-manager（与 L2/L3/L4 并行）
+## Task 1 — L1 dsh-mcp-manager（与 L2/L3/L4 并行）
 
 **Files:**
 - Modify: `packages/dsh-mcp-manager/src/index.ts`、`packages/dsh-mcp-manager/src/server/catalog/impl/entries/index.ts`、相关 `src/**`（仅实际需要）
@@ -103,7 +104,7 @@
     - `node ci/checks/package-artifacts.mjs --unit packages/dsh-mcp-manager`
   - 提交独立 commit；回报实际 exit code 与测试文件数下限。
 
-## L2 — dsh-notifier（与 L1/L3/L4 并行）
+## Task 2 — L2 dsh-notifier（与 L1/L3/L4 并行）
 
 **Files:**
 - Modify: `packages/dsh-notifier/src/index.ts`、必要 `src/**`
@@ -127,7 +128,7 @@
     - `node ci/checks/package-artifacts.mjs --unit packages/dsh-notifier`
   - 提交独立 commit，保留既有实时事件/安全断言强度。
 
-## L3 — dsh-provider-usage（与 L1/L2/L4 并行）
+## Task 3 — L3 dsh-provider-usage（与 L1/L2/L4 并行）
 
 **Files:**
 - Modify: `packages/dsh-provider-usage/src/apply/index.ts`、`src/client/index.tsx`、必要 `src/**`
@@ -156,7 +157,7 @@
     - `node ci/checks/package-artifacts.mjs --unit packages/dsh-provider-usage`
   - 提交独立 commit，附测试文件数下限与 exit code。
 
-## L4 — dsh-verify-isolated（与 L1/L2/L3 并行）
+## Task 4 — L4 dsh-verify-isolated（与 L1/L2/L3 并行）
 
 **Files:**
 - Modify: `packages/dsh-verify-isolated/skills/dsh-verify-isolated/scripts/verify-isolated.mjs`、`scripts/lib/cli.mjs`、`scripts/lib/provider-usage-probe.mjs`、`scripts/lib/onboarding.mjs`（仅验证不改提取逻辑，除非真实 0.4 产物证明失效）
@@ -182,7 +183,7 @@
     - `node ci/checks/package-artifacts.mjs --unit packages/dsh-verify-isolated`
   - 检查 `node packages/dsh-verify-isolated/skills/dsh-verify-isolated/scripts/verify-isolated.mjs --help` 显示目标 0.4.0-rc.1 且不把旧版本当目标；提交独立 commit。
 
-## L5 — 根文档/宿主契约（可与 L1-L4 并行，不写包目录）
+## Task 5 — L5 根文档/宿主契约（可与 L1-L4 并行，不写包目录）
 
 **Files:**
 - Modify: `README.md`、`README.en.md`、`SECURITY.md`、`docs/DEVELOPMENT.md`、`docs/host-contract.md`、相关 `docs/architecture/*.md`（仅版本/基线/安全模型已确认变化处）
@@ -190,7 +191,7 @@
 - 不修改 `.dsh/skills/**`、`.github/**`、`ci/**`、`packages/*/export-surface.json`
 
 - [ ] **Step 1: 版本与安全表述同步**
-  - 全局检索 `0.3.0-rc.5`、`4.2.1`、`dsh 0.3` 等基线声明，更新根文档到 `0.4.0-rc.1` / Cordis `4.3.0`；保持 Node `^24.22.3 || >=26.13.1`、React `^19.3.1`。
+  - 全局检索 `0.3.0-rc.5`、`4.2.1`、`dsh 0.3` 等基线声明，更新根文档到 `0.4.0-rc.1` / Cordis `4.3.0`；声明口径必须是“唯一适配 DSH 0.4.0-rc.1，不承诺 0.4 线其他 rc 或正式版”，不得写成 `0.4` 全范围/宽范围；保持 Node `^24.22.3 || >=26.13.1`、React `^19.3.1`。
   - `SECURITY.md` 的非回环 admission 一节同步 canonical `connection:authentication` 写法与 0.4 基线；不写“兼容 0.3”。
   - `docs/host-contract.md` 用 `node scripts/derive/host-contract.mjs` 输出核对源码事实，手动更新表 2/5/6/7/8 的版本锚、注入服务、路由/验证状态；不得伪造“已验证”状态；未跑的探针标 `NOT-RUN` 或“未验证”。
 
@@ -198,7 +199,7 @@
   - 运行 `pnpm docs:check`、`pnpm format:check`（如全仓格式受其他 lane 占用，可先对本 lane 文件跑 prettier/prettier --check，最终由 L6 统一验证）。
   - 提交文档 commit；若必须修改 `.dsh/skills/**` 等受保护路径，停止并交主控向维护者申请审批，不自行修改。
 
-## L6 — 集成、全量门禁与本地真实宿主验证（所有 lane 合并后，串行）
+## Task 6 — L6 集成、全量门禁与本地真实宿主验证（所有 lane 合并后，串行）
 
 **Files:** 不新增源文件范围；只做合并、验证、证据归档。发现缺陷退回对应 lane 修复，不在 L6 直接跨包乱改。
 
@@ -243,9 +244,14 @@
   - 整理每个 lane 的 commit、集成 diff 统计、全部门禁 exit code、真实宿主/浏览器验证结论与未验证项。
   - 此时不创建 tag、不改包版本、不做发布；等待维护者审核后再讨论版本号、upgrade chain 空步、release notes、PR 合并与发版。
 
+- [ ] **Step 6: 统一提交 PR（仅在真机验收全部通过后）**
+  - 确认 L6 全部门禁与真实宿主/浏览器验收全部通过、无未跟踪产物、主 checkout 未写入后，将集成分支 `task/040-rc1-adaptation` 推送到 `origin` 并以 `origin/main` 为 base 创建一个 PR（不 push tag、不发布、不改包版本）。
+  - PR 正文必须包含：基线/范围声明（唯一适配 DSH `0.4.0-rc.1`，精确 `engines.dsh`，不做 0.2/0.3 兼容）、完整提案说明（兼容适配与验证范围）、各 lane 变更摘要、逐条实际命令与 exit code、真实隔离宿主/浏览器验证证据、未验证项（含原因）。
+  - 创建 PR 后不合并、不自动打 `approved`；把 PR 链接与验收摘要交给维护者（用户）审批，等待用户决定是否合并及后续发版。
+
 ## Review Focus
 
-- 0.4 `dsh-plugin-manager` 因 `engines.dsh` 或 peer 不满足而阻断安装/激活：L0 必须把所有包范围和 peer 一次改对，真实 `dsh plugin add/list` 验证。
+- 0.4 `dsh-plugin-manager` 因 `engines.dsh` 或 peer 不满足而阻断安装/激活：L0 必须把五个包 `engines.dsh` 精确改为 `0.4.0-rc.1` 并把 peer 一次改对；真实 `dsh plugin add/list` 验证（目标 0.4.0-rc.1 通过）；同时核对精确 pin 不接受其他 0.4 版本（`0.4.0-rc.2`/`0.4.0`）。
 - `dsh-verify-isolated` 的精确版本门禁：只改某个测试常量而漏改脚本/文档会导致真实 0.4 运行 fail-closed；必须全仓该包搜索并真实 `--audit` 验证。
 - canonical `:` 服务键：旧点号在 rc.1 因 normalize 仍能跑，容易掩盖漏改；必须源码、测试夹具、e2e 字符串和文档全部按 canonical 检查，且不得依赖过渡兼容层。
 - 客户端真实 UI：单元测试无法证明 0.4 双栏插件管理、`settings.section` 入口归属、浮窗/暗色主题和 DOM 锚点；L6 必须真实浏览器验证。
