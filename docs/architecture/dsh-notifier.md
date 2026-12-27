@@ -52,7 +52,7 @@
 
 ### 2.1 唯一宿主组合根与八个功能域
 
-`src/index.ts#apply` 以 bindHost 收窄 ctx，经 assemble 按依赖顺序接线。目标态 inject 是 webServer/settings/connection:authentication（canonical `:` 键，待 L1-L4 迁移落地；当前源码仍为 `connection.authentication`）；settings 虽不再保存新配置，仍是启动迁移的必需依赖；该注入是 Cordis 4.3 下非回环 admission 调用 `connection.admit()` 的前提（4.3 下未验证）。
+`src/index.ts#apply` 以 bindHost 收窄 ctx，经 assemble 按依赖顺序接线。inject 是 webServer/settings/connection:authentication（canonical `:` 键）；settings 虽不再保存新配置，仍是启动迁移的必需依赖；该注入是 Cordis 4.3 下非回环 admission 调用 `connection.admit()` 的前提（4.3 下未验证）。
 
 | 域 | 装配与职责 | 实际能力依赖 |
 | --- | --- | --- |
