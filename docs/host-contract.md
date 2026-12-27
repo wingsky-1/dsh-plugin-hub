@@ -127,7 +127,7 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 anonymous 路由仍做 Host/Origin 源检查）。三个宿主插件的 `export const inject` 均声明
 canonical `connection:authentication`（Cordis 4.3 以 `:` 为规范键；调用官方
 `connection.admit()` 时其内部子服务访问要求调用方已注入该服务，缺它会让已认证 LAN 请求
-误判 403——该注入前提沿用 4.2 结论，4.3 下未验证）。loopback 走快路径；非回环短请求实时读取 `ctx.connection` 并调用官方 `admit()`，
+误判 403——该注入前提沿用 4.2 结论，0.4.0-rc.1 隔离宿主已实测非回环 401/200/405）。loopback 走快路径；非回环短请求实时读取 `ctx.connection` 并调用官方 `admit()`，
 仅当返回 admitted Peer（有效 `PeerScope`）时准入，401/403/503/未知结果/异常/伪 Peer
 fail-closed，认证通过后才判方法错 405。非回环 SSE 另经 `ctx.connection.admit` 保留 admitted
 `PeerScope`，并绑定释放生命周期；释放后不得继续广播或写入。
@@ -205,7 +205,7 @@ provider-usage 经 `ctx.webServer.register`（`src/apply/apply.ts`）；notifier
 | 8 | 缺口 G3（slot 协议） | `plugins.row.config` 的 canonical row id / bundle key 与 `settings.section` 的 label thunk 语义由当前实现和客户端产物断言；其它 runtime 不在本清单支持范围 |
 | 9 | 缺口 G4（DOM 锚） | 11 条选择器均为宿主 DOM 私有约定，无版本锚；派生只能列出当前在用 |
 | 10 | 缺口 G5（类型版本锚） | **已落地部分**：settings / llm / sessions / webServer / agents / configForms / slots / locale 八条服务面已按表 8 锚到官方 catalog 类型（settings 经 shared 的 `HostSettings*` 锚、notifier / provider-usage 消费；llm / agents 由 provider-usage / mcp-manager 锚定）；**仍缺**：credentials / attachments / loader / sessionProjections 无对应官方 catalog 类型包（表 8 豁免），且锚只覆盖本仓实际消费的最小面——未消费的方法/字段上游改名仍不可见。历史破坏点（`Session.fromRestore` 第 5 参、`EpochHeader.system` 删除）仍只活在存档文档里 |
-| 11 | 验证状态 | 目标 catalog 为 `0.4.0-rc.1` / Cordis `4.3.0`。**当前目标基线验证状态：NOT-RUN（未验证）**——真实 DSH `0.4.0-rc.1` 隔离宿主、浏览器/DOM 锚、API/SSE、`--probe-provider-usage`、真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异尚未执行（待集成后统一验证；无凭据/无实机项保持未验证，不得把下列历史证据当作 0.4 通过依据）。本分支当前已实跑只读派生 `node scripts/derive/host-contract.mjs`（exit 0）、文档门禁 `pnpm docs:check`（exit 0）与改动文件 Prettier 检查（exit 0）。**历史记录（0.3.0-rc.5 基线，非当前基线依据）**：旧 0.3.0-rc.5 基线曾记录本地 `pnpm check:all` exit 0（合并 rc5 分支后验证：shared 753+35、mcp-manager 2000、notifier 1745+1 skip、provider-usage 3793、verify-isolated 401、contract 387 tests）；真实 DSH `0.3.0-rc.5`（Node `24.24.0`）隔离宿主冒烟通过：临时 `DSH_HOME`、独立 profile 与端口；notifier / provider-usage / mcp-manager 路由 200 与 SSE 开流；设置页 Notification center / Usage statistics tab、浮窗与 `{{sessionId}}` chip、趋势/报告/历史面板渲染；真实 WebServer console 无 error/exception（空白会话仅有预期 mcp-manager warning）；MCP 管理器经内部 `McpClientHost` 挂载真实 stdio MCP 服务器为 `connected` 且发现 1 个工具；`verify-isolated --probe-provider-usage` exit 0（无凭据 skip）；历史未验证项：真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异。更旧 `0.2.2-rc.5` 证据同样不构成当前基线通过依据。 |
+| 11 | 验证状态 | 目标 catalog 为 `0.4.0-rc.1` / Cordis `4.3.0`。**当前目标基线验证状态（2026-12-27，DSH `0.4.0-rc.1`，Node `24.24.0`，临时 `DSH_HOME` + `verify_040` profile + 独立端口/浏览器）**：本分支 `pnpm check:all` 通过（build/typecheck/test/lint/format/contract/ci-self-test；日志 `RESULT: PASS`）；4 个独立 tarball 经 `dsh plugin add/list` 安装与 `engines.dsh` 精确校验通过（`0.4.0-rc.1` 接受；`0.4.0-rc.2`/`0.4.0`/`0.3.0-rc.5` 拒绝）；真实 `dsh web` 浏览器实测 Plugins 页识别 MCP Manager / Notifier / Usage Stats / Isolated Verify，MCP Manager row.config（Anchor/偏移）、Notifier Events/Channels/History、Usage Stats 设置页（Usage/Trends/Reports/History/Adapters/Float）正常渲染，明暗主题与 390px 窄屏无横向溢出，console 无 error/exception（空白会话仅有预期 mcp-manager warning）；DOM 锚 `[data-conversation-scroll]`、`.pI_x6G_centerCol`、`[data-shell-overlay]` 存在，`[data-pane="conversation"]` 在 0.4 不存在；API 未认证 `/` 401、带 token cookie 200，插件 API 200，错误方法 405，3 路 SSE 200（`text/event-stream`）；非回环（LAN IP + `--trusted-host`）未认证 API 401、带 cookie 200、错误方法（带 cookie）405；loopback Origin 错配 / cross-site / Host 伪造均 403；`verify-isolated --probe-provider-usage --audit` exit 0（`--audit` 通过；因无存储凭据结论为「未验证（无凭据）」skip），版本门禁接受 `0.4.0-rc.1` 并拒绝假 `0.4.0-rc.2`（exit 2）。**未验证（无凭据/未执行）**：真实凭据取数（无凭据）、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异（`pnpm quality` 本地未跑）、非回环 admission 的 503 真实故障注入（403/503 由 smoke 单测覆盖，真实宿主已实测 401/403/405/200）。**历史记录（0.3.0-rc.5 基线，非当前基线依据）**：旧 0.3.0-rc.5 基线曾记录本地 `pnpm check:all` exit 0（合并 rc5 分支后验证：shared 753+35、mcp-manager 2000、notifier 1745+1 skip、provider-usage 3793、verify-isolated 401、contract 387 tests）；真实 DSH `0.3.0-rc.5`（Node `24.24.0`）隔离宿主冒烟通过：临时 `DSH_HOME`、独立 profile 与端口；notifier / provider-usage / mcp-manager 路由 200 与 SSE 开流；设置页 Notification center / Usage statistics tab、浮窗与 `{{sessionId}}` chip、趋势/报告/历史面板渲染；真实 WebServer console 无 error/exception（空白会话仅有预期 mcp-manager warning）；MCP 管理器经内部 `McpClientHost` 挂载真实 stdio MCP 服务器为 `connected` 且发现 1 个工具；`verify-isolated --probe-provider-usage` exit 0（无凭据 skip）；历史未验证项：真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异。更旧 `0.2.2-rc.5` 证据同样不构成当前基线通过依据。 |
 
 <a id="hc-t8"></a>
 ## 表 8 宿主服务面类型锚与豁免
@@ -234,7 +234,7 @@ tsc 期判红）；官方没有 catalog 类型包的登记豁免，写明理由�
 
 锚只覆盖本仓实际消费的最小面：未消费的方法/字段上游改名或改型仍不可见（同表 7 G5）。
 豁免项一旦上游发布对应官方类型包，应先加 catalog 锁版、再改回 `import type` 锚定，并更新本表。
-表 8 类型锚按 catalog 锁版 `0.4.0-rc.1` / Cordis `4.3.0` 做静态核对；它只代表编译期类型面证据，不代表真实 DSH `0.4.0-rc.1` 宿主、浏览器或未类型服务已通过验证（当前验证状态见表 7 #11 `NOT-RUN`）。
+表 8 类型锚按 catalog 锁版 `0.4.0-rc.1` / Cordis `4.3.0` 做静态核对；它只代表编译期类型面证据，不代表真实 DSH `0.4.0-rc.1` 宿主、浏览器或未类型服务已通过验证（当前验证状态与未验证项见表 7 #11）。
 
 ### 升级时的服务面 diff（#1164 C）
 
