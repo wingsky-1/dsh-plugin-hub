@@ -183,12 +183,12 @@ async function mount(domains: readonly DomainSpec<HostFaces>[]): Promise<Mounted
   root.provide("webServer", host.webServer);
   root.provide("tools", host.toolRuntime);
   root.provide("systemPrompt", host.systemPrompt);
-  root.provide("connection.authentication", {});
+  root.provide("connection:authentication", {});
   const fiber = await root.plugin({
     name: "itest:composition-root",
-    // 依赖未就绪就不装配：前三样是 bindHost 直接读的宿主服务；connection.authentication 是
-    // 非回环 admission 调用官方 connection.admit() 的 Cordis 4.2 注入前提。
-    inject: ["webServer", "tools", "systemPrompt", "connection.authentication"],
+    // 依赖未就绪就不装配：前三样是 bindHost 直接读的宿主服务；connection:authentication 是
+    // 非回环 admission 调用官方 connection.admit() 的 Cordis 4.3 canonical 服务键注入前提。
+    inject: ["webServer", "tools", "systemPrompt", "connection:authentication"],
     apply: async (ctx: Context) => {
       const faces = bindHost(ctx);
       const disposers = await assemble(faces, domains);
@@ -699,7 +699,7 @@ describe("包入口：插件契约与声明合并同处一处", () => {
       "tools",
       "webServer",
       "systemPrompt",
-      "connection.authentication",
+      "connection:authentication",
     ]);
     expect(typeof entry.apply).toBe("function");
   });

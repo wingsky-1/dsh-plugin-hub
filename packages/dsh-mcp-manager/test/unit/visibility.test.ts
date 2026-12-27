@@ -299,10 +299,10 @@ function registerRegistryMismatchCases() {
   it("B3 逐名 skip+warn：挂载时已销的未知名字只跳过，不阻断整单", () => {
     const log: string[] = [];
     const events = makeEvents();
-    // 宿主未知名字报错原文案（实现侧 isUnknownNameError 耦合点，由本用例锁定）。
+    // 宿主 0.4 未知名字报错原文案（实现侧 isUnknownNameError 耦合点，由本用例锁定）。
     const unknownHostError =
-      'tools.restrict() names unknown global tool "mcp__id-x__ghost"; ' +
-      "known global tools: mcp__id-a__ok";
+      'tools.restrict() names unknown inherited tool "mcp__id-x__ghost"; ' +
+      "known inherited tools: mcp__id-a__ok";
     const agent = flakyAgent("a1", log, (joined) =>
       joined.includes("mcp__id-x__ghost") ? new Error(unknownHostError) : undefined,
     );
