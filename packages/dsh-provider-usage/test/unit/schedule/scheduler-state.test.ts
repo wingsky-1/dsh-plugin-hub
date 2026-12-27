@@ -1198,45 +1198,52 @@ describe("scheduler 运行期：围栏补完、storage-terminal 与错误边界"
   });
 
   it.each([
-    ["无当前条目", undefined],
-    ["cycleId 不同", { ...baseEntry(), cycleId: "c2" }],
-    ["period 不同", { ...baseEntry(), period: "weekly" as const }],
-    ["key 不同", { ...baseEntry(), key: "2026-09-07" }],
-    ["startDay 不同", { ...baseEntry(), startDay: "2026-09-07" }],
-    ["endDay 不同", { ...baseEntry(), endDay: "2026-09-07" }],
-    ["phase 不同", { ...baseEntry(), phase: "waiting" as const }],
-    ["attempts 不同", { ...baseEntry(), attempts: 1 }],
-    ["terminal 不同", { ...baseEntry(), terminal: true }],
-    ["nextRetryAt 不同", { ...baseEntry(), nextRetryAt: NOW + 1 }],
-    ["attemptObservations 不同", { ...baseEntry(), attemptObservations: [sampleObservation()] }],
-    ["usage 不同", { ...baseEntry(), usage: { ...emptyRetryUsage(), durationMs: 5 } }],
-  ])("commitSuccess：claim 与当前条目不一致（%s）时拒绝且无副作用", async (_label, current) => {
-    const root = makeRoot("commit-deny");
-    const ledger = new FakeLedger();
-    ledger.getResult = current;
-    const store = memoryStore();
-    const coordinator = createReportStateCoordinator({
-      root,
-      ledger,
-      now: () => NOW,
-      readLastRun: store.readLastRun,
-      updateLastRun: store.updateLastRun,
-    });
-    let persists = 0;
-    const claim = baseClaim();
-    const ok = await coordinator.commitSuccess({
-      claim,
-      result: commitResult(claim.entry.key),
-      persist: async () => {
-        persists += 1;
-      },
-    });
-    expect(ok).toBe(false);
-    expect(persists).toBe(0);
-    expect(ledger.calls.clear).toEqual([]);
-    expect(store.writes).toBe(0);
-    expect(existsSync(retryFenceFile(root))).toBe(false);
-  });
+    ["无当前条目", () => undefined],
+    ["cycleId 不同", () => ({ ...baseEntry(), cycleId: "c2" })],
+    ["period 不同", () => ({ ...baseEntry(), period: "weekly" as const })],
+    ["key 不同", () => ({ ...baseEntry(), key: "2026-09-07" })],
+    ["startDay 不同", () => ({ ...baseEntry(), startDay: "2026-09-07" })],
+    ["endDay 不同", () => ({ ...baseEntry(), endDay: "2026-09-07" })],
+    ["phase 不同", () => ({ ...baseEntry(), phase: "waiting" as const })],
+    ["attempts 不同", () => ({ ...baseEntry(), attempts: 1 })],
+    ["terminal 不同", () => ({ ...baseEntry(), terminal: true })],
+    ["nextRetryAt 不同", () => ({ ...baseEntry(), nextRetryAt: NOW + 1 })],
+    [
+      "attemptObservations 不同",
+      () => ({ ...baseEntry(), attemptObservations: [sampleObservation()] }),
+    ],
+    ["usage 不同", () => ({ ...baseEntry(), usage: { ...emptyRetryUsage(), durationMs: 5 } })],
+  ] as Array<[string, () => RetryEntry | undefined]>)(
+    "commitSuccess：claim 与当前条目不一致（%s）时拒绝且无副作用",
+    async (_label, makeCurrent) => {
+      const current = makeCurrent();
+      const root = makeRoot("commit-deny");
+      const ledger = new FakeLedger();
+      ledger.getResult = current;
+      const store = memoryStore();
+      const coordinator = createReportStateCoordinator({
+        root,
+        ledger,
+        now: () => NOW,
+        readLastRun: store.readLastRun,
+        updateLastRun: store.updateLastRun,
+      });
+      let persists = 0;
+      const claim = baseClaim();
+      const ok = await coordinator.commitSuccess({
+        claim,
+        result: commitResult(claim.entry.key),
+        persist: async () => {
+          persists += 1;
+        },
+      });
+      expect(ok).toBe(false);
+      expect(persists).toBe(0);
+      expect(ledger.calls.clear).toEqual([]);
+      expect(store.writes).toBe(0);
+      expect(existsSync(retryFenceFile(root))).toBe(false);
+    },
+  );
 
   it("commitSuccess：persist 失败且 ledger terminal 写入成功时只记账、不落 storage-terminal 围栏", async () => {
     const root = makeRoot("terminalize-ok");
