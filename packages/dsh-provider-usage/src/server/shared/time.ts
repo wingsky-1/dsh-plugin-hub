@@ -14,7 +14,7 @@ export function parseHHMM(v: unknown): { h: number; m: number } | null {
   if (m === null) return null;
   const h = Number(m[1]);
   const mm = Number(m[2]);
-  if (!Number.isInteger(h) || !Number.isInteger(mm) || h < 0 || h > 23 || mm < 0 || mm > 59)
-    return null;
+  // 正则已保证 h/mm 为非负整数（0..99），只需区间上界守卫（#1247）。
+  if (h > 23 || mm > 59) return null;
   return { h, m: mm };
 }

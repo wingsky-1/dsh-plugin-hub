@@ -29,7 +29,10 @@ import {
   LAST_RUN_SCHEMA,
   deriveLastRun,
   alignLastRun,
+  parseHHMM,
+  safeToken,
   sumToken,
+  type LastRunRecord,
 } from "../../../src/server/shared/interface.ts";
 import { normalizeReportConfig } from "../../../src/server/config/interface.ts";
 import {
@@ -114,7 +117,156 @@ describe("2) schedule 纯面经 interface 先行", () => {
 
   it("alignLastRun 保留首次启用预置键（index 无对应记录时不动）", () => {
     const preset = { daily: "2026-01-13" };
-    expect(alignLastRun(preset, [])).toEqual(preset);
+    const out = alignLastRun(preset, []);
+    expect(out).toEqual(preset);
+    expect(Object.keys(out)).toEqual(["daily"]);
+  });
+});
+
+/** #1247：lastRun 纯面最晚键选择的边界事实（乱序/并列/过滤/缺期不写 undefined 键）。 */
+describe("#1247 lastRun 最晚键边界（deriveLastRun / alignLastRun）", () => {
+  const closedAt = (
+    period: LastRunRecord["period"],
+    key: string,
+    over: Partial<LastRunRecord> = {},
+  ) =>
+    ({
+      period,
+      key,
+      generatedAt: Date.UTC(2026, 0, 14, 12),
+      endDay: "2026-01-13",
+      ok: true,
+      ...over,
+    }) satisfies LastRunRecord;
+
+  it("deriveLastRun：乱序多记录按周期取最晚闭环键，过滤失败/未闭环/他期", () => {
+    const records: LastRunRecord[] = [
+      closedAt("daily", "2026-01-10"),
+      closedAt("daily", "2026-01-13"),
+      closedAt("daily", "2026-01-12"),
+      closedAt("daily", "2026-01-20", { ok: false }),
+      closedAt("daily", "2026-01-21", {
+        generatedAt: Date.UTC(2026, 0, 12, 12),
+        endDay: "2026-01-13",
+      }),
+      closedAt("weekly", "2026-01-04"),
+      closedAt("monthly", "2025-12"),
+    ];
+    expect(deriveLastRun(records)).toEqual({
+      daily: "2026-01-13",
+      weekly: "2026-01-04",
+      monthly: "2025-12",
+    });
+  });
+
+  it("deriveLastRun：未命中的周期不写 undefined 自有键（空集仍为空表）", () => {
+    const out = deriveLastRun([closedAt("daily", "2026-01-13")]);
+    expect(out).toEqual({ daily: "2026-01-13" });
+    expect(Object.keys(out)).toEqual(["daily"]);
+    expect(Object.keys(deriveLastRun([]))).toEqual([]);
+  });
+
+  it("deriveLastRun：并列/重复键结果稳定", () => {
+    const records = [
+      closedAt("daily", "2026-01-13"),
+      closedAt("daily", "2026-01-13"),
+      closedAt("daily", "2026-01-10"),
+    ];
+    expect(deriveLastRun(records)).toEqual({ daily: "2026-01-13" });
+  });
+
+  it("alignLastRun：命中周期对齐最晚闭环键，未命中预置键保留", () => {
+    const preset = { daily: "2025-12-31", monthly: "preset-month" };
+    const records: LastRunRecord[] = [
+      closedAt("daily", "2026-01-05"),
+      closedAt("daily", "2026-01-13"),
+      closedAt("weekly", "2026-01-04"),
+      closedAt("monthly", "2026-02", { ok: false }),
+    ];
+    expect(alignLastRun(preset, records)).toEqual({
+      daily: "2026-01-13",
+      weekly: "2026-01-04",
+      monthly: "preset-month",
+    });
+  });
+
+  it("alignLastRun：无闭环记录不改变预置键集合", () => {
+    const preset = { daily: "2026-01-13" };
+    const records = [
+      closedAt("daily", "2026-01-20", { ok: false }),
+      closedAt("weekly", "2026-01-04", {
+        generatedAt: Date.UTC(2026, 0, 12, 12),
+        endDay: "2026-01-13",
+      }),
+    ];
+    const out = alignLastRun(preset, records);
+    expect(out).toEqual(preset);
+    expect(Object.keys(out)).toEqual(["daily"]);
+  });
+});
+
+/** #1247：parseHHMM 接受/拒绝集合（简化后与旧实现一致）。 */
+describe("#1247 parseHHMM 边界集合", () => {
+  it.each([
+    ["00:00", { h: 0, m: 0 }],
+    ["0:00", { h: 0, m: 0 }],
+    ["01:02", { h: 1, m: 2 }],
+    ["9:05", { h: 9, m: 5 }],
+    ["09:5", null],
+    ["1:2", null],
+    ["23:59", { h: 23, m: 59 }],
+    [" 09:05 ", { h: 9, m: 5 }],
+    ["\t23:59\n", { h: 23, m: 59 }],
+    ["24:00", null],
+    ["24:59", null],
+    ["23:60", null],
+    ["00:60", null],
+    ["99:99", null],
+    ["123:00", null],
+    ["000:00", null],
+    ["9:5x", null],
+    ["x09:05", null],
+    ["09:05x", null],
+    ["", null],
+    ["   ", null],
+    ["-1:00", null],
+    ["+1:00", null],
+    ["09:", null],
+    [":05", null],
+  ])("parseHHMM(%j) = %j", (input, expected) => {
+    expect(parseHHMM(input)).toEqual(expected);
+  });
+
+  it("parseHHMM 非字符串一律拒绝（不抛错）", () => {
+    for (const bad of [900, Number.NaN, Number.POSITIVE_INFINITY, null, undefined, true, {}, []]) {
+      expect(parseHHMM(bad), String(bad)).toBeNull();
+    }
+    expect(parseHHMM(Symbol("09:05"))).toBeNull();
+  });
+});
+
+/** #1247：safeToken 接受/拒绝集合与取整边界。 */
+describe("#1247 safeToken 边界集合", () => {
+  it.each([
+    [0, 0],
+    [3.7, 4],
+    [3.2, 3],
+    [1, 1],
+    [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+    [-0, -0],
+    [-1, null],
+    [-0.5, null],
+    [Number.NaN, null],
+    [Number.POSITIVE_INFINITY, null],
+    [Number.NEGATIVE_INFINITY, null],
+  ])("safeToken(%j) = %j", (input, expected) => {
+    expect(safeToken(input)).toEqual(expected);
+  });
+
+  it("safeToken 非 number 一律拒绝（含可转数字字符串）", () => {
+    for (const bad of ["5", null, undefined, true, false, {}, [], 5n, Symbol("5")]) {
+      expect(safeToken(bad), String(bad)).toBeNull();
+    }
   });
 });
 
@@ -200,5 +352,26 @@ describe("sumToken null 语义", () => {
 
   it("sumToken null+null", () => {
     expect(nullPlusNull).toBe(null);
+  });
+
+  it("sumToken 数字+null 返回原数字", () => {
+    expect(sumToken(5, null)).toBe(5);
+    expect(sumToken(0, null)).toBe(0);
+  });
+
+  it("sumToken null+0 返回 0", () => {
+    expect(sumToken(null, 0)).toBe(0);
+  });
+
+  it("sumToken 数字+数字求和", () => {
+    expect(sumToken(1, 2)).toBe(3);
+  });
+
+  it("sumToken 数字+null 保留 -0 符号（a+null 会归一为 +0）", () => {
+    expect(Object.is(sumToken(-0, null), -0)).toBe(true);
+  });
+
+  it("sumToken null+数字 保留 -0 符号（null+a 会归一为 +0）", () => {
+    expect(Object.is(sumToken(null, -0), -0)).toBe(true);
   });
 });

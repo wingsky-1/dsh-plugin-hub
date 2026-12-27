@@ -38,6 +38,21 @@ export function isClosedWindowRecord(r: LastRunRecord): boolean {
 }
 
 /**
+ * 取某周期所有已闭环记录的最晚键（按 UTF-16 码元序）。
+ * 用 sort 取末项而非 `>` 比较：`>` 改为 `>=` 在相等键上与 `>` 语义不可区分（等价存活变异体，
+ * #1247）；排序末项对任意字符串与逐步 `r.key > maxKey` 选择严格同值（空集返回 undefined）。
+ */
+function latestClosedKey(records: LastRunRecord[], period: ReportPeriod): string | undefined {
+  const keys: string[] = [];
+  for (const r of records) {
+    if (r.period !== period || !isClosedWindowRecord(r)) continue;
+    keys.push(r.key);
+  }
+  keys.sort();
+  return keys[keys.length - 1];
+}
+
+/**
  * 由 index.jsonl 事实推导 lastRun（迁移 + 长期一致性口径）：
  * 「lastRun = 各期最新已闭环窗口的键」——与读侧投影同构：index 是事实日志，
  * lastRun 是投影，任何时刻可重算（幂等、可重放、自动修复旧语义污染键）。
@@ -48,11 +63,7 @@ export function isClosedWindowRecord(r: LastRunRecord): boolean {
 export function deriveLastRun(records: LastRunRecord[]): Partial<Record<ReportPeriod, string>> {
   const out: Partial<Record<ReportPeriod, string>> = {};
   for (const period of ["daily", "weekly", "monthly"] as const) {
-    let maxKey: string | undefined;
-    for (const r of records) {
-      if (r.period !== period || !isClosedWindowRecord(r)) continue;
-      if (maxKey === undefined || r.key > maxKey) maxKey = r.key;
-    }
+    const maxKey = latestClosedKey(records, period);
     if (maxKey !== undefined) out[period] = maxKey;
   }
   return out;
@@ -70,11 +81,7 @@ export function alignLastRun(
 ): Partial<Record<ReportPeriod, string>> {
   const out = { ...lastRun };
   for (const period of ["daily", "weekly", "monthly"] as const) {
-    let maxKey: string | undefined;
-    for (const r of records) {
-      if (r.period !== period || !isClosedWindowRecord(r)) continue;
-      if (maxKey === undefined || r.key > maxKey) maxKey = r.key;
-    }
+    const maxKey = latestClosedKey(records, period);
     if (maxKey !== undefined) out[period] = maxKey;
   }
   return out;
