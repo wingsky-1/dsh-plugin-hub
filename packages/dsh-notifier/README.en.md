@@ -28,11 +28,11 @@ without a global install, see "Without a global dsh install" below).
 ## Deployment & how to access (important)
 
 Plugin endpoints keep the local loopback fast path. Routes are registered with explicit
-`auth: "anonymous"` on the WebServer (DSH 0.3 defaults to `auth=required`, which would reject
+`auth: "anonymous"` on the WebServer (DSH 0.4 defaults to `auth=required`, which would reject
 before any handler runs); the plugin's own fence owns authentication: for a LAN address, every
-short request re-reads the official `dsh-client-connection` admission (0.2 `requestRejection`
-first, falling back to 0.3 `connection.admit`), letting the official service validate
-Host/Origin/cross-site metadata and browser or API session authentication. 401 means
+short request re-reads the official `dsh-client-connection` `connection.admit` admission,
+letting the official service validate Host/Origin/cross-site metadata and browser or API
+session authentication. 401 means
 unauthenticated, 403 non-loopback / bad origin, 503 authentication unavailable; only
 successful admission reaches method dispatch (405), and the plugin never grants access itself.
 HTTP over the LAN is still not a browser secure context, so system notifications use the
@@ -49,7 +49,7 @@ Pick one of the following access forms (both the settings card and the README su
 <a id="security--boundaries"></a><a id="user-content-security--boundaries"></a>
 ## Security model
 
-- **The LAN management surface reuses official session authentication (dual 0.2/0.3 path)**: loopback keeps its fast path; every route is explicitly registered with `auth: "anonymous"` (DSH 0.3's WebServer defaults to `required`, which would reject before the handler runs; 0.3's connection still applies its Host/Origin `isTrustedRequest` source check to anonymous routes). For each non-loopback request the plugin's in-handler fence re-reads `ctx.connection`: 0.2 prefers `requestRejection`, 0.3 falls back to `connection.admit`, letting the official service validate Host, Origin, cross-site metadata and either a browser cookie or a live API peer. 401 (unauthenticated) / 403 (bad origin or credentials) / 503 (authentication unavailable) keep their status and refusal code (`UNAUTHORIZED` / `FORBIDDEN_LOOPBACK` / `AUTH_UNAVAILABLE`), and only successful admission reaches method dispatch (405); a missing, unloaded or throwing connection fails closed (403). The plugin does not trust a private LAN, TLS, `X-Forwarded-For`, or a client-reported source address.
+- **The LAN management surface reuses official session authentication**: loopback keeps its fast path; every route is explicitly registered with `auth: "anonymous"` (DSH 0.4's WebServer defaults to `required`, which would reject before the handler runs; connection still applies its Host/Origin `isTrustedRequest` source check to anonymous routes). For each non-loopback request the plugin's in-handler fence re-reads `ctx.connection` and uses the official `connection.admit`, letting the official service validate Host, Origin, cross-site metadata and either a browser cookie or a live API peer. 401 (unauthenticated) / 403 (bad origin or credentials) / 503 (authentication unavailable) keep their status and refusal code (`UNAUTHORIZED` / `FORBIDDEN_LOOPBACK` / `AUTH_UNAVAILABLE`), and only successful admission reaches method dispatch (405); a missing, unloaded or throwing connection fails closed (403). The plugin does not trust a private LAN, TLS, `X-Forwarded-For`, or a client-reported source address.
 - **Non-loopback SSE is bound to its admitted Peer lifecycle**: `/events` calls the official `connection.admit` again on the non-loopback path and retains the public PeerScope before writing 200 or registering a connection (401/403/503 or malformed shapes never open a stream). Peer release or connection unload synchronously unregisters the stream and destroys the response through the `peer.ctx.effect` callback, so later broadcasts and heartbeat passes cannot reach it. A released API socket also makes the next request fail instead of reusing stale admission. Loopback SSE does not call the official Peer admission and keeps the existing plugin lifecycle.
 - **Webhook `{{sessionId}}` disclosure boundary**: the originating session ID is only optional notification context; only a webhook template that explicitly contains `{{sessionId}}` puts it into that channel's outbound body (default preset templates do not include it, and the settings chip must be clicked to insert it). Rendering uses the JSON-aware two-step pass (value-level substitution plus re-serialization escaping, never re-scanned), so quotes/newlines/`}}` or placeholder literals cannot escape the string or inject JSON fields; without a session it renders as an empty string. SDK `send({sessionId})` requires a string of at most 256 characters, otherwise it rejects.
 - Notification text only contains metadata such as task title / tool name / request reason — **never tool parameters** (prevents sensitive info leakage)
@@ -776,10 +776,9 @@ runtime objects are injected by the dsh host. The package declares this host cou
 as optional peerDependencies; consumers running type checks against the plugin must
 be able to resolve these official packages (skipping type checking is unaffected).
 
-`engines.dsh` compatibility range: `>=0.2.2-rc.5 <0.2.3-0 || >=0.3.0-rc.5 <0.4.0-0`. The 0.2 line
-uses `requestRejection` for non-loopback short requests; the 0.3 line registers routes with
-explicit `auth: "anonymous"` and uses `connection.admit` for 401/403/503 and the PeerScope
-lifecycle (see "Security model").
+`engines.dsh` pin: `0.4.0-rc.1` (a single pinned rc, matching the catalog).
+Routes register with explicit `auth: "anonymous"`, and non-loopback short requests use the
+official `connection.admit` for 401/403/503 and the PeerScope lifecycle (see "Security model").
 
 ### Test layers
 

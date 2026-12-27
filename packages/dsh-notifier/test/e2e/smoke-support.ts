@@ -174,7 +174,7 @@ function seedSeqAnchor(): void {
 interface Mounted {
   readonly root: Context;
   readonly port: number;
-  /** `observeAuthorize` 打开时收到的 `webserver/authorize` policy 序列（验证 0.3 route auth）。 */
+  /** `observeAuthorize` 打开时收到的 `webserver/authorize` policy 序列（验证 0.4 route auth）。 */
   readonly policies: string[];
   unmount(): Promise<void>;
 }
@@ -194,7 +194,7 @@ export interface ConnectionStub {
 export interface MountOptions {
   /** 预置 connection 服务（不传 = 模拟 connection 未安装/已卸载）。 */
   readonly connection?: ConnectionStub;
-  /** 挂 `webserver/authorize` 观察者：返回 allow 并记录 policy（0.3 WebServer 的入口授权）。 */
+  /** 挂 `webserver/authorize` 观察者：返回 allow 并记录 policy（0.4 WebServer 的入口授权）。 */
   readonly observeAuthorize?: boolean;
 }
 
@@ -208,7 +208,7 @@ export async function mount(options: MountOptions = {}): Promise<Mounted> {
   const root = new Context();
   const policies: string[] = [];
   if (options.observeAuthorize === true) {
-    // DSH 0.3 WebServer 对 matched route 先跑 webserver/authorize，policy 来自 route.auth
+    // DSH 0.4 WebServer 对 matched route 先跑 webserver/authorize，policy 来自 route.auth
     // （缺省 required）。这里模拟 connection 的 anonymous 放行分支并记录 policy；
     // 若路由没有显式 anonymous，required 且无 peer 会被 WebServer 自己拒成 503。
     root.on("webserver/authorize", (_request, policy) => {
@@ -217,8 +217,8 @@ export async function mount(options: MountOptions = {}): Promise<Mounted> {
     });
   }
   root.provide("settings", { describe: () => [] });
-  // 插件 inject 声明 connection.authentication（非回环 admission 的 Cordis 4.2 前提）。
-  root.provide("connection.authentication", {});
+  // 插件 inject 声明 connection:authentication（非回环 admission 的 Cordis 4.3 前提）。
+  root.provide("connection:authentication", {});
   if (options.connection !== undefined) root.provide("connection", options.connection);
   const webServer: Fiber = await root.plugin(WebServer, { host: "127.0.0.1", port: 0 });
   // 组合根的 `inject = ["webServer", "settings"]` 由 cordis 兜住，`await()` 返回时 7 条路由已经挂上。

@@ -165,7 +165,7 @@ function registerLocaleFallbacks(): void {
 }
 
 function registerAssemblyGuards(): void {
-  it("inject 门：三条宿主服务（webServer / settings / connection.authentication）都就绪才装配，缺一条都不跑", async () => {
+  it("inject 门：三条宿主服务（webServer / settings / connection:authentication）都就绪才装配，缺一条都不跑", async () => {
     const root = new Context();
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     const fiber = await root.plugin(notifier);
@@ -186,8 +186,8 @@ function registerAssemblyGuards(): void {
     expect(host.routes).toHaveLength(0);
     expect(root.get("wingsky.notifier", false)).toBeUndefined();
 
-    // connection.authentication：非回环 admission 调 connection.admit() 的 Cordis 4.2 注入前提。
-    root.provide("connection.authentication", {});
+    // connection:authentication：非回环 admission 调 connection.admit() 的 Cordis 4.3 注入前提。
+    root.provide("connection:authentication", {});
     await fiber.await();
     expect(host.routes.map((route) => route.path)).toHaveLength(8);
     expect(root.get("wingsky.notifier", false)?.apiVersion).toBe(2);

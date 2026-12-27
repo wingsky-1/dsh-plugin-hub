@@ -26,13 +26,12 @@ dsh plugin --profile web add @wingsky-1/dsh-notifier
 <a id="部署与访问方式重要"></a><a id="user-content-部署与访问方式重要"></a>
 ## 部署与访问方式（重要）
 
-插件接口保留本机 loopback 快路径。路由以显式 `auth: "anonymous"` 挂到 WebServer（DSH 0.3
+插件接口保留本机 loopback 快路径。路由以显式 `auth: "anonymous"` 挂到 WebServer（DSH 0.4
 默认 `auth=required` 会在 handler 前直接拒绝），由插件自己的围栏承担认证：从局域网地址
-直连时，短请求每次现读官方 `dsh-client-connection` 的 admission（0.2 的
-`requestRejection` 优先，0.3 回退 `connection.admit`），由官方校验 Host/Origin/cross-site
-以及浏览器或 API 会话认证；未认证 401、非回环 403、认证服务不可用 503，认证通过后才判
-方法错 405，认证失败不会被插件自行放行。HTTP LAN 仍不属于浏览器安全上下文，系统通知会
-走降级通道，移动端 PWA 系统通知应使用原生 HTTPS。
+直连时，短请求每次现读官方 `dsh-client-connection` 的 `connection.admit` admission，
+由官方校验 Host/Origin/cross-site 以及浏览器或 API 会话认证；未认证 401、非回环 403、
+认证服务不可用 503，认证通过后才判方法错 405，认证失败不会被插件自行放行。HTTP LAN
+仍不属于浏览器安全上下文，系统通知会走降级通道，移动端 PWA 系统通知应使用原生 HTTPS。
 
 请选用下列任一形态访问（均在设置卡片与 README 中给出提示）：
 
@@ -45,11 +44,11 @@ dsh plugin --profile web add @wingsky-1/dsh-notifier
 <a id="安全与边界"></a><a id="user-content-安全与边界"></a>
 ## 安全模型
 
-- **LAN 管理面复用官方会话认证（0.2/0.3 双路径）**：loopback 保持原有快路径；所有路由显式
-  注册为 `auth: "anonymous"`（DSH 0.3 的 WebServer 缺省 `required`，不显式声明会在 handler 前
-  被宿主的 webserver/authorize 拒绝；0.3 的 connection 对 anonymous 路由仍执行
+- **LAN 管理面复用官方会话认证**：loopback 保持原有快路径；所有路由显式
+  注册为 `auth: "anonymous"`（DSH 0.4 的 WebServer 缺省 `required`，不显式声明会在 handler 前
+  被宿主的 webserver/authorize 拒绝；connection 对 anonymous 路由仍执行
   Host/Origin `isTrustedRequest` 源检查）。插件 handler 内的围栏对非回环请求每次现读
-  `ctx.connection`：0.2 优先 `requestRejection`，0.3 回退 `connection.admit`，由官方校验
+  `ctx.connection`，经官方 `connection.admit` 校验
   Host、Origin、cross-site、浏览器 cookie 或 live API peer。401（未认证）/ 403（来源或凭据
   非法）/ 503（认证服务不可用）保持原状态与对应 refusal code（`UNAUTHORIZED` /
   `FORBIDDEN_LOOPBACK` / `AUTH_UNAVAILABLE`），认证通过后才进入方法判定 405；
@@ -659,9 +658,9 @@ context filter checks」）。取舍如下（issue #290）：
 宿主注入。包以 optional peerDependencies 声明这一宿主耦合；对插件做类型检查的
 消费者需可解析这些官方包（跳过类型检查则无影响）。
 
-`engines.dsh` 兼容范围：`>=0.2.2-rc.5 <0.2.3-0 || >=0.3.0-rc.5 <0.4.0-0`。0.2 线非回环短请求走
-`requestRejection`；0.3 线路由显式 `auth: "anonymous"` 并以 `connection.admit` 判 401/403/503
-与 PeerScope 生命周期（见「安全模型」）。
+`engines.dsh` 精确锁定：`0.4.0-rc.1`（只适配单一 rc，与 catalog 锁版一致）。路由显式
+`auth: "anonymous"`，非回环短请求走官方 `connection.admit` 判 401/403/503 与 PeerScope
+生命周期（见「安全模型」）。
 
 ### 测试分层
 

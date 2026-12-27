@@ -222,7 +222,7 @@ describe("native LAN：非回环路径复用官方 connection admission", () => 
   });
 });
 
-describe("DSH 0.3 connection.admit 结果形状", () => {
+describe("DSH 0.4 connection.admit 结果形状", () => {
   it("503/401 透传，有效 peer 放行，{peer:{}} 与 {} 一律 fail-closed 403", () => {
     const cases: Array<{
       readonly label: string;
@@ -349,7 +349,7 @@ describe("异常收口：端点失败必须变成一次响应，而不是挂住�
 });
 
 describe("注册与摘除", () => {
-  it("注册的宿主路由显式 auth=anonymous（DSH 0.3 WebServer 默认 required 会在 handler 前 503）", () => {
+  it("注册的宿主路由显式 auth=anonymous（DSH 0.4 WebServer 默认 required 会在 handler 前 503）", () => {
     const { hub } = install((_req, res) => sendJson(res, 200, {}));
     expect(hub.routes[0]!.kind).toBe("exact");
     expect(hub.routes[0]!.auth).toBe("anonymous");

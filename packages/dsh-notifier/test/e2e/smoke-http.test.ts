@@ -499,7 +499,7 @@ describe("真实 SSE 面", () => {
 });
 
 /**
- * DSH 0.3 WebServer 的入口授权适配回归：route auth 显式为 anonymous 后，
+ * DSH 0.4 WebServer 的入口授权适配回归：route auth 显式为 anonymous 后，
  * WebServer 的 authorize 才按 anonymous 放行到 handler；非回环请求由插件自己的
  * connection admission 围栏判 401/403/503，认证通过后才轮到方法 405。
  * 连接从 127.0.0.2 发起（仍是本机回环网段，但不在 shared 的 loopback 白名单里）。
@@ -562,7 +562,7 @@ function registerHostThirtyAuthPolicy(): void {
       });
     }
 
-    // 有效 PeerScope 是 0.3 connection.admit 的认证通过面。
+    // 有效 PeerScope 是 0.4 connection.admit 的认证通过面。
     admitted = { peer: { ctx: { effect: () => () => {} } } };
     const wrongMethod = await send(port, "/api/dsh-notifier/health", {
       ...NON_LOOPBACK,
@@ -680,7 +680,7 @@ function registerHostThirtyAuthSseRefusal(): void {
   });
 }
 
-describe("DSH 0.3 认证围栏（真实 WebServer + connection.admit）", () => {
+describe("DSH 0.4 认证围栏（真实 WebServer + connection.admit）", () => {
   registerHostThirtyAuthPolicy();
   registerHostThirtyAuthSseLifecycle();
   registerHostThirtyAuthSseRefusal();
