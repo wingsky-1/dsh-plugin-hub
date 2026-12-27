@@ -117,7 +117,8 @@ export function sanitizeDirName(cwd: unknown): string | null {
   while (cleaned.endsWith("/") || cleaned.endsWith("\\")) cleaned = cleaned.slice(0, -1); // 尾部斜杠（两系）剥除
   const cut = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\")); // POSIX/Windows 分隔符同取，切 basename
   const base = cleaned.slice(cut + 1);
-  if (base.length === 0 || base.trim().length === 0) return null; // 根路径/空段/纯空白 → 未识别
+  // 空串/纯空白统一由 trim 后长度判定（空串 trim 长度必为 0，前者冗余， #1247）。
+  if (base.trim().length === 0) return null; // 根路径/空段/纯空白 → 未识别
   // 盘符根（如 C:\）剥尾斜杠后剩 "C:"，非目录名（Windows Path.GetFileName 语义同样为空）→ 未识别
   if (/^[A-Za-z]:$/.test(base)) return null;
   return base;
@@ -261,16 +262,31 @@ export interface TrendCell {
   toolCalls: number;
 }
 
-/** 两个 token 值求和（null 视为缺失；两者皆 null 返回 null）。 */
+/**
+ * 两个 token 值求和（null 视为缺失；两者皆 null 返回 null）。
+ *
+ * 两个 null 分支不可合并为单侧判断：`number + null` 会把 -0 归一为 +0，分支直接返回
+ * 原值才能保持 -0 符号（#1247 差分复核；边界断言见 s2-contracts.test.ts）。
+ */
 export function sumToken(a: number | null, b: number | null): number | null {
   if (a === null) return b;
   if (b === null) return a;
   return a + b;
 }
 
+/** 有限数判定（Number.isFinite 自身已拒绝非 number 值，无需重复 typeof 守卫；#1247）。 */
+function isFiniteNumber(v: unknown): v is number {
+  return Number.isFinite(v);
+}
+
+/** 整数判定（Number.isInteger 自身已拒绝非 number 值，无需重复 typeof 守卫；#1247）。 */
+function isIntegerValue(v: unknown): v is number {
+  return Number.isInteger(v);
+}
+
 /** 防御性有限整数（负数/非有限记 null——事件 payload 跨宿主边界不受信）。 */
 export function safeToken(v: unknown): number | null {
-  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+  if (!isFiniteNumber(v) || v < 0) return null;
   return Math.round(v);
 }
 
@@ -286,7 +302,7 @@ const TREND_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** token 计量字段：有限数或 null（NaN/Infinity/字符串一律拒绝；负数由采集侧 safeToken
  *  拦截，此处只做落盘行的结构性校验，不重复语义校验）。 */
 function isNumOrNull(v: unknown): boolean {
-  return v === null || (typeof v === "number" && Number.isFinite(v));
+  return v === null || isFiniteNumber(v);
 }
 /** 标识字段：字符串或 null。 */
 function isStrOrNull(v: unknown): boolean {
@@ -346,7 +362,7 @@ function checkAggBase(r: Record<string, unknown>): boolean {
  */
 function checkHourRange(r: Record<string, unknown>): r is { hour: number } {
   const { hour } = r;
-  return typeof hour === "number" && Number.isInteger(hour) && hour >= 0 && hour <= 23;
+  return isIntegerValue(hour) && hour >= 0 && hour <= 23;
 }
 
 /**
