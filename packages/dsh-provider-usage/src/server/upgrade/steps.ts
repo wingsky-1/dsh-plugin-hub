@@ -45,4 +45,6 @@ export const STEPS: readonly UpgradeStep<UpgradeDeps>[] = [
   { fromVersion: "0.2.12", targetVersion: "0.2.13", run: tickUpgradeVersion },
   // 0.2.13 → 0.2.14 为空步（0.3.0-rc.5 LAN admission 修复不改变 provider-usage 存储形态）：只推进刻度。
   { fromVersion: "0.2.13", targetVersion: "0.2.14", run: tickUpgradeVersion },
+  // 0.2.14 → 0.2.15 为空步（0.4.0-rc.1 唯一基线适配不改变 provider-usage 存储形态）：只推进刻度。
+  { fromVersion: "0.2.14", targetVersion: "0.2.15", run: tickUpgradeVersion },
 ];
