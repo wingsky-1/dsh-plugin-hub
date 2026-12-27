@@ -130,7 +130,7 @@ export interface ModelSelectionProjectionLike {
 }
 
 /**
- * 客户端 ctx.remote（dsh 0.3 Typert Remote 网关）防御式面：
+ * 客户端 ctx.remote（dsh 0.4 Typert Remote 网关）防御式面：
  * 仅声明 provider 检测实际消费的 `models.catalog`（全局目录，兜底 provider）。
  */
 export interface RemoteLike {
@@ -265,7 +265,7 @@ export const CATALOG_CACHE_TTL_MS = 30_000;
 
 /**
  * 全局目录 default.provider 读取器：返回 undefined = 不可用/失败。
- * 默认实现读 remote.models.catalog（0.3 官方目录口，RemoteResult 解包）；调用方可注入带缓存的
+ * 默认实现读 remote.models.catalog（0.4 官方目录口，经 canonical `remote:models` 服务注入，RemoteResult 解包）；调用方可注入带缓存的
  * 实现（makeCatalogCache），对齐官方 dsh-client-ui-model-selection 的 catalog 消费
  * 语义（ready 命中 + inflight 共享 + 显式失效，从不裸调）。
  */

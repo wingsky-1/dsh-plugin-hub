@@ -29,7 +29,7 @@ pnpm quality       # 质量流程本地入口：全仓检查 + 契约 + 覆盖�
 pnpm docs:check    # 文档 README/相对链接校验
 ```
 
-> Node 版本：目标 DSH `0.3.0-rc.5` 的运行前提是 **`^24.22.3 || >=26.13.1`**；本仓根/包
+> Node 版本：目标 DSH `0.4.0-rc.1` 的运行前提是 **`^24.22.3 || >=26.13.1`**；本仓根/包
 > `engines.node` 已同步该范围，本地直跑 TS 与测试仍用原生 type stripping；CI 固定 Node 24
 >（解析到满足 `^24.22.3` 的最新 24.x）。
 > 四个时刻、命令、退出码三态与质量报告的完整说明见 [docs/ci.md](ci.md)。
@@ -129,17 +129,21 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
 `@deepseek-ai/dsh-tools` 的 `ToolDefinition`/ctx.tools 增强等；仅 import type，
 `ci/checks/source-rules.mjs` 的 no-runtime-value-import 禁止运行时值导入）。原自建类型层 `types/dsh.d.ts` 已删除（issue #48）。
 
-**版本适配策略（唯一目标 runtime）**：官方类型层 catalog 当前锁定 dsh
-`（版本号见 pnpm-workspace.yaml catalog，本文件不复述以免漂移），其它 runtime 均不在支持范围。catalog 是唯一版本事实源；各 active/standalone
-包的 DSH 官方 peer **成员集合**登记在 `scripts/data/plugins-manifest.json` 的
-`dshPeerContracts`，而成员版本来自 catalog。各包 `peerDependencies` 是 DSH 读取 link
+**版本适配策略（唯一目标 runtime）**：官方类型层 catalog 当前锁定 DSH
+`0.4.0-rc.1` / Cordis `4.3.0`（以 `pnpm-workspace.yaml` 的 catalog 为唯一权威版本事实源），
+**只适配该唯一 RC，不承诺 `0.4` 线其他 rc 或正式版；其它 runtime 均不在支持范围**。各
+active/standalone 包的 DSH 官方 peer **成员集合**登记在 `scripts/data/plugins-manifest.json`
+的 `dshPeerContracts`，而成员版本来自 catalog。各包 `peerDependencies` 是 DSH 读取 link
 清单时必须看到的**精确 SemVer 投影**，升级 catalog 后运行 `pnpm catalog:sync-peers` 生成；
 生成器只更新合同成员的值，拒绝 range、成员增删、并发覆盖和非原子回滚；
 `pnpm check` / `pnpm check:all` 的包检查（build/test/typecheck/导出面/产物）验证源清单与
-构建产物一致。聚合包不得声明 DSH 官方 peer。`devDependencies` /
-`dependencies` 继续使用 `catalog:` 交给 pnpm 解析。升级 catalog 须先由维护者确定新的
-唯一目标、发布与目标 runtime 匹配的插件，再按本文的升级顺序切换 DSH；不要先把 DSH
-升到新 rc、再期待旧 exact-peer 插件继续兼容。随后跑全量门禁并核验受影响的结构
+构建产物一致。所有 active/standalone 包的 `engines.dsh` 同样精确钉死为同一目标版本
+`0.4.0-rc.1`（精确 SemVer，不是范围），不保留 `0.2`/`0.3` 兼容段，也不接受 `0.4` 线其他
+rc 或正式版：DSH 插件管理按 `engines.dsh` 判定不满足需求并阻断安装/激活。聚合包不得声明
+DSH 官方 peer。`devDependencies` / `dependencies` 继续使用 `catalog:` 交给 pnpm 解析。Node
+要求保持 `^24.22.3 || >=26.13.1`，客户端 React peer 保持 `^19.3.1`。升级 catalog 须先由
+维护者确定新的唯一目标、发布与目标 runtime 匹配的插件，再按本文的升级顺序切换 DSH；不要
+先把 DSH 升到新 rc、再期待旧 exact-peer 插件继续兼容。随后跑全量门禁并核验受影响的结构
 （如 SessionHeader.origin / Agent.session），同步根 README「版本适配」与 release notes
 锚定声明。
 
@@ -153,7 +157,7 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
 - **依赖纪律**：只 import `../../shared/*`（loopback / host-utils / paths / dsh-home，构建期
   内联）与 Node 内置模块；**任何第三方运行时依赖一律由 esbuild `--bundle` 内联**
   （如 mcp-manager 宿主用的 `fast-glob`），发布物不以运行时 npm 依赖形式发布。
-- **安全**：路由保留 loopback 快路径；DSH 0.3 `WebRoute.auth` 默认 `required`，插件自围栏路由须显式声明 `auth: "anonymous"`（0.3 connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection`：0.2 优先 `requestRejection()`，0.3 回退 `admit()`，401/403/503/未知结果/异常/伪 Peer 一律 fail-closed，身份通过后才判方法错 405。非回环 SSE 另用官方 `connection.admit` 保留 `PeerScope` 并绑定释放生命周期；`/health` 必项。RPC/端点做参数校验；密钥/凭据不入包。
+- **安全**：路由保留 loopback 快路径；目标 `0.4.0-rc.1` 的 `WebRoute.auth` 默认 `required`，插件自围栏路由须显式声明 `auth: "anonymous"`（目标 connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection` 并调用官方 `admit()`，只有返回 admitted Peer（有效 `PeerScope`）时准入，401/403/503/未知结果/异常/伪 Peer 一律 fail-closed，身份通过后才判方法错 405。非回环 SSE 另用官方 `connection.admit` 保留 `PeerScope` 并绑定释放生命周期；`/health` 必项。宿主插件 inject 使用 canonical `connection:authentication`（Cordis 4.3 以 `:` 为规范键），客户端相应服务键 `remote:models` 同口径。RPC/端点做参数校验；密钥/凭据不入包。
 - **挂载**：`cordis.patch.yml`，patch **id 用 `dsh-<name>`**；声明 `dsh.client` 时必须有
   `exports["./client"]`（包产物检查与客户端契约测试断言，缺则整包拒载）。**独立包与聚合包
   禁双装**（同 id 双装 loader 报 duplicate）；改独立包 patch 后必须
@@ -338,7 +342,7 @@ export const inject: string[] = []; // 声明 apply 用到的 ctx 服务（如 [
 | 路径                | 触发                                      | 说明                                                                                                                                                                                                                             |
 | ------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 纯净 wrapper        | 干净模块、无 bare import                  | esbuild iife + 生成契约外壳；`apply/inject` 直出                                                                                                                                                                                 |
-| wrapper + externals | 干净模块 `import * as React from "react"` | 干净模块 cjs 内联进 `factory(require)`，React 由 loader 的 `require("react")` 注入（dsh web **无全局 React**）。**类型**由仓库根 devDep `@types/react`（`~19.3`）解析（#834 起各包不再自备 `react-shim.d.ts`，那份 ambient 声明已删），运行时仍是 loader 注入，故只声明 `peerDependencies.react` (`^19.3.1`) + `optional`；DSH 0.3 只提供 React 19.3 |
+| wrapper + externals | 干净模块 `import * as React from "react"` | 干净模块 cjs 内联进 `factory(require)`，React 由 loader 的 `require("react")` 注入（dsh web **无全局 React**）。**类型**由仓库根 devDep `@types/react`（`~19.3`）解析（#834 起各包不再自备 `react-shim.d.ts`，那份 ambient 声明已删），运行时仍是 loader 注入，故只声明 `peerDependencies.react` (`^19.3.1`) + `optional`；目标 DSH `0.4.0-rc.1` 按 peer 约束声明 React `^19.3.1`（宿主实际提供版本待验证） |
 | 第三方内联          | `dsh.client.inlineBareImports: true`      | 干净模块的 bare import（dompurify/diff2html/marked/highlight…）由 esbuild **内联进 client.js**，产物仍自包含。用于纯浏览器第三方库、无宿主注入 JS 模块的场景                                                                     |
 
 > ⚠️ **互斥**：默认「bare import = 宿主注入 external（React）」；`inlineBareImports: true`

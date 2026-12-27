@@ -32,10 +32,11 @@
   与 `writeJson`：围栏执行顺序与拒绝体写法的唯一事实源；`readJsonBody` 与
   `readJsonBodyOutcome` 只解决请求体读取口径，不参与围栏判定。
 - [shared/host-utils.js](../../shared/host-utils.ts) 导出的 `routeFenceRejection`
-  与 `liveConnectionAdmission`：非回环请求实时读取官方 `ctx.connection`（0.2 优先
-  `requestRejection()`，0.3 回退 `admit()`），不缓存 connection；401/403/503 透传，
-  认证缺失、异常或伪 Peer fail-closed。0.3 下插件路由显式 `auth: "anonymous"`，
-  仍由官方 connection 做 Host/Origin 源检查。
+  与 `liveConnectionAdmission`：非回环请求实时读取官方 `ctx.connection` 并调用
+  `admit()`（目标 `0.4.0-rc.1`），不缓存 connection；401/403/503 透传，
+  认证缺失、异常或伪 Peer fail-closed。当前 `shared/host-utils.ts` 仍保留优先
+  `requestRejection()` 的历史分支，待 shared 层迁移。目标 `0.4.0-rc.1` 下插件路由显式
+  `auth: "anonymous"`，仍由官方 connection 做 Host/Origin 源检查。
 
 客户端围栏的事实源：
 
@@ -62,16 +63,16 @@
 ### 3.2 执行顺序
 
 `guardLoopbackMethod` 先走既有 loopback 快路径。非 loopback 请求交给官方
-`ctx.connection`：0.2 用 `requestRejection()`，0.3 回退 `admit()`；它先校验
-Host/Origin/cross-site 与浏览器或 API 凭据，401/403/503 原样返回；只有 admission
-返回 `undefined`（或有效 `PeerScope`）后才检查方法并回 405。connection 缺失、
+`ctx.connection`：目标 `0.4.0-rc.1` 调用 `admit()`（当前实现仍保留优先 `requestRejection()` 的历史分支）；它先校验
+Host/Origin/cross-site 与浏览器或 API 凭据，401/403/503 原样返回；只有返回
+admitted Peer（有效 `PeerScope`）后才检查方法并回 405。connection 缺失、
 读取/判定抛错、返回未知值或伪 Peer 一律 403。非 loopback SSE 等长连接走
 `connection.admit`，保留其公开 `PeerScope` 并把清理登记到 `peer.ctx.effect`；Peer
 释放或 connection 卸载时同步反注册并关闭流。拒绝必须在写 200 与注册连接之前完成。
-loopback 长连接不调用官方 Peer admission，保持既有插件生命周期。0.3 WebServer 的
-`WebRoute.auth` 默认 `required`，所有插件自围栏路由显式声明 `auth: "anonymous"`，
-避免在进入 handler 前被拒，同时仍受 0.3 connection 的 Host/Origin 检查。该顺序仅对
-套本守卫的端点成立。拒绝体经 `writeJson` 写出，统一带 `referrer-policy` 头。
+loopback 长连接不调用官方 Peer admission，保持既有插件生命周期。目标 `0.4.0-rc.1`
+WebServer 的 `WebRoute.auth` 默认 `required`，所有插件自围栏路由显式声明
+`auth: "anonymous"`，避免在进入 handler 前被拒，同时仍受其 connection 的 Host/Origin 检查。
+该顺序仅对套本守卫的端点成立。拒绝体经 `writeJson` 写出，统一带 `referrer-policy` 头。
 
 ### 3.3 刻意例外
 

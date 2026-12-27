@@ -38,7 +38,7 @@ describe("waterfall 契约（审批 / 提问）", () => {
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     root.provide("webServer", host.service);
     root.provide("settings", fakeSettings({}));
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     // 宿主的形态：内置 answerer 在本插件之前注册，并且**不调 next()**（GUI 应答后即短路）。
     await mountApprovalAnswerer(root, calls, "rejected");
     const fiber = await root.plugin(notifier);
@@ -73,7 +73,7 @@ describe("waterfall 契约（审批 / 提问）", () => {
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     root.provide("webServer", host.service);
     root.provide("settings", fakeSettings({}));
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     await mountQuestionAnswerer(root, calls, answer);
     const fiber = await root.plugin(notifier);
     mounted.live = fiber;
@@ -100,7 +100,7 @@ describe("waterfall 契约（审批 / 提问）", () => {
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     root.provide("webServer", host.service);
     root.provide("settings", fakeSettings({}));
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     await mountQuestionAnswerer(root, calls, answer);
     const fiber = await root.plugin(notifier);
     mounted.live = fiber;

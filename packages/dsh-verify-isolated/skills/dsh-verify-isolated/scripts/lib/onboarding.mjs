@@ -23,9 +23,9 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 export const SKIP_BUTTON_TEXTS = Object.freeze(["Continue", "Configure later", "继续", "稍后配置"]);
 
 /**
- * DSH 0.3 的「Get started / 添加 API Key」引导弹窗不再提供 Configure later，而是右上角
- * Close（aria-label Close / 关闭）关闭按钮；仅在该弹窗正文命中标记文案时按关闭按钮，
- * 避免误点其它对话框的关闭按钮。
+ * 「Get started / 添加 API Key」引导弹窗按目标 runtime 的官方语义（版本间会变）：
+ * 可能不提供 Configure later，而是右上角 Close（aria-label Close / 关闭）关闭按钮；
+ * 仅在该弹窗正文命中标记文案时按关闭按钮，避免误点其它对话框的关闭按钮。
  */
 export const ONBOARDING_CLOSE_LABELS = Object.freeze(["Close", "关闭"]);
 export const ONBOARDING_DIALOG_MARKERS = Object.freeze([
@@ -39,7 +39,7 @@ export const ONBOARDING_DIALOG_MARKERS = Object.freeze([
 /**
  * 客户端产物里的须知版本常量；版本一变就会重新弹窗，故按 dsh 安装现取。
  *
- * DSH 0.3 的压缩产物把常量写成反引号字符串字面量（例如 const WELCOME_NOTICE_VERSION=`...`;），
+ * DSH 0.4 的压缩产物把常量写成反引号字符串字面量（例如 const WELCOME_NOTICE_VERSION=`...`;），
  * 0.2 及未压缩产物可能是双引号/单引号；三种字面量都接受，并允许 `=` 两侧空白。
  * 前置边界锚定完整常量名，避免匹配到 `OTHER_WELCOME_NOTICE_VERSION` 这类无关字段。
  */
@@ -126,7 +126,7 @@ export function dshRootOf(dshBinPath) {
   return null;
 }
 
-/** 客户端产物包与其在 dsh 依赖链中的直接宿主（0.3：dsh → dsh-web-app → settings-models）。 */
+/** 客户端产物包与其在 dsh 依赖链中的直接宿主（0.4：dsh → dsh-web-app → settings-models）。 */
 const SETTINGS_MODELS_PACKAGE = "@deepseek-ai/dsh-client-ui-settings-models";
 const WEB_APP_PACKAGE = "@deepseek-ai/dsh-web-app";
 
@@ -144,7 +144,7 @@ function clientFileFrom(anchor) {
  * 定位客户端产物：交给 Node 的解析算法从 dsh 安装根解析依赖，多候选来源覆盖
  * npm 提升布局与 pnpm 隔离软链布局（路径拼接会在其中一种布局下指向不存在的目录）：
  *   1. 直接从 dsh 安装根解析（npm 提升：settings-models 平铺在 dsh/node_modules）；
- *   2. 0.3 依赖链中 settings-models 是 dsh-web-app 的直接依赖（pnpm 布局下只在
+ *   2. 0.4 依赖链中 settings-models 是 dsh-web-app 的直接依赖（pnpm 布局下只在
  *      dsh-web-app/node_modules 可见）：先解析 dsh-web-app manifest，再从它的
  *      require 锚点解析 settings-models。不硬编码版本目录或 node_modules 路径。
  * @param dshRoot - dsh 安装根。

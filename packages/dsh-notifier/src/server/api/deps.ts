@@ -60,7 +60,7 @@ export interface PeerLifecyclePort {
 }
 
 /** 官方 connection 围栏的拒绝面：401 未认证 / 403 来源或凭据非法 / 503 认证服务不可用。
- * 0.2 的 requestRejection 只给 401/403；0.3 的 admit 在认证服务不可用时给 503。 */
+ * 官方 admit 在认证服务不可用时给 503（DSH 0.4 拒绝面）。 */
 export type RemoteRejection = 401 | 403 | 503;
 
 /** api 域一次注入的官方 connection 能力；叶子模块不直接引共享实现。 */

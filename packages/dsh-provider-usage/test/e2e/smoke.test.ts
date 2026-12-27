@@ -466,7 +466,7 @@ describe("注册十六路由", () => {
     await apply(ctx, { ...ISOLATED_CONFIG });
     registeredPaths = routes.map((r) => r.path).sort();
     allRouteKindsValid = routes.every((r) => r.kind === "exact" || r.kind === "prefix");
-    // 0.3 WebServer 默认 auth: required；本包路由必须显式 anonymous 并保留插件自有围栏
+    // 0.4 WebServer 默认 auth: required；本包路由必须显式 anonymous 并保留插件自有围栏
     allRoutesAnonymous = routes.every((r) => r.auth === "anonymous");
   });
 
@@ -497,7 +497,7 @@ describe("注册十六路由", () => {
     expect(allRouteKindsValid).toBeTruthy();
   });
 
-  it("全部路由显式声明 auth: anonymous（0.3 WebServer 默认 required 会先拦截）", () => {
+  it("全部路由显式声明 auth: anonymous（0.4 WebServer 默认 required 会先拦截）", () => {
     expect(allRoutesAnonymous).toBeTruthy();
   });
 });
@@ -1741,7 +1741,7 @@ describe("客户端契约", () => {
     expect(clientContractObs.injectIncludesSessions).toBeTruthy();
   });
 
-  it.each(["webServer", "llm", "connection.authentication"])(
+  it.each(["webServer", "llm", "connection:authentication"])(
     "inject 保留既有声明 %s",
     (required) => {
       expect(inject.includes(required)).toBeTruthy();
@@ -1752,9 +1752,9 @@ describe("客户端契约", () => {
     expect(clientContractObs.hostCode as string).toMatch(/var inject = \[[^\]]*"sessions"[^\]]*\]/);
   });
 
-  it("lib 产物 inject 声明含 connection.authentication", () => {
+  it("lib 产物 inject 声明含 canonical connection:authentication", () => {
     expect(clientContractObs.hostCode as string).toMatch(
-      /var inject = \[[^\]]*"connection\.authentication"[^\]]*\]/,
+      /var inject = \[[^\]]*"connection:authentication"[^\]]*\]/,
     );
   });
 
@@ -1813,8 +1813,8 @@ describe("客户端契约", () => {
     expect((clientContractObs.injectLine as string).includes('"remote"')).toBeTruthy();
   });
 
-  it("inject 数组必须声明 remote.models（0.3 目录兜底，remote.models.catalog）", () => {
-    expect((clientContractObs.injectLine as string).includes('"remote.models"')).toBeTruthy();
+  it("inject 数组必须声明 canonical remote:models（0.4 目录兜底，ctx.remote.models.catalog）", () => {
+    expect((clientContractObs.injectLine as string).includes('"remote:models"')).toBeTruthy();
   });
 
   it("inject 数组必须声明 slots（否则 ctx.slots 访问抛 without inject，#383）", () => {

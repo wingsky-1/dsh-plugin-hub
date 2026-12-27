@@ -26,7 +26,7 @@ import { handleUiConfig } from "./ui-config.ts";
 import { handleEvents } from "./events.ts";
 
 /**
- * 官方 connection admission 类型面统一复用 shared/host-utils 的 0.3 口径
+ * 官方 connection admission 类型面统一复用 shared/host-utils 的 0.4 口径
  * （短请求与长连接拒绝面均含 401 / 403 / 503；长连接成功面带 PeerScope）。
  * 这里保留同名出口供本域类型面与测试引用，不再自建 401|403 镜像。
  */

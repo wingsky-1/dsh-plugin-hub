@@ -22,7 +22,7 @@ import {
  * 也不把身份拆到 `plugin` 字段。snapshot 的 form/sections 由官方
  * ContextFormed 约束。
  */
-declare module "@deepseek-ai/dsh-llm" {
+declare module "@deepseek-ai/dsh-llm/types" {
   interface MessageSourceMap {
     "plugin:@wingsky-1/dsh-mcp-manager": {
       kind: "plugin:@wingsky-1/dsh-mcp-manager";

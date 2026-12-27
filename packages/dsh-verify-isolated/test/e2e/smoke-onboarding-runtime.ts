@@ -39,7 +39,9 @@ type PresetState = {
   validCase: PresetCase;
   backtickCase: PresetCase;
   legacyRejectedCase: PresetCase;
-  tooNewVersionCase: PresetCase;
+  previousTargetCase: PresetCase;
+  otherRcVersionCase: PresetCase;
+  futureVersionCase: PresetCase;
   oldVersionCase: PresetCase;
   versionReadFailureCase: PresetCase;
   noDshCase: PresetCase;
@@ -186,7 +188,7 @@ function executePresetRuns(state: PresetState) {
     "valid-",
     'const WELCOME_NOTICE_SETTINGS_NAMESPACE = "ui-settings-general";\nconst WELCOME_NOTICE_VERSION = "2099-01-01.1";',
   );
-  // 0.3 压缩产物的真实形态：常量以反引号字符串字面量出现、无等号两侧空白。
+  // 0.4 压缩产物的真实形态：常量以反引号字符串字面量出现、无等号两侧空白。
   const backtick = makeDshInstall(
     state.tmp,
     "backtick-",
@@ -195,7 +197,9 @@ function executePresetRuns(state: PresetState) {
   const clientSource =
     'const WELCOME_NOTICE_SETTINGS_NAMESPACE = "ui-settings-general";\nconst WELCOME_NOTICE_VERSION = "2099-01-01.1";';
   const legacyRejected = makeDshInstall(state.tmp, "rejected-legacy-", clientSource, "0.2.0-rc.2");
-  const tooNewVersion = makeDshInstall(state.tmp, "too-new-version-", clientSource, "0.3.1-rc.1");
+  const previousTarget = makeDshInstall(state.tmp, "previous-target-", clientSource, "0.3.0-rc.5");
+  const otherRcVersion = makeDshInstall(state.tmp, "other-rc-version-", clientSource, "0.4.0-rc.2");
+  const futureVersion = makeDshInstall(state.tmp, "future-version-", clientSource, "0.4.1");
   const oldVersion = makeDshInstall(state.tmp, "old-version-", clientSource, "0.1.5-rc.1");
   const versionReadFailure = makeDshInstall(
     state.tmp,
@@ -210,7 +214,9 @@ function executePresetRuns(state: PresetState) {
   state.validCase = runCase(state, pathEntryFor(valid.entry));
   state.backtickCase = runCase(state, pathEntryFor(backtick.entry));
   state.legacyRejectedCase = runCase(state, pathEntryFor(legacyRejected.entry));
-  state.tooNewVersionCase = runCase(state, pathEntryFor(tooNewVersion.entry));
+  state.previousTargetCase = runCase(state, pathEntryFor(previousTarget.entry));
+  state.otherRcVersionCase = runCase(state, pathEntryFor(otherRcVersion.entry));
+  state.futureVersionCase = runCase(state, pathEntryFor(futureVersion.entry));
   state.oldVersionCase = runCase(state, pathEntryFor(oldVersion.entry));
   state.versionReadFailureCase = runCase(state, pathEntryFor(versionReadFailure.entry));
   state.noDshCase = runCase(state, null);
@@ -223,7 +229,7 @@ export function presetWelcomeNoticeContract() {
     beforeAll(() => {
       state.tmp = mkdtempSync(join(tmpdir(), "dsh-verify-preset-e2e-"));
       executePresetRuns(state);
-    }, 60_000);
+    }, 120_000);
 
     afterAll(() => {
       for (const result of [
@@ -231,7 +237,9 @@ export function presetWelcomeNoticeContract() {
         state.validCase,
         state.backtickCase,
         state.legacyRejectedCase,
-        state.tooNewVersionCase,
+        state.previousTargetCase,
+        state.otherRcVersionCase,
+        state.futureVersionCase,
         state.oldVersionCase,
         state.versionReadFailureCase,
         state.noDshCase,
@@ -259,10 +267,22 @@ export function presetWelcomeNoticeContract() {
       expect(state.legacyRejectedCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
     });
 
-    it("越界版本 0.3.1-rc.1 被拒绝，不退化为 semver range", () => {
-      expect(state.tooNewVersionCase.status).toBe(2);
-      expect(state.tooNewVersionCase.report).toContain("实际版本: 0.3.1-rc.1");
-      expect(state.tooNewVersionCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
+    it("上一目标版本 0.3.0-rc.5 被拒绝（只锚定 0.4.0-rc.1）", () => {
+      expect(state.previousTargetCase.status).toBe(2);
+      expect(state.previousTargetCase.report).toContain("实际版本: 0.3.0-rc.5");
+      expect(state.previousTargetCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
+    });
+
+    it("其它 0.4 RC 版本 0.4.0-rc.2 被拒绝，不退化为 semver range", () => {
+      expect(state.otherRcVersionCase.status).toBe(2);
+      expect(state.otherRcVersionCase.report).toContain("实际版本: 0.4.0-rc.2");
+      expect(state.otherRcVersionCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
+    });
+
+    it("其它 0.4 版本 0.4.1 被拒绝（精确单版锚定）", () => {
+      expect(state.futureVersionCase.status).toBe(2);
+      expect(state.futureVersionCase.report).toContain("实际版本: 0.4.1");
+      expect(state.futureVersionCase.report).toContain(`期望版本: ${TARGET_DSH_VERSION}`);
     });
 
     it("--version 读取失败被拒绝，不降级为 unknown 后继续", () => {
@@ -275,7 +295,9 @@ export function presetWelcomeNoticeContract() {
     it.each([
       ["0.1.5 旧版本", () => state.oldVersionCase],
       ["0.2.0 旧版本", () => state.legacyRejectedCase],
-      ["过新版本", () => state.tooNewVersionCase],
+      ["0.3.0-rc.5 上一目标版本", () => state.previousTargetCase],
+      ["0.4.0-rc.2 其它 0.4 版本", () => state.otherRcVersionCase],
+      ["0.4.1 其它 0.4 版本", () => state.futureVersionCase],
       ["版本读取失败", () => state.versionReadFailureCase],
       ["PATH 无 dsh", () => state.noDshCase],
     ])("%s 不产出 settings 或 preset 目标证据", (_label, getResult) => {
@@ -319,7 +341,7 @@ export function presetWelcomeNoticeContract() {
       expect(state.validCase.report).not.toContain("ui-onboarding");
     });
 
-    it("0.3 反引号真实产物仍预置 settings（与双引号旧 fixture 同等判定）", () => {
+    it("0.4 反引号真实产物仍预置 settings（与双引号旧 fixture 同等判定）", () => {
       expect(state.backtickCase.status).toBe(0);
       expect(state.backtickCase.report).toContain(TARGET_DSH_VERSION);
       expect(state.backtickCase.verdict.onboarding).toMatchObject({
@@ -332,11 +354,6 @@ export function presetWelcomeNoticeContract() {
         "ui-settings-general:\n  welcomeNoticeVersion: 2099-01-01.1\n",
       );
       expect(state.backtickCase.settingsWrites).toHaveLength(1);
-    });
-
-    it("单版锚定：0.2.0-rc.2 已不再被接受", () => {
-      expect(state.legacyRejectedCase.status).toBe(2);
-      expect(state.legacyRejectedCase.report).toContain("实际版本: 0.2.0-rc.2");
     });
   });
 }

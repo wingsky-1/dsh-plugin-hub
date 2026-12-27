@@ -309,7 +309,7 @@ describe("路径表：对客户端的完整承诺", () => {
     expect([...new Set(hub.routes.map((route) => route.kind))]).toEqual(["exact"]);
   });
 
-  it("8 条路由全部显式 auth=anonymous（0.3 WebServer 默认 required 会在插件围栏之前 503）", () => {
+  it("8 条路由全部显式 auth=anonymous（0.4 WebServer 默认 required 会在插件围栏之前 503）", () => {
     const { hub } = assemble();
     expect(hub.routes.map((route) => route.auth)).toEqual(PATHS.map(() => "anonymous"));
   });

@@ -289,8 +289,8 @@ function restrictionHost(
 /** 宿主 `restrict` 的未知名字错误原文案：批量层命中时驱动逐名回退。 */
 function unknownName(names: readonly string[]): Error {
   return new Error(
-    `tools.restrict() names unknown global tool ${JSON.stringify(names[0])}; ` +
-      "known global tools: mcp__x__one",
+    `tools.restrict() names unknown inherited tool ${JSON.stringify(names[0])}; ` +
+      "known inherited tools: mcp__x__one",
   );
 }
 

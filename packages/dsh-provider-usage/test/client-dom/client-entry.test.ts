@@ -586,7 +586,7 @@ afterEach(() => {
 
 describe("客户端入口装配面：inject 契约", () => {
   it("inject 声明 apply 消费的五个宿主服务且顺序固定", () => {
-    expect(inject).toEqual(["locale", "sessions", "remote", "remote.models", "slots"]);
+    expect(inject).toEqual(["locale", "sessions", "remote", "remote:models", "slots"]);
   });
 });
 

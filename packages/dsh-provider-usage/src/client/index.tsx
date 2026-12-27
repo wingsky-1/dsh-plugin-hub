@@ -836,7 +836,7 @@ export function apply(ctx: ProviderUsageClientCtx): void {
     if (document.body === null) return;
 
     // 客户端插件服务须经 inject 数组声明（"sessions"/"remote"/
-    // "remote.models"/"slots"）且经 ctx 直接属性访问——官方 dsh-client-ui-chat /
+    // "remote:models"/"slots"，canonical `:` 服务键）且经 ctx 直接属性访问——官方 dsh-client-ui-chat /
     // model-selection 同款 ctx.sessions / ctx.remote。此前 inject 仅 locale 且误用
     // 宿主风格 ctx.get 取服务，sessions/remote 未注入导致检测恒空（胶囊不跟随会话）。
     // sessions 直接取官方 ISessions（ctx 面已按官方类型标注，无需强转）；
@@ -896,7 +896,8 @@ export function apply(ctx: ProviderUsageClientCtx): void {
 
 // ---- 客户端契约：apply/inject 由 build-client 经 factory 装配（干净模块）----
 // inject 声明 apply 消费的 ctx 服务（加载顺序 + 服务可用性）——
-// 此前只声明 locale，sessions/remote/remote.models/slots 未注入导致检测恒空、
-// 设置面板注册抛「cannot get property ... without inject」。0.3 远端模型目录迁到
-// remote.models（与官方 dsh-client-ui-model-selection 同源的命名空间注入面）。
-export const inject: string[] = ["locale", "sessions", "remote", "remote.models", "slots"];
+// 此前只声明 locale，sessions/remote/remote:models/slots 未注入导致检测恒空、
+// 设置面板注册抛「cannot get property ... without inject」。0.4 远端模型目录经
+// canonical `remote:models` 服务注入（与官方 dsh-client-ui-model-selection 同源的命名空间），
+// 读取仍走关联属性 `ctx.remote.models.catalog()`（Cordis 4.3 关联属性访问不变）。
+export const inject: string[] = ["locale", "sessions", "remote", "remote:models", "slots"];

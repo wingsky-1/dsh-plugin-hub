@@ -310,9 +310,9 @@ export async function mount(options: {
 }): Promise<Mounted> {
   const root = new Context();
   root.provide("settings", fakeSettings(options.settings, options.locale));
-  // 插件 inject 声明 connection.authentication（非回环 admission 的 Cordis 4.2 前提）；
+  // 插件 inject 声明 connection:authentication（非回环 admission 的 Cordis 4.3 前提）；
   // 默认提供空桩，仅验证 inject 门与路由围栏的用例按需覆盖/省略 connection 本体。
-  const services = { "connection.authentication": {}, ...(options.services ?? {}) };
+  const services = { "connection:authentication": {}, ...(options.services ?? {}) };
   for (const [name, value] of Object.entries(services)) root.provide(name, value);
   const warns = captureWarnings(root);
   const host = fakeWebServer(() => ({

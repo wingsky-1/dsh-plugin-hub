@@ -52,7 +52,7 @@
 
 ### 2.1 唯一宿主组合根与八个功能域
 
-`src/index.ts#apply` 以 bindHost 收窄 ctx，经 assemble 按依赖顺序接线。inject 是 webServer/settings/connection.authentication；settings 虽不再保存新配置，仍是启动迁移的必需依赖；connection.authentication 是 Cordis 4.2 下非回环 admission 调用 `connection.admit()` 的注入前提。
+`src/index.ts#apply` 以 bindHost 收窄 ctx，经 assemble 按依赖顺序接线。inject 是 webServer/settings/connection:authentication（canonical `:` 键）；settings 虽不再保存新配置，仍是启动迁移的必需依赖；该注入是 Cordis 4.3 下非回环 admission 调用 `connection.admit()` 的前提（0.4.0-rc.1 隔离宿主已实测非回环 401/200/405）。
 
 | 域 | 装配与职责 | 实际能力依赖 |
 | --- | --- | --- |
@@ -185,12 +185,12 @@ build 为 clean-lib→tsc→scripts/build/bundle-host.ts；esbuild 内联第三�
 仓库 `shared/host-utils.js#isLoopbackRequest` 实际检查回环 socket peer、回环 Host、默认拒绝 cross-site，存在 Origin 时 authority 须匹配 Host；不是只看 IP，也不是 HTTPS 即放行。
 
 **退役的 LAN proxy 行为不再是当前入口。** 目标安全模型保留 loopback 快路径；路由显式
-`auth: "anonymous"` 保留插件自有围栏（0.3 WebServer 默认 `required`，0.3 connection 仍对
-anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection`：0.2 优先
-`requestRejection()`，0.3 回退 `admit()`；只有返回 `undefined`/有效 `PeerScope` 才可进入
-notifier API，401/403/503、未知结果、异常或伪 Peer fail-closed。非回环 `/events` 经
-`connection.admit` 保留 PeerScope 并绑定释放生命周期。TLS 只提供传输安全，不替代官方认证、
-Host/Origin 或方法检查。该接缝仍须对 notifier 隔离实测；历史代理细节见
+`auth: "anonymous"` 保留插件自有围栏（目标 `0.4.0-rc.1` 的 WebServer 默认 `required`，其
+connection 仍对 anonymous 做 Host/Origin 源检查）。非回环短请求实时读取 `ctx.connection`
+并调用官方 `admit()`；只有返回 admitted Peer（有效 `PeerScope`）才可进入 notifier API，
+401/403/503、未知结果、异常或伪 Peer fail-closed。非回环 `/events` 经
+`connection.admit` 保留 `PeerScope` 并绑定释放生命周期。TLS 只提供传输安全，不替代官方认证、
+Host/Origin 或方法检查。目标态 `admit()` 调用待 shared 层迁移（`shared/host-utils.ts` 仍保留优先 `requestRejection()` 的历史分支）；该接缝对目标 `0.4.0-rc.1` 已做隔离实测（loopback 200/401/405/403 与 SSE 200，非回环 LAN IP 未认证 401、带 cookie 200、错误方法 405；503 由 smoke 单测覆盖）；历史代理细节见
 [LAN proxy 架构归档](dsh-lan-proxy.md)，用户迁移见
 [退役迁移](../migrations/dsh-lan-proxy.md)。
 

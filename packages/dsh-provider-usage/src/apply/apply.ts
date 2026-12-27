@@ -572,7 +572,10 @@ export async function apply(ctx: Context, rawConfig: Record<string, unknown> = {
     ctx.on(
       "internal/service",
       (name) => {
-        if (name === "wingsky.notifier") ensureReportKind();
+        // Cordis 4.3 的 Reflect.notify 会经 normalizeServiceName 把服务名
+        // 的 "." 规范化为 ":" 后再发 internal/service 事件；逻辑服务名仍为
+        // wingsky.notifier（ctx.get / registerKind 不变）。
+        if (name === "wingsky:notifier") ensureReportKind();
       },
       { global: true },
     ),

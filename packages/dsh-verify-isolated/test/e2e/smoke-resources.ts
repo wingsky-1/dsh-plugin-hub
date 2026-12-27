@@ -94,7 +94,7 @@ export function bundledSkillPatchContract() {
       expect(patch.includes("@wingsky-1/dsh-verify-isolated/package.json")).toBeTruthy();
     });
 
-    it("bundledSkillDir 表达式锚定 Loader baseUrl（0.3 同款 createRequire 形态）", () => {
+    it("bundledSkillDir 表达式锚定 Loader baseUrl（0.4 同款 createRequire 形态）", () => {
       expect(patch.includes("createRequire(baseUrl)")).toBeTruthy();
     });
 
@@ -177,11 +177,11 @@ export function skillDisclosureContract() {
       expect(skillRaw.includes("--dsh")).toBeFalsy();
     });
 
-    it("SKILL.md 含目标 DSH 0.3 的 Node 运行前提", () => {
+    it("SKILL.md 含目标 DSH 0.4 的 Node 运行前提", () => {
       expect(skillRaw.includes("^24.22.3 || >=26.13.1")).toBeTruthy();
     });
 
-    it("SKILL.md 说明 0.3 客户端产物的反引号常量兼容", () => {
+    it("SKILL.md 说明 0.4 客户端产物的反引号常量兼容", () => {
       expect(skillRaw.includes("反引号")).toBeTruthy();
     });
 

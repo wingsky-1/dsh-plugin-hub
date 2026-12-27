@@ -512,7 +512,7 @@ describe("native LAN SSE：绑定官方 admitted Peer 生命周期", () => {
     expect(calls).toBe(0);
   });
 
-  it("0.3 connection.admit 形状：401/403/503 拒绝不开流，有效 peer 开流，坏 peer fail-closed 403", () => {
+  it("0.4 connection.admit 形状：401/403/503 拒绝不开流，有效 peer 开流，坏 peer fail-closed 403", () => {
     const cases: Array<[unknown, number]> = [
       [{ rejection: 401 }, 401],
       [{ rejection: 403 }, 403],

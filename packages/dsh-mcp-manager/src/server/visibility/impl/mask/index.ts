@@ -39,7 +39,7 @@ function idOf(name: string): string {
 
 /**
  * 宿主 `restrict` 的“未知名字”类错误判定：挂载与收集之间的 TOCTOU 缝里，名在收集时在册、
- * 挂载时已销是常态，只跳过、不阻断整单。判定耦合宿主报错文案（`names unknown global tool`），
+ * 挂载时已销是常态，只跳过、不阻断整单。判定耦合宿主报错文案（`names unknown inherited tool`），
  * 由单测用宿主原文案锁定；其余错误（作用域拆除、保留名、四原子误入等）一律重抛。
  */
 function isUnknownNameError(error: unknown): boolean {

@@ -346,7 +346,7 @@ describe("宿主 settings 服务：装配期同步割接存量配置", () => {
     const root = new Context();
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     root.provide("webServer", host.service);
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     const fiber = await root.plugin(notifier);
     mounted.live = fiber;
     await settleMicrotasks();
@@ -369,7 +369,7 @@ describe("宿主 settings 服务：装配期同步割接存量配置", () => {
     const root = new Context();
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     root.provide("webServer", host.service);
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     const fiber = await root.plugin(notifier);
 
     // ① 名字对不上：另一个恰好也带 describe 的服务不满足 inject，装配一步都不走。
@@ -445,7 +445,7 @@ describe("释放", () => {
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }));
     const webServer = root.provide("webServer", host.service);
     root.provide("settings", fakeSettings({}));
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     const fiber = await root.plugin(notifier);
     mounted.live = fiber;
     expect(host.routes).toHaveLength(ROUTE_PATHS.length);
@@ -466,7 +466,7 @@ describe("释放", () => {
     const host = fakeWebServer(() => ({ configDays: 0, serviceAlive: false }), { failAt: 3 });
     root.provide("webServer", host.service);
     root.provide("settings", fakeSettings({}));
-    root.provide("connection.authentication", {});
+    root.provide("connection:authentication", {});
     const fiber = await root.plugin(notifier);
     mounted.live = fiber;
 
