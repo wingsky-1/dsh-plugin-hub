@@ -116,10 +116,12 @@ function hasStoredModelImage(content: ToolExecutionResult["content"]): boolean {
 
 /**
  * 模型可见面与本步 admission 属于外层复合工具；`mcp__*` 是本插件隐藏并控制的私有依赖。
- * 0.3 的 PTC root 下 `ctx.tools.get/getAll` 只返回 `run_code`，不能用来解析 `mcp__*`；
- * 因此外层 admission 用父执行的 `definition`（`exec.definition`）加 `ToolStep.declares`
- * 证明，内层精确目标从本包注册账本/夹具查表取活定义，并核对 identity 稳定。同一 source
- * 只接受本次路由已经验证过的精确登记名，不接受通配符、任意 `mcp__*` 或任意全局回退。
+ * PTC root 下 `ctx.tools.get/getAll` 只返回 `run_code`，不能用来解析 `mcp__*`；
+ * 外层 admission 以活体父执行 token（forwarding）与父 `definition` 身份为基础：非 PTC 直呼时
+ * `ws_mcp_call` 同时是本步根声明项，还须 `ToolStep.declares` 证明；0.4 PTC 下 `ws_mcp_call` 是
+ * `run_code` 内的程序绑定（不在根 `toolStep.declarations` 中），其本步准入由宿主已准入并正在
+ * 执行的父执行 token 证明。内层精确目标从本包注册账本/夹具查表取活定义，并核对 identity 稳定。
+ * 同一 source 只接受本次路由已经验证过的精确登记名，不接受通配符、任意 `mcp__*` 或全局回退。
  */
 function exactNestedToolSource(
   ctx: Context,
@@ -134,7 +136,13 @@ function exactNestedToolSource(
     if (!isParentActive()) return false;
     if (parentDefinition === undefined) return false;
     if (toolStep !== undefined) {
-      if (toolStep.agent !== scope || !toolStep.declares(parentDefinition)) return false;
+      if (toolStep.agent !== scope) return false;
+      // 仅根声明形态用 toolStep.declares 核对撤回；PTC 程序绑定不在根声明表内。
+      // declarations 缺席（最小夹具）按根声明口径处理，保持原 declares 判据。
+      const isRootDeclaration =
+        toolStep.declarations === undefined ||
+        toolStep.declarations.some((entry) => entry.name === parentDefinition.name);
+      if (isRootDeclaration && !toolStep.declares(parentDefinition)) return false;
     }
     const live = lookupRegisteredDefinition(ctx, parentDefinition.name);
     return live === undefined || live === parentDefinition;
