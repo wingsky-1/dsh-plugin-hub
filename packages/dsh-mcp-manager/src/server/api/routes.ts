@@ -127,14 +127,6 @@ export function uiConfigChangedFrame(): string {
   return sseData({ type: SSE_FRAMES.uiConfigChanged } satisfies SseFramePayload);
 }
 
-/**
- * SSE 心跳间隔：30s data ping（对齐 dsh-notifier HEARTBEAT_MS 形态，#268）。
- * 必须用 data 而非注释帧——注释帧既不触发客户端 onmessage 也不触发 onerror，
- * 半开连接（移动端切后台系统冻结 JS 并静默掐断 TCP）时客户端零事件无法自愈；
- * data 帧喂客户端 60s watchdog 使其能检测失活并关旧建新。
- * #515 起心跳由共享 hub（shared/sse-hub.js）统一管理，本常量保留兼容导出。
- */
-export const SSE_HEARTBEAT_MS = 30_000;
 /** 心跳 ping 帧（内容固定，模块级缓存避免逐次序列化；#515 起 hub 内置同帧）。 */
 export const SSE_PING_FRAME = sseData({ type: SSE_FRAMES.ping } satisfies SseFramePayload);
 

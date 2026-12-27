@@ -126,11 +126,6 @@ export function formatDurationForLocale(ms: number, locale: NotificationLocale):
   return parts.join(" ");
 }
 
-/** 毫秒 → 中文可读耗时；保留旧导出给现有调用方。 */
-export function formatDuration(ms: number): string {
-  return formatDurationForLocale(ms, "zh");
-}
-
 /** 工具 ID 原样展示；保留旧导出签名供现有消费方使用。 */
 export function prettyToolName(name?: string): string {
   return name ?? "?";
@@ -213,6 +208,3 @@ export function getNotifyKinds(locale: NotificationLocale): Record<TranslatedKin
     },
   };
 }
-
-/** 旧导出：中文默认字典。 */
-export const NOTIFY_KINDS = getNotifyKinds("zh");

@@ -239,6 +239,17 @@ describe("shared/sse-hub：broadcast 与判死收口", () => {
 });
 
 describe("shared/sse-hub：心跳 tick", () => {
+  it("缺省心跳间隔 30s（与 dsh-notifier 对齐）", () => {
+    const res = new FakeSseResponse();
+    const hub = createSseHub({});
+    hub.register(cast(res));
+    vi.advanceTimersByTime(29_999);
+    expect(res.writes).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(res.writes).toEqual([PING]);
+    hub.dispose();
+  });
+
   it("每周期写 data ping，activity=false 不刷 lastWriteAt", () => {
     const res = new FakeSseResponse();
     const hub = createSseHub({ heartbeatMs: 1_000 });

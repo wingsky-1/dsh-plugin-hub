@@ -993,8 +993,8 @@ export type { ServerConfig } from "./server/config/interface.ts";
 // （/api/dsh-mcp/servers 的 summary 字段），这个 TS 形状只是响应体的内部别名。
 
 // 路由
-// SSE_HEARTBEAT_MS 按 (c) 退出——它是 30s 心跳的实现档位；帧的 wire 形状由 SSE_PING_FRAME
-// 与 broadcastFrame（(d1)/(d4)）承担。
+// SSE_HEARTBEAT_MS 已按 (c) 退出并删除——它是 30s 心跳的实现档位，现由共享 hub
+// （shared/sse-hub.js 缺省）承担；帧的 wire 形状由 SSE_PING_FRAME 与 broadcastFrame（(d1)/(d4)）承担。
 export {
   ROUTES,
   makeRoutes,

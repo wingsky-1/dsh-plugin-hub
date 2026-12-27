@@ -160,7 +160,7 @@ export function apply(ctx: McpClientContext): void {
     // 半开连接防护（#268，移植 dsh-notifier 0.1.8 方案）：移动端切后台系统
     // 冻结 JS 并静默掐断 TCP，两端均收不到 FIN/RST，onerror/close 都不触发。
     // 三路防线：
-    //   - 服务端 30s data ping 心跳（routes.ts SSE_HEARTBEAT_MS）供失活信号；
+    //   - 服务端 30s data ping 心跳（shared/sse-hub.js 缺省）供失活信号；
     //   - 60s watchdog：超时无帧判定半开，关旧建新；
     //   - visibilitychange 回前台：强制关旧 EventSource 重建。
     let es: EventSource | undefined = undefined;

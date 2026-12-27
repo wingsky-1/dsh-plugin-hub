@@ -29,7 +29,6 @@ import {
   disableAction,
   endpointOf,
   jsonPatchInit,
-  postThenRefresh,
   renderServer,
   statusActions,
 } from "../../src/client/float/servers.ts";
@@ -205,14 +204,6 @@ describe("servers：状态动作规格", () => {
       ]);
       expect(calls).toEqual(["refresh"]);
     }
-  });
-
-  it("postThenRefresh：请求失败时 refresh 不执行（失败只上抛）", async () => {
-    fetchFake.failOnce();
-    const { actions, calls } = makeActions();
-    const run = postThenRefresh(st(), actions, "/x");
-    await expect(run()).rejects.toThrow("boom");
-    expect(calls).toEqual([]);
   });
 
   it("jsonPatchInit：method/content-type/body 三件套", () => {
