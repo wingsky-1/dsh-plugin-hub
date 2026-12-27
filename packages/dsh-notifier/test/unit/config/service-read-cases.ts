@@ -7,7 +7,7 @@ import { MASK, type ServiceApi } from "./service-test-support.ts";
 
 export type ServiceReadContext = ServiceApi & {
   readonly assemble: () => void;
-  readonly configFile: string;
+  readonly configFile: () => string;
   readonly onDisk: () => Record<string, RawSettingValue>;
   readonly writeConfigFile: (text: string) => void;
 };

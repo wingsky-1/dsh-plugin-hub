@@ -513,7 +513,6 @@ describe("#723 目录 source 快照识别", () => {
 
 describe("#723 catalogHistory 快照识别", () => {
   const entries = [{ name: "s", text: "d" }];
-  const digest = digestCatalogEntries(entries);
   const body = [
     "<system-reminder>",
     "<available_mcp_servers>",
@@ -535,7 +534,7 @@ describe("#723 catalogHistory 快照识别", () => {
 
   it("新形态可见 → digest 与条目口径一致", () => {
     expect(catalogHistory(agentOf([1], newSource))).toEqual({
-      visibleDigest: digest,
+      visibleDigest: digestCatalogEntries(entries),
       published: true,
     });
   });

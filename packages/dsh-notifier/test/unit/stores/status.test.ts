@@ -34,7 +34,7 @@ import type { ChannelStatusEntry } from "../../../src/server/stores/impl/status/
 import { makeLogger, pollUntil, tempDshHome } from "../../helpers.ts";
 
 const home = tempDshHome();
-const statusFile = notifierFile(STATUS_FILE_NAME);
+let statusFile = "";
 const { installStores, releaseStores, recordStatus, readStatus } =
   await import("../../../src/server/stores/interface.ts");
 const { statusStore } = await import("../../../src/server/stores/impl/status/index.ts");
@@ -62,6 +62,7 @@ function onDisk(): Record<string, ChannelStatusEntry> | undefined {
 }
 
 beforeEach(() => {
+  statusFile = notifierFile(STATUS_FILE_NAME);
   // recursive：失败面用例会把目标位置占成目录，非递归的 rm 在它上面会直接抛。
   rmSync(statusFile, { recursive: true, force: true });
 });

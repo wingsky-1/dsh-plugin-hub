@@ -208,6 +208,42 @@ shared**；X1 保证**已准入的模块随每个消费包完整发布**（机�
   在同一文件 `quality.coverage`。新增/删除测试文件时同步该包 `package.json` 的 `--min`；
   不再有旧的拓扑/段配置同步步骤。
 
+### 测试夹具生命周期：静态求值面不得执行被测生产函数（#1243）
+
+**规则**：被覆盖率/变异测量的模块（上表「进覆盖/变异测量面」为是的层与 `shared/test/**`，
+以及这些测试直接 import 的 `test/helpers.ts` / `test/client-helpers.ts`），其测试与 helper
+的 **module scope、`describe` / `suite` 注册回调体（收集期）与 `beforeAll`** 不得执行被测
+生产函数（`packages/<pkg>/{src,lib}/**`、`shared/**` 非 `test/`、workspace `@wingsky-1/dsh-*`
+导出的函数 / 对象方法 / 构造器）。需要夹具时放进 `beforeEach`（每个用例重建）或测试内部
+惰性构造；共享 fixture 里只放纯数据 / 常数，不要在模块顶层或 `beforeAll` 调生产工厂。
+
+**为什么**：`@stryker-mutator/vitest-runner` 只在全局 `beforeEach` 记录 `currentTestId`
+（`stryker-setup.js`）。module scope、`describe` 收集期与 `beforeAll` 执行的生产代码落在
+`currentTestId` 之外，会被记成 **static coverage**：对应变异体成为 static mutant，
+`ignoreStatic: false` 时必须重跑整个相关测试集。后果是分片墙钟被放大，且 60s
+per-mutant timeout 会把「挂住」翻成「击杀」而虚增分数；#1242/#1250/#1253/#1255 的
+provider-usage 夹具迁移即按此口径收口（分片 static 395→34、970→17，墙钟显著下降）。
+反例形态：`const x = prodFn()` / `beforeAll(() => prodFn())` / `describe("...", () => { const x = prodFn() })`。
+
+**成本与写法**：`beforeEach` 增加单测试初始化次数，但普通纯函数 / 内存夹具成本很低（provider
+全套 73 files / 3798 tests 含 e2e 约 12.85s，仍可接受）；重 I/O 或昂贵的共享夹具优先做
+「模块顶层只声明常量，`beforeEach` 只重置必要状态 / 测试内惰性构造」，不要把昂贵装配全量
+塞进每个 `beforeEach`。helper 若只服务单条 lane 就近写在 lane 测试旁，不扩大共享面。
+
+**防回归**：`pnpm lint` 的本地 ESLint 规则 `dshTestFixture/no-production-call-in-static-scope`
+（实现见 `tools/lint/rules/test-fixture-lifecycle.js`，覆盖层由 `ci/test-layers.mjs` 的
+`COVERAGE_PROJECTS` 派生，层定义缺失 fail-closed）对上述静态求值面里的生产函数调用直接判
+`error`（预算 0，无豁免通道）；`e2e` / `bundle` 层不进覆盖与变异测量，不在其覆盖面。发现
+报错时把调用移入 `beforeEach` 或测试体，不要靠 disable 注释绕过。规则自测见
+`tools/lint/test/test-fixture-lifecycle.test.mjs`。
+
+**已知边界（不引入 ignoreStatic）**：生产源码模块顶层的常量 / 正则 / 函数声明在 import 期
+求值，会天然产生一批固有 static mutant——当前全仓 active static 约 677（top：provider-shared
+109 / notifier-channels 67 / client 58），属既有测量口径的已知边界，不改判分口径。#1236 的
+`ignoreStatic` 实验已拒绝：878 个 mutant 被移出测量、scorer 拒绝 `Ignored`、本地分数骤降。
+若未来 Stryker/Vitest 升级改变 `currentTestId` 记录时机或 hook 顺序，上述规则与边界需重新
+复核。
+
 ### 落盘路径必须感知 DSH_HOME（#510）
 
 凡插件自行落盘或读取持久化文件（配置、历史、状态、缓存等），路径 base 一律
@@ -428,7 +464,9 @@ CI 由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 的 plan / packag
 - **lint 与复杂度**：`pnpm lint` = `node tools/lint/bin/lint.mjs`。阈值只读
   [ci/policy.json](../ci/policy.json) 的 `quality.global`：`complexity.cyclomatic`、
   `complexity.cognitive` 与 `lintWarnings` 警告预算（当前 0），工具链隔离在 `tools/lint/`
-  （自带 TS AST 依赖，与仓根 tsgo 7 共存）。旧的 shape 规则（`max-lines` /
+  （自带 TS AST 依赖，与仓根 tsgo 7 共存）。另含本地规则
+  `dshTestFixture/no-production-call-in-static-scope`（#1243 静态夹具护栏，细节见
+  「测试分层与质量测量单元」）。旧的 shape 规则（`max-lines` /
   `max-lines-per-function` / `max-depth`）、ESLint 存量抑制文件与 CRAP 门禁已退役；
   违规应修代码，不能靠调低预算或加豁免绕过（policy 改动受 `policy-monotonic` 与 `approved`
   约束）。

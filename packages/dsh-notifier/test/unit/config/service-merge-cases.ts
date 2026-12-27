@@ -25,7 +25,7 @@ const LEVELS_UNDER_LIMIT = BARK_LEVELS_LIMIT - 4;
 
 export type ServiceMergeContext = ServiceApi & {
   readonly assemble: () => void;
-  readonly configFile: string;
+  readonly configFile: () => string;
   readonly onDisk: () => Record<string, RawSettingValue>;
   readonly writeConfigFile: (text: string) => void;
 };
@@ -128,7 +128,7 @@ function registerExistingLimitCases(context: ServiceMergeContext): void {
   it("判据 #4：存量 template 恰超上界 → 本次改成更长的另一个值 → 400 且不落盘", async () => {
     writeConfigFile(diskOf({ ...HOOK, template: "x".repeat(TEMPLATE_OVER_LIMIT) }));
     assemble();
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
 
     const submitted = submitOf((channel) => ({
       ...channel,
@@ -141,7 +141,7 @@ function registerExistingLimitCases(context: ServiceMergeContext): void {
     expect(error.hint).toContain("template");
     // 话术里的上界取自共享 schema：改上界不必改这条断言，而话术忘了跟上共享值会被这条打红。
     expect(error.hint).toContain(String(WEBHOOK_TEMPLATE_MAX_CHARS));
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
   });
 
   // 判据 #5：存量 levels 恰超上界若干项，只改**另一条**频道的名字，不得连坐。
@@ -216,7 +216,7 @@ function registerRequiredAndUnknownFieldCases(context: ServiceMergeContext): voi
   it("判据 #7：必填键传 null 或空串一律 400，话术点名该键且说的是「不能删除」", async () => {
     writeConfigFile(diskOf({ ...HOOK, auth: "bearer", token: "REAL" }, BARK));
     assemble();
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
 
     // 身份键（id / type）与投递必需键（webhook 的 url、以及取值域类的 auth）同样不可删：
     // 删了它条目就不是同一条了；删 `auth` 造出的那条频道还会被输入闸门以「auth 非法」拒收，
@@ -245,21 +245,21 @@ function registerRequiredAndUnknownFieldCases(context: ServiceMergeContext): voi
       const error = invalidOf(await writeConfig({ channels: submitted }));
       expect(error.hint, key).toContain(key + " 是必填键，不能删除");
     }
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
   });
 
   // 判据 #8 的后一半（顶层那一半见上面「写面：合并与凭据」块）。
   it("判据 #8：频道条目内的陌生键 400，存量条目上已有的陌生键不连坐", async () => {
     writeConfigFile(diskOf({ ...HOOK, myCustom: "kept" }));
     assemble();
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
 
     const submitted = submitOf((channel) => ({ ...channel, myCustom: "submitted" }));
     const error = invalidOf(await writeConfig({ channels: submitted }));
     expect(error.key).toBe("channels");
     expect(error.hint).toContain("myCustom");
     expect(error.hint).toContain("不是已知键");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
 
     // 前提事实：只改 name 时那条陌生键不在提交面里，落盘后原样还在（#1016 缺陷 B 的正解）。
 

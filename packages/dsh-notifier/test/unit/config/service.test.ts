@@ -35,7 +35,7 @@ import {
 } from "./service-write-cases.ts";
 
 const home = tempDshHome();
-const configFile = notifierFile(CONFIG_FILE_NAME);
+let configFilePath = "";
 const { installConfig, releaseConfig, readConfig, readSettingsView, writeConfig } =
   await import("../../../src/server/config/interface.ts");
 
@@ -48,19 +48,19 @@ function assemble() {
 
 /** 手写配置文件：模拟用户或别的工具改过磁盘上那一份（目录可能还不存在）。 */
 function writeConfigFile(text: string): void {
-  mkdirSync(dirname(configFile), { recursive: true });
-  writeFileSync(configFile, text);
+  mkdirSync(dirname(configFilePath), { recursive: true });
+  writeFileSync(configFilePath, text);
 }
 
 /** 磁盘上的 JSON（写面必须落成可重新解析的完整文件）。 */
 function onDisk(): Record<string, RawSettingValue> {
-  return JSON.parse(readFileSync(configFile, "utf8"));
+  return JSON.parse(readFileSync(configFilePath, "utf8"));
 }
 
 /** 装配一次并取该文件的修订号；先释放再写文件，避免把上一个快照带进来。 */
 function revisionOfFile(text: string): number {
   releaseConfig();
-  rmSync(configFile, { force: true });
+  rmSync(configFilePath, { force: true });
   writeConfigFile(text);
   assemble();
   return readSettingsView().revision;
@@ -68,7 +68,8 @@ function revisionOfFile(text: string): number {
 
 beforeEach(() => {
   // 冷启动：配置文件不存在与内容为空对读面是同一件事，这里统一成前者。
-  rmSync(configFile, { recursive: true, force: true });
+  configFilePath = notifierFile(CONFIG_FILE_NAME);
+  rmSync(configFilePath, { recursive: true, force: true });
 });
 
 afterEach(() => {
@@ -81,7 +82,7 @@ afterAll(() => {
 
 const context = {
   assemble,
-  configFile,
+  configFile: (): string => configFilePath,
   installConfig,
   onDisk,
   readConfig,

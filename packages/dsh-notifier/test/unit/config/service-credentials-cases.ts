@@ -20,7 +20,7 @@ import {
 
 export type ServiceCredentialContext = ServiceApi & {
   readonly assemble: () => void;
-  readonly configFile: string;
+  readonly configFile: () => string;
   readonly onDisk: () => Record<string, RawSettingValue>;
   readonly revisionOfFile: (text: string) => number;
   readonly writeConfigFile: (text: string) => void;
@@ -92,32 +92,32 @@ export function registerWriteBaseline(context: ServiceCredentialContext): void {
     expect(channelsOf(view.user).some((c) => c.id === "bark:half")).toBe(true);
 
     // 原样提交（凭据是掩码，其余逐字照抄视图）。
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
     const result = await writeConfig({ channels: channelsOf(view.user) });
 
     // 结论：仍然按今天的判据 400（本 PR 不加也不减任何判据）。
     // 后续的边界 PR 才是把这一条放行的那一方——它会查 scope 而不是查值。
     expect(invalidOf(result).key).toBe("channels");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
   });
 
   // 回归护栏：本次改动触碰的字段仍走现有判据。机制在这里必须**没有**任何话语权。
   it("本次改动触碰的非法字段仍被现有判据拒（机制不放行任何东西）", async () => {
     assemble();
     expect((await writeConfig({ channels: [...BUILTINS, BARK] })).ok).toBe(true);
-    const before = readFileSync(configFile, "utf8");
+    const before = readFileSync(configFile(), "utf8");
 
     // level 非法：当前就会 400，本次改动与否都该 400。
     const result = await writeConfig({
       channels: [...BUILTINS, { ...BARK, level: "urgent" }],
     });
     expect(invalidOf(result).hint).toContain("level");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
 
     // 顶层的非法值同理：机制只管频道字段，但结论必须一个字都没变。
     const topLevel = await writeConfig({ historyMaxAgeDays: -1 });
     expect(invalidOf(topLevel).key).toBe("historyMaxAgeDays");
-    expect(readFileSync(configFile, "utf8")).toBe(before);
+    expect(readFileSync(configFile(), "utf8")).toBe(before);
   });
 
   // 合法保存照常成功：机制不是「多一个拒绝口」。这条守住「不得引入任何新的拒绝行为」。

@@ -34,8 +34,8 @@ import { translateWithZh } from "../client-helpers.ts";
 // 任何语句之前求值——顺序反了，落盘就写进真实 DSH home。impl 单例走 await import，且必须
 // 在 tempDshHome() 之后。
 const home = tempDshHome();
-const historyFile = notifierFile(HISTORY_FILE_NAME);
-const statusFile = notifierFile(STATUS_FILE_NAME);
+let historyFile = "";
+let statusFile = "";
 const storeApi = await import("../../src/server/stores/interface.ts");
 const pipelineApi = await import("../../src/server/pipeline/interface.ts");
 // probe 构造要的 dry-run 出站与 config 纯函数（动态导入与上同纪）。
@@ -82,6 +82,8 @@ function assemble(
 }
 
 beforeEach(() => {
+  historyFile = notifierFile(HISTORY_FILE_NAME);
+  statusFile = notifierFile(STATUS_FILE_NAME);
   rmSync(historyFile, { force: true });
   rmSync(statusFile, { recursive: true, force: true });
 });

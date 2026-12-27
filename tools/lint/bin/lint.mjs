@@ -44,7 +44,9 @@ const DEFAULT_PATTERNS = [
   `shared/**/*.${SOURCE_EXT}`,
   `scripts/**/*.${SOURCE_EXT}`,
   "tools/lint/eslint.config.js",
-  `tools/lint/bin/*.${SOURCE_EXT}`,
+  "tools/lint/bin/*.mjs",
+  "tools/lint/rules/*.js",
+  "tools/lint/test/*.mjs",
   `vitest.config.${SOURCE_EXT}`,
 ];
 

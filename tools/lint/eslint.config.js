@@ -23,6 +23,8 @@ import { fileURLToPath } from "node:url";
 import tseslint from "typescript-eslint";
 import sonarjs from "eslint-plugin-sonarjs";
 import prettierConfig from "eslint-config-prettier/flat";
+import { COVERAGE_PROJECTS, PACKAGE_LAYERS, ROOT_LAYERS } from "../../ci/test-layers.mjs";
+import testFixtureLifecycle from "./rules/test-fixture-lifecycle.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -52,6 +54,36 @@ const cognitive = positiveInteger("complexity.cognitive", "quality.global.comple
 // 手写源码面：逐扩展名显式列出，花括号写法匹配不到 .d.mts 一类的多段后缀。
 const TS_SOURCES = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"];
 const JS_SOURCES = ["**/*.js", "**/*.mjs", "**/*.cjs"];
+
+/**
+ * 覆盖率/变异测量层（#1243）：唯一事实源是 `ci/test-layers.mjs` 的 COVERAGE_PROJECTS；
+ * 层目录从层 glob 的前缀派生，缺失定义直接抛错（fail-closed，不允许静默漏扫）。
+ * 另含各包 test 根下的共享 helper（支撑模块，被测量层测试直接 import）。
+ *
+ * e2e / bundle 层不进覆盖率与变异（见 docs/DEVELOPMENT.md 测试分层表），故不在此面。
+ */
+const TEST_FIXTURE_PLUGIN = "dshTestFixture";
+const TEST_FIXTURE_RULE = `${TEST_FIXTURE_PLUGIN}/no-production-call-in-static-scope`;
+const MEASURED_TEST_FILE_EXTS = "{ts,tsx,mts,cts,js,mjs,cjs}";
+
+function measuredTestFilePatterns() {
+  const patterns = [];
+  for (const name of COVERAGE_PROJECTS) {
+    const packageGlob = PACKAGE_LAYERS[name];
+    const rootGlob = packageGlob === undefined ? ROOT_LAYERS[name] : undefined;
+    const glob = packageGlob ?? rootGlob;
+    if (typeof glob !== "string") {
+      throw new Error(
+        `测量层 ${String(name)} 在 ci/test-layers.mjs 中缺少层 glob —— 静态夹具规则覆盖面不可确定，fail-closed`,
+      );
+    }
+    const dir = glob.split("/**/")[0];
+    patterns.push(`${packageGlob ? "packages/*/" : ""}${dir}/**/*.${MEASURED_TEST_FILE_EXTS}`);
+  }
+  patterns.push(`packages/*/test/helpers.${MEASURED_TEST_FILE_EXTS}`);
+  patterns.push(`packages/*/test/client-helpers.${MEASURED_TEST_FILE_EXTS}`);
+  return patterns;
+}
 
 // 构建产物、依赖与本地草稿不参与 lint；声明文件没有实现体，复杂度门禁对其无意义。
 //
@@ -223,6 +255,16 @@ export default [
     // 属误报而非债——它拦的是 ESM 文件里的 require，不是「这个文件本该用 import」。
     files: ["**/*.cjs"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
+  {
+    // #1243：测量层测试/helper 的静态求值面（module scope / describe 注册体 / beforeAll）
+    // 不得调用被测生产函数。static coverage 会把对应变异体记成 static mutant，
+    // ignoreStatic: false 下要重跑整个相关测试集（墙钟放大 + 60s timeout 分数翻转）。
+    // 规则本身是 fail-closed 的纯 AST 检查（不依赖 Stryker 运行期），详见
+    // tools/lint/rules/test-fixture-lifecycle.js 与 docs/DEVELOPMENT.md。
+    files: measuredTestFilePatterns(),
+    plugins: { [TEST_FIXTURE_PLUGIN]: testFixtureLifecycle },
+    rules: { [TEST_FIXTURE_RULE]: "error" },
   },
   prettierConfig,
 ];
