@@ -1261,7 +1261,8 @@ describe("B2/B3 目录面图例与 tooltip 标注（未识别桶 + dirMode 展�
     const tip1 = tipBodyOf(view);
     if (tip1 === null) throw new Error("missing tooltip for bucket 1");
     expect(Array.from(tip1.children, (node) => node.textContent)).toEqual([
-      `trendPeakDay:day=${dayKey(-1).slice(5)}`,
+      // 目录面最新桶有 ongoing 标记，峰值日与进行中注记同处首行。
+      `trendPeakDay:day=${dayKey(-1).slice(5)}trendPartialOngoing`,
       "trendDirUnidentified 50",
       "trendTipSum50",
     ]);

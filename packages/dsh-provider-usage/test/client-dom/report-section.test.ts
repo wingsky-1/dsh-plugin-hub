@@ -1832,7 +1832,10 @@ describe("配置加载/保存响应形状与失败诊断补充", () => {
     expect(Array.from(provider.options, (o) => o.value)).toEqual([""]);
     expect(view.container.textContent).toContain("reportDirectoriesEmpty");
     expect(view.queryByRole("button", { name: "reportPromptReset" })).toBeNull();
-    expect(calls.filter((c) => c.url.includes("/report-models"))).toHaveLength(0);
+    // 配置响应缺 providers 时仍按 config.provider 拉模型候选（降级为空候选，不阻断配置区渲染）。
+    expect(calls.filter((c) => c.url.includes("/report-models")).map((c) => c.url)).toEqual([
+      "/api/dsh-provider-usage/report-models?provider=vendor-a",
+    ]);
   });
 
   it("模型列表响应 ok:false：按失败降级手填且不显示模型回退提示", async () => {
