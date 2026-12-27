@@ -115,9 +115,10 @@ export const name = "provider-usage";
 // 「cannot get property "sessions" without inject」；该异常会被 resolveCwd 的 catch 吞掉，
 // 于是每个会话恒归未识别桶、目录维度全链路失效（历史与当期数据双失）。缺声明是静默
 // 降级（无告警、无失败），故补源码契约断言锁定（trend.test.ts「inject 契约」节）。
-// `connection.authentication`：非回环路由围栏调用官方 connection.admit()，Cordis 4.2
-// 要求调用方注入该子服务，否则 admit 内部子服务访问抛错，已认证 LAN 请求误判 403。
-export const inject: string[] = ["webServer", "llm", "sessions", "connection.authentication"];
+// `connection:authentication`：非回环路由围栏调用官方 connection.admit()，调用方须注入该
+// 子服务，否则 admit 内部子服务访问抛错，已认证 LAN 请求误判 403。Cordis 4.3 canonical
+// 服务键用 `:` 分隔（旧点号形态仅为过渡兼容，本包按 0.4.0-rc.1 只写 canonical 形态）。
+export const inject: string[] = ["webServer", "llm", "sessions", "connection:authentication"];
 
 export type { FloatBreakpoint, ViewportPoint, RectLike } from "../shared/interface.ts";
 

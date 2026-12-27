@@ -50,8 +50,8 @@ dsh plugin --profile web add @wingsky-1/dsh-provider-usage
 ## Install
 
 Prerequisite: DeepSeek Harness installed and `dsh web` runnable (if `dsh` is not globally
-installed, see below). This package targets DSH **0.3 only** (`0.3.0-rc.5` baseline, alpha
-is not promised) and requires Node **^24.22.3 or >=26.13.1**.
+installed, see below). This package targets DSH **0.4.0-rc.1** only (exact baseline; other
+rcs or stable releases are not promised) and requires Node **^24.22.3 or >=26.13.1**.
 
 ### Add
 
@@ -105,9 +105,9 @@ countdown badge, see below) work out of the box.
 > model/provider switches have no host push signal, so every fetch re-validates the
 > provider first — follow within at most one polling cycle (#71).
 > When the whole projection chain is missing, the fallback reads the global catalog
-> `default.provider`; on 0.3 this goes through the official `remote.models.catalog()`
-> (`inject` declares `remote.models`; the client keeps a TTL cache plus shared in-flight
-> reads and treats failures or absence as unavailable).
+> `default.provider`; on 0.4 this goes through the official `ctx.remote.models.catalog()`
+> (`inject` declares the canonical `remote:models` service; the client keeps a TTL cache
+> plus shared in-flight reads and treats failures or absence as unavailable).
 
 ## Configuration
 
@@ -250,7 +250,7 @@ together) — so no algebraic cancellation is applied; intervals are classified 
 
 ## Routes (loopback fast path + official LAN authentication)
 
-On 0.3 the WebServer requires route authentication by default (`auth: required`); every
+On 0.4 the WebServer requires route authentication by default (`auth: required`); every
 `WebRoute` registered by this package explicitly declares `auth: "anonymous"` and keeps
 its own loopback fast path and official connection admission fence inside the handlers
 (`guardLoopbackMethod` / `admitLongLivedRequest`) — the host pre-auth is not relied on,
@@ -458,7 +458,7 @@ are an optional overlay only.
   diagnosable errors
 - **History**: daily-sharded JSONL (`0600` permissions) with automatic age/size pruning;
   raw data is serialization-checked before persistence
-- Every route explicitly declares `auth: "anonymous"` on the 0.3 WebServer and keeps the
+- Every route explicitly declares `auth: "anonymous"` on the 0.4 WebServer and keeps the
   plugin-owned fence for the loopback fast path. Non-loopback requests must pass the
   official `dsh-client-connection` browser/API session checks for Host, Origin,
   cross-site and credentials; failures stay 401/403, and when the authentication

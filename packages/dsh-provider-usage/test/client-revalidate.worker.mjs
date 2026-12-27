@@ -326,7 +326,7 @@ function makeFakeServices(initialProvider) {
   return {
     state,
     sessions,
-    // 0.3：ctx.remote 网关（兜底 remote.models.catalog；剧本主路径走投影，无需兜底命中）
+    // 0.4：ctx.remote 网关（canonical remote:models 服务；兜底 ctx.remote.models.catalog，剧本主路径走投影，无需兜底命中）
     remote: {
       models: {
         catalog: async () => ({
@@ -348,7 +348,7 @@ function makeCtx(svc) {
   // ctx.locale / ctx.slots），fake 对齐真实 fiber ctx 语义（不再模拟 get）。
   const ctx = {
     sessions: svc.sessions,
-    remote: svc.remote, // 0.3：ctx.remote 网关（兜底 remote.models.catalog）
+    remote: svc.remote, // 0.4：ctx.remote 网关（canonical remote:models 服务；兜底 ctx.remote.models.catalog）
     slots: undefined, // slots 缺席 → settings section try/catch 跳过
     locale: {
       register: () => {},
