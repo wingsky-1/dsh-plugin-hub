@@ -10,6 +10,8 @@ import { judgeContained, judgePad as pad } from "../../helpers.ts";
 import { sanitizeHtml } from "../../../src/shared/interface.ts";
 
 const PROTOCOL_CASES: ReadonlyArray<readonly [string, string, string]> = [
+  ["具名实体后跟非字母高位字符 { 不吞入实体名", "javascript&colon{", "{"],
+  ["具名实体后跟下划线不吞入实体名", "javascript&colon_", "_"],
   ["具名冒号（无分号）保留其后字符", "javascript&colon x", " x"],
   ["具名冒号（有分号）剥除协议", "javascript&colon;x", "x"],
   ["具名冒号大小写不敏感", "javascript&Colon;x", "x"],
@@ -87,6 +89,11 @@ const TAG_CASES: ReadonlyArray<readonly [string, string, string]> = [
   ],
   ["合法无分号具名实体文本零损伤", "a&lt b&amp c", "a&lt b&amp c"],
   ["合法无分号具名实体行尾文本零损伤", "x&lt y&amp z", "x&lt y&amp z"],
+  [
+    "未加引号事件属性值内 excl 实体（!）不截断整段剥除",
+    "<img src=x o&#110;click=x&excl;y>",
+    "<img src=x>",
+  ],
 ];
 
 const TAG_BOUNDARY_CASES: ReadonlyArray<readonly [string, string, string]> = [
