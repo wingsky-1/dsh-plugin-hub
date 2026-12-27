@@ -74,7 +74,7 @@ rc 升级流程引用：升级 dsh rc 时按本清单逐条核对上游变更（
 | dsh-mcp-manager | agent/created | packages/dsh-mcp-manager/src/server/shared/compose.ts（能力面转发） |
 | dsh-mcp-manager | agent/disposed | packages/dsh-mcp-manager/src/server/shared/compose.ts（能力面转发） |
 | dsh-mcp-manager | tools/change | packages/dsh-mcp-manager/src/server/shared/compose.ts（能力面转发） |
-| dsh-provider-usage | session/event | packages/dsh-provider-usage/src/apply/apply.ts（唯一目标 runtime `0.3.0-rc.5` 的结算事实源） |
+| dsh-provider-usage | session/event | packages/dsh-provider-usage/src/apply/apply.ts（唯一目标 runtime `0.4.0-rc.1` 的结算事实源） |
 | dsh-provider-usage | session/flush | packages/dsh-provider-usage/src/apply/apply.ts |
 | dsh-provider-usage | session/disposed | packages/dsh-provider-usage/src/apply/apply.ts |
 | dsh-provider-usage | internal/service | packages/dsh-provider-usage/src/apply/apply.ts |
@@ -87,16 +87,17 @@ rc 升级流程引用：升级 dsh rc 时按本清单逐条核对上游变更（
 形态均为“服务存在性”（fail-loud 审计覆盖面）。本表值取自各包 `export const inject` 字面量（运行面基线）；
 peer 列为各包 `package.json` 的 `@deepseek-ai/*` peer（类型面）。差集为口径差异，非缺口：
 peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier 的 agent / session / session-title / settings / user-approval / user-questions），
-运行面只登记 `apply` 实际取用的 `ctx` 服务。
+运行面只登记 `apply` 实际取用的 `ctx` 服务。目标 Cordis `4.3.0` 的 canonical 服务键以 `:` 分隔
+（`connection:authentication` / `remote:models`）；本表按源迁移后的 canonical 字面量登记。
 
 | 包 | 端 | inject 值 | peer（@deepseek-ai/*） | 出处 |
 | --- | --- | --- | --- | --- |
-| dsh-mcp-manager | 宿主 | tools， webServer， systemPrompt， connection.authentication | cordis， dsh-host-webserver， dsh-agent， dsh-tools， dsh-system-prompt， dsh-client-ui-slots， dsh-llm， dsh-api-session-controller， dsh-client-ui-session， dsh-client-store， dsh-client-locale， dsh-client-ui-renderer， dsh-client-ui-settings， dsh-client-ui-plugin-manager | | packages/dsh-mcp-manager/src/index.ts |
-| dsh-mcp-manager | 客户端 | sessions， slots， configForms， locale | （同上） | | packages/dsh-mcp-manager/src/client/index.ts |
-| dsh-notifier | 宿主 | webServer， settings（经 `SETTINGS_SERVICE` 常量）， connection.authentication | cordis， dsh-agent， dsh-host-webserver， dsh-session， dsh-session-title， dsh-settings， dsh-user-approval， dsh-user-questions， dsh-client-ui-slots， dsh-client-locale， dsh-client-ui-renderer | | packages/dsh-notifier/src/index.ts:44 |
-| dsh-notifier | 客户端 | slots， locale | （同上） | | packages/dsh-notifier/src/client/index.tsx:1849 |
-| dsh-provider-usage | 宿主 | webServer， llm， sessions， connection.authentication（`src/apply/index.ts:119`） | cordis， dsh-host-webserver， dsh-llm， dsh-session， dsh-client-ui-slots， dsh-api-session-controller， dsh-client-ui-session | | packages/dsh-provider-usage/src/apply/index.ts:115 |
-| dsh-provider-usage | 客户端 | locale， sessions， remote， remote.models， slots | （同上） | | packages/dsh-provider-usage/src/client/index.tsx:828 |
+| dsh-mcp-manager | 宿主 | tools， webServer， systemPrompt， connection:authentication | cordis， dsh-host-webserver， dsh-agent， dsh-tools， dsh-system-prompt， dsh-client-ui-slots， dsh-llm， dsh-api-session-controller， dsh-client-ui-session， dsh-client-store， dsh-client-locale， dsh-client-ui-renderer， dsh-client-ui-settings， dsh-client-ui-plugin-manager | | packages/dsh-mcp-manager/src/index.ts（`export const inject`） |
+| dsh-mcp-manager | 客户端 | sessions， slots， configForms， locale | （同上） | | packages/dsh-mcp-manager/src/client/index.ts（`export const inject`） |
+| dsh-notifier | 宿主 | webServer， settings（经 `SETTINGS_SERVICE` 常量）， connection:authentication | cordis， dsh-agent， dsh-host-webserver， dsh-session， dsh-session-title， dsh-settings， dsh-user-approval， dsh-user-questions， dsh-client-ui-slots， dsh-client-locale， dsh-client-ui-renderer | | packages/dsh-notifier/src/index.ts（`export const inject`） |
+| dsh-notifier | 客户端 | slots， locale | （同上） | | packages/dsh-notifier/src/client/index.tsx（`export const inject`） |
+| dsh-provider-usage | 宿主 | webServer， llm， sessions， connection:authentication | cordis， dsh-host-webserver， dsh-llm， dsh-session， dsh-client-ui-slots， dsh-api-session-controller， dsh-client-ui-session | | packages/dsh-provider-usage/src/apply/index.ts（`export const inject`） |
+| dsh-provider-usage | 客户端 | locale， sessions， remote， remote:models， slots | （同上） | | packages/dsh-provider-usage/src/client/index.tsx（`export const inject`） |
 | dsh-verify-isolated | 宿主 | （无服务访问） | dsh-skill-filesystem | | packages/dsh-verify-isolated/src 下无 `export const inject` |
 | dsh-verify-isolated | 客户端 | （无客户端面） | （同上） | | （同上） |
 | dsh-plugins-all | 宿主 | （不适用，聚合包） | （无 peer） | | 无 `src/` |
@@ -120,15 +121,16 @@ peer 含 cordis 框架底座与仅经 `ctx.on` 事件消费的包（如 notifier
 <a id="hc-t5"></a>
 ## 表 5 路由与方法白名单
 
-形态为路由（本仓暴露面）、官方身份准入与方法白名单。DSH 0.3 `WebRoute.auth` 默认 `required`；
-插件路由显式声明 `auth: "anonymous"` 保留插件自有围栏（0.3 connection 对 anonymous 路由仍做
-Host/Origin 源检查）。三个宿主插件的 `export const inject` 均声明 `connection.authentication`
-（Cordis 4.2 调用官方 `connection.admit()` 时其内部子服务访问要求调用方已注入该服务，缺它会让
-已认证 LAN 请求误判 403）。loopback 走快路径；非回环短请求实时读取 `ctx.connection`：0.2 优先
-`requestRejection()`，0.3 回退 `admit()`，401/403/503/未知结果/异常/伪 Peer fail-closed，认证通过后才判
-方法错 405。非回环 SSE 另经 `ctx.connection.admit` 保留 admitted PeerScope，并绑定释放
-生命周期；释放后不得继续广播或写入。
-路由出来自派生输出 `result.routes.paths`（35 条）；方法白名单为各路由处理函数处的字面量（mcp-manager 以 `src/shared/routes.ts` 的 `ROUTE_FENCE` 为准）。
+形态为路由（本仓暴露面）、官方身份准入与方法白名单。目标 `0.4.0-rc.1` 的 `WebRoute.auth`
+默认 `required`；插件路由显式声明 `auth: "anonymous"` 保留插件自有围栏（目标 connection 对
+anonymous 路由仍做 Host/Origin 源检查）。三个宿主插件的 `export const inject` 均声明
+canonical `connection:authentication`（Cordis 4.3 以 `:` 为规范键；调用官方
+`connection.admit()` 时其内部子服务访问要求调用方已注入该服务，缺它会让已认证 LAN 请求
+误判 403）。loopback 走快路径；非回环短请求实时读取 `ctx.connection` 并调用官方 `admit()`，
+仅当返回 admitted Peer（有效 `PeerScope`）时准入，401/403/503/未知结果/异常/伪 Peer
+fail-closed，认证通过后才判方法错 405。非回环 SSE 另经 `ctx.connection.admit` 保留 admitted
+`PeerScope`，并绑定释放生命周期；释放后不得继续广播或写入。
+路由来自派生输出 `result.routes.paths`（35 条）；方法白名单为各路由处理函数处的字面量（mcp-manager 以 `src/shared/routes.ts` 的 `ROUTE_FENCE` 为准）。
 
 | 路由 | 包 | 方法白名单 | 出处 |
 | --- | --- | --- | --- |
@@ -181,9 +183,9 @@ provider-usage 经 `ctx.webServer.register`（`src/apply/apply.ts`）；notifier
 | 常量 / 锚 | 值 | 形态 | 出处与断言 |
 | --- | --- | --- | --- |
 | MCP_SECTION_ORDER | 160 | 常量 | `packages/dsh-mcp-manager/src/index.ts:562`；语义“紧随部署 persona 之后、计划策略之前（0 小于 160 小于 500）”，`sectionCall=true`（843 行经 `ctx.systemPrompt` 调用），`orderRangeOk=true`；区间由 smoke 锁定 |
-| SESSION 结算口径 | 唯一目标 runtime `0.3.0-rc.5` 的事实源为 `ctx.on("session/event")`；`assistant/chunk` 未登记，`assistant/message`（内嵌 stream）+ `assistant/attempt` 为结算信号 | 版本锚 | 派生自目标 catalog 与当前 collector；`SESSION_FORMAT_VERSION` 无代码符号锚（仅存档文档提及 0→3），`collectorMentionsChunkRemoval=false` |
-| 当前会话判据 | `retainedBy.mainView > 0`（rc.2 起会话列表快照**无** `current` 字段） | 常量（#1028） | 官方自用判据：写入方是 `dsh-client-ui-workspace` 的 `retain(target,{source:"mainView"})`，读取方遍布 `dsh-client-ui-session` / `ui-workspace` / `ui-layout` 等官方包；本仓经 `packages/dsh-mcp-manager/src/client/core/current-session.ts` 单一接缝消费，并以官方类型锚定：`SessionSummary.retainedBy.mainView` 走类型化访问（上游改名即 TS2339 判红，见该文件的副作用式类型导入）。**非承诺公开 API**：`mainView` 由 `dsh-client-ui-session` 声明合并注入 `SessionReferenceSourceMap`，退路＝跟随官方演进，必要时向上游提 issue 索取「当前会话」面 |
-| catalog 锁版 | `dsh-*` 23 个均为 `0.3.0-rc.5`，`@deepseek-ai/cordis` 独立为 `4.2.1` | 版本锚 | [pnpm-workspace.yaml](../pnpm-workspace.yaml) 字面量派生（派生输出 `result.catalog`，24 项）；唯一目标 runtime 之外的版本不在支持范围 |
+| SESSION 结算口径 | 唯一目标 runtime `0.4.0-rc.1` 的事实源为 `ctx.on("session/event")`；`assistant/chunk` 未登记，`assistant/message`（内嵌 stream）+ `assistant/attempt` 为结算信号 | 版本锚 | 派生自目标 catalog 与当前 collector；`SESSION_FORMAT_VERSION` 无代码符号锚（仅存档文档提及 0→3），`collectorMentionsChunkRemoval=false` |
+| 当前会话判据 | `retainedBy.mainView > 0`（0.3.0-rc.2 起会话列表快照**无** `current` 字段） | 常量（#1028） | 官方自用判据：写入方是 `dsh-client-ui-workspace` 的 `retain(target,{source:"mainView"})`，读取方遍布 `dsh-client-ui-session` / `ui-workspace` / `ui-layout` 等官方包；本仓经 `packages/dsh-mcp-manager/src/client/core/current-session.ts` 单一接缝消费，并以官方类型锚定：`SessionSummary.retainedBy.mainView` 走类型化访问（上游改名即 TS2339 判红，见该文件的副作用式类型导入）。**非承诺公开 API**：`mainView` 由 `dsh-client-ui-session` 声明合并注入 `SessionReferenceSourceMap`，退路＝跟随官方演进，必要时向上游提 issue 索取「当前会话」面 |
+| catalog 锁版 | `dsh-*` 23 个均为 `0.4.0-rc.1`，`@deepseek-ai/cordis` 独立为 `4.3.0` | 版本锚 | [pnpm-workspace.yaml](../pnpm-workspace.yaml) 字面量派生（派生输出 `result.catalog`，24 项）；只适配唯一目标 `0.4.0-rc.1`，不承诺 `0.4` 线其他 rc 或正式版 |
 | 官方地址复刻 | （无现存复刻：全包 `dsh-resource://` / `fileAddressFor` 0 命中，已随 dsh-web-file-preview 退役消除） | 常量 | 全仓 grep 观察值 |
 | DOM 锚（11 条） | `details.dm-float-tools`；`[data-conversation-scroll]`；`[data-pane="conversation"]`；`.pI_x6G_centerCol`；`[data-shell-overlay]`；`[data-composer-seat]`；`.${PILL_PREFIX}label`；`.${PILL_PREFIX}dot` | 版本锚（宿主 DOM 私有约定，无版本锚） | 派生输出 `result.domAnchors`：前 6 条出自 `packages/dsh-mcp-manager/src/client/float/float.ts`，后 5 条出自 `packages/dsh-provider-usage/src/client/index.tsx`（`[data-composer-seat]` 等 3 条两端共用）；宿主改壳即静默漂移 |
 
@@ -196,13 +198,13 @@ provider-usage 经 `ctx.webServer.register`（`src/apply/apply.ts`）；notifier
 | 2 | 派生输出 | 派生脚本默认 stdout 的完整派生 JSON（`--sample` 只输出 sample 节）；不落盘，不接门禁 |
 | 3 | 扫描文件清单 | 见派生脚本内扫描常量；当前有效消费面为 notifier / mcp-manager / provider-usage，verify-isolated 无客户端或路由面；`catalogFile=pnpm-workspace.yaml`；SESSION 口径以当前实现为准 |
 | 4 | 派生观察 | `node scripts/derive/host-contract.mjs` 与 `--sample` 均为只读打印（不写文件、不接门禁） |
-| 5 | 文档门禁 | `pnpm docs:check` → exit 0（本 PR 内实跑） |
+| 5 | 文档门禁 | `pnpm docs:check` → exit 0（本分支文档改动后实跑） |
 | 6 | 缺口 G1（方法语义） | MCP_SECTION_ORDER=160 为字面量（`orderRangeOk=true`，`sectionCall=true`）；官方 SECTION_ORDERS 在本仓无符号级锚，宿主重排只能靠 smoke 区间断言事后发现 |
 | 7 | 缺口 G2（载荷版本） | SESSION_FORMAT_VERSION 无代码符号锚；`assistant/message` 内嵌 stream / attempt 的字段级载荷版本无类型快照可派生 |
 | 8 | 缺口 G3（slot 协议） | `plugins.row.config` 的 canonical row id / bundle key 与 `settings.section` 的 label thunk 语义由当前实现和客户端产物断言；其它 runtime 不在本清单支持范围 |
 | 9 | 缺口 G4（DOM 锚） | 11 条选择器均为宿主 DOM 私有约定，无版本锚；派生只能列出当前在用 |
 | 10 | 缺口 G5（类型版本锚） | **已落地部分**：settings / llm / sessions / webServer / agents / configForms / slots / locale 八条服务面已按表 8 锚到官方 catalog 类型（settings 经 shared 的 `HostSettings*` 锚、notifier / provider-usage 消费；llm / agents 由 provider-usage / mcp-manager 锚定）；**仍缺**：credentials / attachments / loader / sessionProjections 无对应官方 catalog 类型包（表 8 豁免），且锚只覆盖本仓实际消费的最小面——未消费的方法/字段上游改名仍不可见。历史破坏点（`Session.fromRestore` 第 5 参、`EpochHeader.system` 删除）仍只活在存档文档里 |
-| 11 | 验证状态 | 目标 catalog 为 `0.3.0-rc.5` / Cordis `4.2.1`。本地 `pnpm check:all` exit 0（合并 rc5 分支后验证：shared 753+35、mcp-manager 2000、notifier 1745+1 skip、provider-usage 3793、verify-isolated 401、contract 387 tests）；真实 DSH `0.3.0-rc.5`（Node `24.24.0`）隔离宿主冒烟通过：临时 `DSH_HOME`、独立 profile 与端口；notifier / provider-usage / mcp-manager 路由 200 与 SSE 开流；设置页 Notification center / Usage statistics tab、浮窗与 `{{sessionId}}` chip、趋势/报告/历史面板渲染；真实 WebServer console 无 error/exception（空白会话仅有预期 mcp-manager warning）；MCP 管理器经内部 `McpClientHost` 挂载真实 stdio MCP 服务器为 `connected` 且发现 1 个工具；`verify-isolated --probe-provider-usage` exit 0（无凭据 skip）。未验证：真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异（由 PR CI / 夜间班次判定）。旧 `0.2.2-rc.5` 证据不构成当前基线通过依据。 |
+| 11 | 验证状态 | 目标 catalog 为 `0.4.0-rc.1` / Cordis `4.3.0`。**当前目标基线验证状态：NOT-RUN（未验证）**——真实 DSH `0.4.0-rc.1` 隔离宿主、浏览器/DOM 锚、API/SSE、`--probe-provider-usage`、真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异尚未执行（待集成后统一验证；无凭据/无实机项保持未验证，不得把下列历史证据当作 0.4 通过依据）。本分支当前已实跑只读派生 `node scripts/derive/host-contract.mjs`（exit 0）、文档门禁 `pnpm docs:check`（exit 0）与改动文件 Prettier 检查（exit 0）。**历史记录（0.3.0-rc.5 基线，非当前基线依据）**：旧 0.3.0-rc.5 基线曾记录本地 `pnpm check:all` exit 0（合并 rc5 分支后验证：shared 753+35、mcp-manager 2000、notifier 1745+1 skip、provider-usage 3793、verify-isolated 401、contract 387 tests）；真实 DSH `0.3.0-rc.5`（Node `24.24.0`）隔离宿主冒烟通过：临时 `DSH_HOME`、独立 profile 与端口；notifier / provider-usage / mcp-manager 路由 200 与 SSE 开流；设置页 Notification center / Usage statistics tab、浮窗与 `{{sessionId}}` chip、趋势/报告/历史面板渲染；真实 WebServer console 无 error/exception（空白会话仅有预期 mcp-manager warning）；MCP 管理器经内部 `McpClientHost` 挂载真实 stdio MCP 服务器为 `connected` 且发现 1 个工具；`verify-isolated --probe-provider-usage` exit 0（无凭据 skip）；历史未验证项：真实凭据取数、LAN/TLS 实机多端验收、Windows/macOS 平台、覆盖率与变异。更旧 `0.2.2-rc.5` 证据同样不构成当前基线通过依据。 |
 
 <a id="hc-t8"></a>
 ## 表 8 宿主服务面类型锚与豁免
@@ -218,10 +220,10 @@ tsc 期判红）；官方没有 catalog 类型包的登记豁免，写明理由�
 | --- | --- | --- | --- | --- | --- |
 | 1 | settings | 宿主 | anchor：`@deepseek-ai/dsh-settings` 的 `SettingsForms` / `SettingsDescriptor` / `SettingsDescribeOptions`；provider-usage 的 seam 直接 `import type SettingsForms`（内部类型，不进入公开面） | 已锚定（#1164 WP1 + WP3） | `shared/settings-namespace.ts`；`packages/dsh-provider-usage/src/server/registry/provider-config.ts`；`packages/dsh-notifier/src/server/upgrade/impl/legacy/type.ts:2`（官方 import type，既有） |
 | 2 | credentials | 宿主 | exempt：catalog 未登记官方 credentials 包，只能经 settings seam 服务面注入 + 消费点自持最小形状 | 豁免（待上游类型包进 catalog 后改回锚定） | `pnpm-workspace.yaml` catalog 无 credentials 键；`packages/dsh-provider-usage/src/server/registry/provider-config.ts`（#1164 WP3：settings 面已从 `SettingsForms` 派生；credentials 保留 duck，方法存在性由 `seamDiagnosticOf` 运行时守） |
-| 3 | llm | 宿主 | anchor：`@deepseek-ai/dsh-llm` 的 `LlmRuntime`（`Context["llm"]` 声明合并）；mcp-manager 的 `ModelInfoPort = Pick<Context["llm"], "resolveModelInfo">` | 已锚定（provider-usage 的目录面经 `Context["llm"]` 派生；mcp-manager 晚读 `ctx.get("llm")` 但形状以官方为唯一来源，#1164 WP3 + WP4） | `packages/dsh-provider-usage/src/apply/apply.ts:203`、`src/server/report-routes/reports.ts`；`packages/dsh-mcp-manager/src/server/shared/host-faces.ts:67-74` |
+| 3 | llm | 宿主 | anchor：`@deepseek-ai/dsh-llm` 的 `LlmRuntime`（`Context["llm"]` 声明合并）；mcp-manager 的 `ModelInfoPort = Pick<Context["llm"], "resolveModelInfo">`；`0.4.0-rc.1` 起 `MessageSourceMap` 模块增强目标为 `@deepseek-ai/dsh-llm/types`（mcp-manager 目录条目声明） | 已锚定（provider-usage 的目录面经 `Context["llm"]` 派生；mcp-manager 晚读 `ctx.get("llm")` 但形状以官方为唯一来源，#1164 WP3 + WP4） | `packages/dsh-provider-usage/src/apply/apply.ts:203`、`src/server/report-routes/reports.ts`；`packages/dsh-mcp-manager/src/server/shared/host-faces.ts:67-74`；`packages/dsh-mcp-manager/src/server/catalog/impl/entries/index.ts` |
 | 4 | sessions | 宿主 + 客户端 | anchor：宿主 `@deepseek-ai/dsh-session` 的 `SessionStore`（`Context["sessions"]`）；客户端 `@deepseek-ai/dsh-api-session-controller` 的 `ISessions`（`client` 入口） | 已锚定 | `packages/dsh-provider-usage/src/apply/apply.ts:454`、`src/client/index.tsx:26`；`packages/dsh-mcp-manager/src/client/core/state.ts:15` |
 | 5 | webServer | 宿主 | anchor：`@deepseek-ai/dsh-host-webserver` 的 `WebServer`（`Context["webServer"]`） | 已锚定 | mcp-manager / notifier / provider-usage 的 `export const inject`（表 3）；mcp-manager `src/server/shared/host-faces.ts:78` |
-| 6 | agents | 宿主 | anchor：`@deepseek-ai/dsh-agent` 的 `AgentRegistry`（`Context["agents"]`）；mcp-manager 的 `AgentFace` 从 `ReturnType<Context["agents"]["list"]>[number]` 派生，只取 `id` + `Pick<Agent["ctx"]["tools"], "restrict">` | 已锚定（不把整服务递给域，#1164 WP4） | `packages/dsh-mcp-manager/src/server/shared/host-faces.ts:76-93`（rc.5 起 notifier 不再消费 agent 注册表：子代理归属改读会话 header 谱系） |
+| 6 | agents | 宿主 | anchor：`@deepseek-ai/dsh-agent` 的 `AgentRegistry`（`Context["agents"]`）；mcp-manager 的 `AgentFace` 从 `ReturnType<Context["agents"]["list"]>[number]` 派生，只取 `id` + `Pick<Agent["ctx"]["tools"], "restrict">` | 已锚定（不把整服务递给域，#1164 WP4） | `packages/dsh-mcp-manager/src/server/shared/host-faces.ts:76-93`（自历史 `0.3.0-rc.5` 起 notifier 不再消费 agent 注册表：子代理归属改读会话 header 谱系） |
 | 7 | attachments | 宿主 | exempt：官方类型在 `@deepseek-ai/dsh-attachment`（提供方 `dsh-attachment-local`），该包不在 catalog、非本包直接依赖，pnpm 严格布局下 `import type` 不可解析；服务晚读（`ctx.get("attachments")`），自持 `AttachmentsPort` 只声明 `saveImages`。退出条件：进 catalog 后改回 `import type` | 豁免 | `packages/dsh-mcp-manager/src/server/shared/host-faces.ts:54-65`；`pnpm-workspace.yaml` catalog 无该键 |
 | 8 | loader | 宿主 | exempt：服务面所有者是 `@deepseek-ai/cordis-plugin-loader`（`ctx.loader`），该包不在 catalog、不可解析（`Pick<Context, "loader">` 直接 tsc 红）；运行时经 `ctx.get("loader")` 现取，自持 `LoaderPort` 只保留 `load` / `mount`。退出条件：进 catalog 且服务面进 `Context` 后改回官方类型 | 豁免 | `packages/dsh-mcp-manager/src/server/shared/host-faces.ts:219-236`、`src/server/shared/compose.ts`（`ctx.get("loader")` 接线） |
 | 9 | sessionProjections | 宿主 | exempt：官方 `@deepseek-ai/dsh-session-projection` / `@deepseek-ai/dsh-working-directory` 不在 catalog、实测不可解析（硬引判 tsc 红）；自持 `SessionProjectionsPort` 只收 `stateOf`——要**原始可空投影**，不用官方 `get()` 的 cwd 兜底。退出条件：锁版后改回 `import type` | 豁免 | `packages/dsh-mcp-manager/src/server/shared/host-faces.ts:238-259`、`src/server/shared/compose.ts`（`ctx.get("sessionProjections")` 接线） |
@@ -231,6 +233,7 @@ tsc 期判红）；官方没有 catalog 类型包的登记豁免，写明理由�
 
 锚只覆盖本仓实际消费的最小面：未消费的方法/字段上游改名或改型仍不可见（同表 7 G5）。
 豁免项一旦上游发布对应官方类型包，应先加 catalog 锁版、再改回 `import type` 锚定，并更新本表。
+表 8 类型锚按 catalog 锁版 `0.4.0-rc.1` / Cordis `4.3.0` 做静态核对；它只代表编译期类型面证据，不代表真实 DSH `0.4.0-rc.1` 宿主、浏览器或未类型服务已通过验证（当前验证状态见表 7 #11 `NOT-RUN`）。
 
 ### 升级时的服务面 diff（#1164 C）
 
