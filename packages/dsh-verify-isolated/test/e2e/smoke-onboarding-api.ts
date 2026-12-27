@@ -26,7 +26,7 @@ export function noticeExtractionContract() {
       );
     });
 
-    it("0.3 压缩产物反引号常量可解析（真实形状）", () => {
+    it("0.4 压缩产物反引号常量可解析（真实形状）", () => {
       expect(ob.extractWelcomeNoticeVersion("const WELCOME_NOTICE_VERSION=`2026-09-28.1`;")).toBe(
         "2026-09-28.1",
       );
@@ -73,7 +73,7 @@ export function noticeExtractionContract() {
       ).toBe("ui-settings-general");
     });
 
-    it("0.3 压缩产物命名空间反引号常量可解析（真实形状）", () => {
+    it("0.4 压缩产物命名空间反引号常量可解析（真实形状）", () => {
       expect(
         ob.extractWelcomeNoticeNamespace(
           "const WELCOME_NOTICE_SETTINGS_NAMESPACE=`ui-settings-general`;",
@@ -374,7 +374,7 @@ export function installRootContract() {
       );
     });
 
-    it("pnpm 布局端到端解析 0.3 反引号常量", () => {
+    it("pnpm 布局端到端解析 0.4 反引号常量", () => {
       expect(state.pnpmVersion).toBe("2099-01-01.1");
       expect(state.pnpmNamespace).toBe("ui-settings-general");
     });
