@@ -23,9 +23,9 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 export const SKIP_BUTTON_TEXTS = Object.freeze(["Continue", "Configure later", "继续", "稍后配置"]);
 
 /**
- * DSH 0.4 的「Get started / 添加 API Key」引导弹窗不再提供 Configure later，而是右上角
- * Close（aria-label Close / 关闭）关闭按钮；仅在该弹窗正文命中标记文案时按关闭按钮，
- * 避免误点其它对话框的关闭按钮。
+ * 「Get started / 添加 API Key」引导弹窗按目标 runtime 的官方语义（版本间会变）：
+ * 可能不提供 Configure later，而是右上角 Close（aria-label Close / 关闭）关闭按钮；
+ * 仅在该弹窗正文命中标记文案时按关闭按钮，避免误点其它对话框的关闭按钮。
  */
 export const ONBOARDING_CLOSE_LABELS = Object.freeze(["Close", "关闭"]);
 export const ONBOARDING_DIALOG_MARKERS = Object.freeze([

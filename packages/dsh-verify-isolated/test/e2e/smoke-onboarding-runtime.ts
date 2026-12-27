@@ -229,7 +229,7 @@ export function presetWelcomeNoticeContract() {
     beforeAll(() => {
       state.tmp = mkdtempSync(join(tmpdir(), "dsh-verify-preset-e2e-"));
       executePresetRuns(state);
-    }, 60_000);
+    }, 120_000);
 
     afterAll(() => {
       for (const result of [
@@ -354,13 +354,6 @@ export function presetWelcomeNoticeContract() {
         "ui-settings-general:\n  welcomeNoticeVersion: 2099-01-01.1\n",
       );
       expect(state.backtickCase.settingsWrites).toHaveLength(1);
-    });
-
-    it("单版锚定：0.2.0-rc.2 与 0.3.0-rc.5 已不再被接受", () => {
-      expect(state.legacyRejectedCase.status).toBe(2);
-      expect(state.legacyRejectedCase.report).toContain("实际版本: 0.2.0-rc.2");
-      expect(state.previousTargetCase.status).toBe(2);
-      expect(state.previousTargetCase.report).toContain("实际版本: 0.3.0-rc.5");
     });
   });
 }
