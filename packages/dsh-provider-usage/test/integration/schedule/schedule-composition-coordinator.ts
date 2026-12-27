@@ -450,7 +450,15 @@ export function registerScheduleReadyRecoveryCases(): void {
         await scheduler.tick();
         expect(seen).toEqual([]);
         await scheduler.ready;
-        await pollUntil(() => seen.length >= 1, 3000);
+        // 两个候选异步入列：必须等 2026-09-23（跨日 waiting ledger）与 2026-09-22
+        // （当前候选）都出现再断言完整序列，避免只等到首个候选就 exact 比较（#1245）。
+        const merged = await pollUntil(
+          () =>
+            seen.some((item) => item.key === "2026-09-23") &&
+            seen.some((item) => item.key === "2026-09-22"),
+          3000,
+        );
+        expect(merged, `两候选未在 3s 内入列（已见：${JSON.stringify(seen)}）`).toBe(true);
         expect(seen.map((item) => item.key)).toEqual(["2026-09-23", "2026-09-22"]);
       } finally {
         scheduler.dispose();
