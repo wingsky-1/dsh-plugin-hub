@@ -1526,3 +1526,547 @@ describe("#534：通知类型注入（可选 notifier 探测 + 动态 kind 注�
     expect(reRegisteredId).toBe("provider-usage:report");
   });
 });
+
+// ---------------------------------------------------------------- #1248 边界：生命周期 / 恢复诊断 / 适配器登记 / 热更新 / 通知事件
+
+function healthErrorsOf(routes: Array<Record<string, unknown>>): Array<{
+  key: string;
+  kind: string;
+  message: string;
+}> {
+  const health = routeOf(routes, ROUTES.health) as
+    { handler: (req: unknown, res: unknown) => void } | undefined;
+  if (health === undefined) return [];
+  const response = makeRes();
+  health.handler(fakeReq(), response);
+  const parsed = JSON.parse(response._body()) as {
+    errors?: Array<{ key: string; kind: string; message: string }>;
+  };
+  return parsed.errors ?? [];
+}
+
+describe("#1248 apply：enabled=false 短路与恢复启用状态诊断", () => {
+  it("enabled=false 直接返回：不注册路由/不挂 effect/不创建 historyDir", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-disabled-"));
+    const historyDir = join(root, "history");
+    const { ctx, routes, disposers } = makeCtx();
+
+    await apply(ctx, {
+      enabled: false,
+      apiKey: "sk-test",
+      apiEndpoint: "http://127.0.0.1:9",
+      historyDir,
+    });
+
+    expect(routes).toEqual([]);
+    expect(disposers).toEqual([]);
+    expect(existsSync(historyDir)).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("合法保存的启用选择恢复时不产生失败诊断", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-state-ok-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    writeFileSync(
+      adapterStateFile(historyDir),
+      JSON.stringify({ [OPENCODE_GO_PROVIDER]: OPENCODE_GO_ADAPTER_ID }),
+      "utf8",
+    );
+    const { ctx, routes, disposers } = makeCtx();
+    try {
+      await apply(ctx, {
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const errors = healthErrorsOf(routes);
+      expect(errors.some((entry) => entry.message.includes("恢复启用选择失败"))).toBe(false);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("超长 provider/name 诊断截断至 125+省略号（不打印完整 140 字符）", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-state-long-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const provider = "p".repeat(140);
+    const name = "n".repeat(140);
+    writeFileSync(adapterStateFile(historyDir), JSON.stringify({ [provider]: name }), "utf8");
+    const { ctx, routes, disposers } = makeCtx();
+    try {
+      await apply(ctx, {
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const message =
+        healthErrorsOf(routes).find((entry) => entry.message.includes("恢复启用选择失败"))
+          ?.message ?? "";
+      expect(message).toContain(JSON.stringify(`${provider.slice(0, 125)}...`));
+      expect(message).toContain(JSON.stringify(`${name.slice(0, 125)}...`));
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("恰好 128 字符的 provider/name 原样展示（不截断边界）", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-state-128-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const provider = "p".repeat(128);
+    const name = "n".repeat(128);
+    writeFileSync(adapterStateFile(historyDir), JSON.stringify({ [provider]: name }), "utf8");
+    const { ctx, routes, disposers } = makeCtx();
+    try {
+      await apply(ctx, {
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const message =
+        healthErrorsOf(routes).find((entry) => entry.message.includes("恢复启用选择失败"))
+          ?.message ?? "";
+      expect(message).toContain(`provider ${JSON.stringify(provider)} 保存的适配器`);
+      expect(message).toContain(`保存的适配器 ${JSON.stringify(name)} 不在当前候选`);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#1248 apply：用户适配器（config.adapter 与清单条目）装载失败路径", () => {
+  it("config.adapter 指向不存在文件：登记 file:<basename> 加载错误且 apply 不抛", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-adapter-missing-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const missing = join(root, "missing-adapter.mjs");
+    const { ctx, routes, disposers } = makeCtx();
+    try {
+      await apply(ctx, {
+        adapter: missing,
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const errors = healthErrorsOf(routes);
+      expect(errors).toContainEqual(
+        expect.objectContaining({
+          key: "file:missing-adapter.mjs",
+          kind: "load",
+          message: "文件不存在或不可读",
+        }),
+      );
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("config.adapter 契约非法：登记详细契约错误且不注册该适配器", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-adapter-invalid-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const badFile = join(root, "bad-adapter.mjs");
+    writeFileSync(badFile, `export const version = 2; export const name = "bad";`, "utf8");
+    const { ctx, routes, disposers } = makeCtx();
+    try {
+      await apply(ctx, {
+        adapter: badFile,
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const errors = healthErrorsOf(routes);
+      const loadError = errors.find((entry) => entry.key === "file:bad-adapter.mjs");
+      expect(loadError?.kind).toBe("load");
+      expect(loadError?.message).toBe(
+        "契约校验失败（providers（非空字符串数组）、fetchData（函数）、formatCapsule（函数）、formatPanel（函数）），已拒收",
+      );
+      const adaptersRoute = routeOf(routes, ROUTES.adapters) as
+        { handler: (req: unknown, res: unknown) => unknown } | undefined;
+      if (adaptersRoute === undefined) throw new Error("missing adapters route");
+      const meta = await callHandler<{ host: Array<{ name: string }> }>(
+        adaptersRoute,
+        fakeReq({ url: ROUTES.adapters }),
+      );
+      expect(meta.host.some((entry) => entry.name === "bad")).toBe(false);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("清单条目缺文件登记不存在错误；清单条目契约非法登记详细契约错误", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-adapter-manifest-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const badFile = join(root, "manifest-bad.mjs");
+    writeFileSync(badFile, `export const version = 2; export const name = "manifest-bad";`, "utf8");
+    writeFileSync(
+      userAdaptersFile(historyDir),
+      JSON.stringify({
+        adapters: [
+          {
+            id: "gone-adapter",
+            label: "Gone",
+            providers: ["prov-gone"],
+            file: join(root, "gone-adapter.mjs"),
+          },
+          {
+            id: "manifest-bad",
+            label: "Manifest Bad",
+            providers: ["prov-bad"],
+            file: badFile,
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const { ctx, routes, disposers } = makeCtx();
+    try {
+      await apply(ctx, {
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const errors = healthErrorsOf(routes);
+      expect(errors).toContainEqual(
+        expect.objectContaining({
+          key: "file:gone-adapter.mjs",
+          message: "文件不存在或不可读",
+        }),
+      );
+      const badError = errors.find((entry) => entry.key === "file:manifest-bad.mjs");
+      expect(badError?.message).toBe(
+        "契约校验失败（providers（非空字符串数组）、fetchData（函数）、formatCapsule（函数）、formatPanel（函数）），已拒收",
+      );
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#1248 apply：autoReload 热更新启动失败/成功诊断与生命周期清理", () => {
+  it("非法适配器 + autoReload：记录热更新失败与启动失败（含详细原因非占位）", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-hotreload-bad-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const badFile = join(root, "hot-bad.mjs");
+    writeFileSync(badFile, `export const version = 2; export const name = "hot-bad";`, "utf8");
+    const { ctx, routes, disposers } = makeCtx();
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      await apply(ctx, {
+        adapter: badFile,
+        autoReload: true,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+    } finally {
+      console.warn = originalWarn;
+    }
+    try {
+      const hotFail = warnings.find((line) => line.includes("热更新失败："));
+      expect(hotFail).toBeDefined();
+      expect(hotFail).toContain("契约校验失败");
+      expect(hotFail).not.toContain("未知错误");
+      const startFail = warnings.find((line) => line.includes("热更新启动失败："));
+      expect(startFail).toBeDefined();
+      expect(startFail).toContain("契约校验失败");
+      const healthErrors = healthErrorsOf(routes);
+      expect(
+        healthErrors.some(
+          (entry) =>
+            entry.key === "file:hot-bad.mjs" &&
+            entry.message.includes("热更新启动失败：") &&
+            entry.message.includes("契约校验失败"),
+        ),
+      ).toBe(true);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("合法适配器 + autoReload：start 即完成替换并输出热更新成功日志", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-hotreload-good-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const goodFile = join(root, "hot-good.mjs");
+    writeFileSync(goodFile, adapterMjs("hot-good"), "utf8");
+    const { ctx, routes, disposers } = makeCtx();
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      await apply(ctx, {
+        adapter: goodFile,
+        autoReload: true,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+    } finally {
+      console.warn = originalWarn;
+    }
+    try {
+      expect(warnings.some((line) => line.includes("热更新成功：hot-good（hot-good.mjs）"))).toBe(
+        true,
+      );
+      await settleWarmup(routes);
+      expect(await pollUntil(() => existsSync(adapterStateFile(historyDir)))).toBe(true);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("清单用户适配器 + autoReload：startAutoReload 遍历清单并创建热更新器", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-hotreload-manifest-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const userFile = join(root, "manifest-user.mjs");
+    writeFileSync(userFile, adapterMjs("manifest-user"), "utf8");
+    writeFileSync(
+      userAdaptersFile(historyDir),
+      JSON.stringify({
+        adapters: [
+          {
+            id: "manifest-user",
+            label: "Manifest User",
+            providers: ["prov-manifest"],
+            file: userFile,
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const { ctx, routes, disposers } = makeCtx();
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      await apply(ctx, {
+        autoReload: true,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+    } finally {
+      console.warn = originalWarn;
+    }
+    try {
+      expect(
+        warnings.some((line) => line.includes("热更新成功：manifest-user（manifest-user.mjs）")),
+      ).toBe(true);
+      await settleWarmup(routes);
+      expect(await pollUntil(() => existsSync(adapterStateFile(historyDir)))).toBe(true);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("autoReload 热更新器在生命周期清理时停止定时器（不泄漏 interval）", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const base = vi.getTimerCount();
+      const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-hotreload-cleanup-"));
+      const historyDir = join(root, "history");
+      mkdirSync(historyDir, { recursive: true });
+      const goodFile = join(root, "hot-cleanup.mjs");
+      writeFileSync(goodFile, adapterMjs("hot-cleanup"), "utf8");
+      const { ctx, routes, disposers } = makeCtx();
+      await apply(ctx, {
+        adapter: goodFile,
+        autoReload: true,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      // 热更新器轮询句柄已注册（warmup + prune + scheduler + hotReload）——清理后必须全归零。
+      expect(vi.getTimerCount()).toBeGreaterThan(base);
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      expect(vi.getTimerCount()).toBe(base);
+      expect(await pollUntil(() => existsSync(adapterStateFile(historyDir)))).toBe(true);
+      rmSync(root, { recursive: true, force: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("生命周期 disposer 调用全部 trend/事件监听清理函数，internal/service 监听带 global:true", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-disposers-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const routes: Array<Record<string, unknown>> = [];
+    const disposers: Array<() => unknown> = [];
+    const onDisposed: string[] = [];
+    const onOptions: Array<{ name: string; options: unknown }> = [];
+    const ctx = {
+      logger: { warn: () => {} },
+      webServer: {
+        register(route: Record<string, unknown>) {
+          routes.push(route);
+          return () => {};
+        },
+      },
+      on: (name: string, _cb: unknown, options?: unknown) => {
+        onOptions.push({ name, options });
+        return () => {
+          onDisposed.push(name);
+        };
+      },
+      llm: { listProviders: () => [] },
+      fiber: { state: "active" },
+      inject: (_deps: unknown, cb: (s: unknown) => void) => {
+        cb({ settings: {} });
+      },
+      effect: (fn: () => unknown) => {
+        const d = fn();
+        if (typeof d === "function") disposers.push(d as () => unknown);
+        return typeof d === "function" ? d : () => {};
+      },
+    };
+    try {
+      await apply(ctx as unknown as Parameters<typeof apply>[0], {
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const serviceListener = onOptions.find((entry) => entry.name === "internal/service");
+      expect(serviceListener?.options).toEqual({ global: true });
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      expect(onDisposed).toContain("session/event");
+      expect(onDisposed).toContain("session/flush");
+      expect(onDisposed).toContain("session/disposed");
+      expect(onDisposed).toContain("internal/service");
+    } finally {
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("warmupIntervalMs=0 经配置下限钳制为 60000，仍注册 warmup 句柄（共 3 个）并在 dispose 后归零", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const base = vi.getTimerCount();
+      const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-warmup-zero-"));
+      const historyDir = join(root, "history");
+      mkdirSync(historyDir, { recursive: true });
+      const { ctx, disposers } = makeCtx();
+      try {
+        await apply(ctx, {
+          autoReload: false,
+          warmupIntervalMs: 0,
+          apiKey: "sk-test",
+          apiEndpoint: "http://127.0.0.1:9",
+          historyDir,
+        });
+        // 0 在 normalizeConfig 中被下限钳制为 60000，故与默认路径同样注册 3 个句柄
+        // （warmup + prune + scheduler）；少一个即说明钳制后错误跳过 warmup。
+        expect(vi.getTimerCount()).toBe(base + 3);
+        await disposeAll(disposers);
+        expect(vi.getTimerCount()).toBe(base);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("#1248 apply：通知 kind 仅响应 wingsky.notifier 服务事件", () => {
+  it("internal/service 广播非 notifier 服务名不补注册 kind；notifier 名才追加", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dou-apply-edge-notifier-event-"));
+    const historyDir = join(root, "history");
+    mkdirSync(historyDir, { recursive: true });
+    const kinds: Array<{ id: string; label: string }> = [];
+    const listeners: Array<(...args: unknown[]) => void> = [];
+    const routes: Array<Record<string, unknown>> = [];
+    const disposers: Array<() => unknown> = [];
+    const notifier = {
+      send: async () => ({ ok: true }),
+      registerKind(reg: { id: string; label: string }) {
+        kinds.push({ id: reg.id, label: reg.label });
+      },
+    };
+    const ctx = {
+      logger: { warn: () => {} },
+      webServer: {
+        register(route: Record<string, unknown>) {
+          routes.push(route);
+          return () => {};
+        },
+      },
+      on: (name: string, cb: (...args: unknown[]) => void) => {
+        if (name === "internal/service") listeners.push(cb);
+        return () => {};
+      },
+      llm: { listProviders: () => [] },
+      get: (name: string) => (name === "wingsky.notifier" ? notifier : undefined),
+      fiber: { state: "active" },
+      inject: (_deps: unknown, cb: (s: unknown) => void) => {
+        cb({ settings: {} });
+      },
+      effect: (fn: () => unknown) => {
+        const d = fn();
+        if (typeof d === "function") disposers.push(d as () => unknown);
+        return typeof d === "function" ? d : () => {};
+      },
+    };
+    try {
+      await apply(ctx as unknown as Parameters<typeof apply>[0], {
+        autoReload: false,
+        apiKey: "sk-test",
+        apiEndpoint: "http://127.0.0.1:9",
+        historyDir,
+      });
+      const registeredAfterMount = kinds.length;
+      expect(registeredAfterMount).toBe(1);
+      for (const cb of listeners) cb("other.service");
+      expect(kinds).toHaveLength(1);
+      for (const cb of listeners) cb("wingsky.notifier");
+      expect(kinds).toHaveLength(2);
+      await settleWarmup(routes);
+    } finally {
+      await settleWarmup(routes);
+      await disposeAll(disposers);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

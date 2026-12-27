@@ -12,9 +12,12 @@ import {
   fakeLlm,
   generateReport,
   generateReportOutcome,
+  type ReportLlmService,
+  type StreamChunk,
 } from "./report-generation-support.ts";
 import {
   NORMAL_FINISH_REASONS,
+  RAW_PROVIDER_FAILURE,
   STRUCTURED_FAILURE_CASES,
   TERMINAL_FAILURES,
   TERMINAL_MERGE_CASES,
@@ -270,5 +273,147 @@ describe("generate：{stats} 模板替换", () => {
 
   it("无占位原样返回", () => {
     expect(applyPromptTemplate("无占位", "[J]")).toBe("无占位");
+  });
+});
+
+describe("#1248 generate：流异常错误码/status 分类与未知块类型 fail closed", () => {
+  const throwingLlm = (error: unknown): ReportLlmService => {
+    const f = fakeLlm();
+    return {
+      ...f.llm,
+      stream: () =>
+        (async function* (): AsyncGenerator<StreamChunk> {
+          throw error;
+        })(),
+    };
+  };
+
+  it.each([
+    {
+      name: "status 字符串 401 归永久失败",
+      error: { status: "401", message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "permanent", code: "provider-stream-failed" },
+    },
+    {
+      name: "status 数字 401 归永久失败",
+      error: { status: 401, message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "permanent", code: "provider-stream-failed" },
+    },
+    {
+      name: "statusCode 字符串 401 兜底归永久失败",
+      error: { statusCode: "401", message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "permanent", code: "provider-stream-failed" },
+    },
+    {
+      name: "status 数字 500 无结构化码 fail closed 为 unknown",
+      error: { status: 500, message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "unknown", code: "provider-stream-failed" },
+    },
+    {
+      name: "带空白小写 code 归一后命中 transient",
+      error: { code: "  timeout \n", message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "transient", code: "provider-stream-failed" },
+    },
+    {
+      name: "非字符串 code 回落 status 401",
+      error: { code: 123, status: 401, message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "permanent", code: "provider-stream-failed" },
+    },
+    {
+      name: "嵌套 failure.code 优先并归一",
+      error: { failure: { code: " quota " }, message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "permanent", code: "provider-stream-failed" },
+    },
+    {
+      name: "嵌套 cause.code 命中 transient",
+      error: { cause: { code: "server" }, message: RAW_PROVIDER_FAILURE },
+      expected: { kind: "transient", code: "provider-stream-failed" },
+    },
+    {
+      name: "嵌套 failure 无有效 code 时继续读取 cause",
+      error: { failure: { code: 5 }, cause: { code: "AUTH" } },
+      expected: { kind: "permanent", code: "provider-stream-failed" },
+    },
+  ])("$name", async ({ error, expected }) => {
+    const outcome = await generateReportOutcome(
+      GEN({ llm: throwingLlm(error), provider: "generic-provider", model: "generic-model" }),
+    );
+
+    expect(outcome).toMatchObject({
+      status: "failure",
+      failure: expected,
+      result: { body: "", meta: { ok: false, error: "模型请求失败" } },
+    });
+    expect(JSON.stringify(outcome)).not.toContain(RAW_PROVIDER_FAILURE);
+  });
+
+  it("流抛 null 归 unknown/provider-stream-failed 且不二次抛错", async () => {
+    const outcome = await generateReportOutcome(
+      GEN({ llm: throwingLlm(null), provider: "generic-provider", model: "generic-model" }),
+    );
+
+    expect(outcome).toMatchObject({
+      status: "failure",
+      failure: { kind: "unknown", code: "provider-stream-failed" },
+      result: { body: "", meta: { ok: false, error: "模型请求失败" } },
+    });
+  });
+
+  it("block-start 未知块类型（表外）按 unknown-stream-event fail closed", async () => {
+    const chunk: StreamChunk = { type: "block-start", index: 0, blockType: "text" };
+    Object.defineProperty(chunk, "blockType", { value: "future-block" });
+    const f = fakeLlm([
+      chunk,
+      { type: "text-delta", index: 0, text: "不应保存的正文" },
+      { type: "finish", reason: { kind: "stop" } },
+    ]);
+
+    const outcome = await generateReportOutcome(
+      GEN({ llm: f.llm, provider: "generic-provider", model: "generic-model" }),
+    );
+
+    expect(outcome).toMatchObject({
+      status: "failure",
+      failure: { kind: "unknown", code: "unknown-stream-event" },
+      result: { body: "", meta: { ok: false, error: "模型返回了未知流事件" } },
+    });
+  });
+
+  it("block-end 未知块类型（表外）同样 fail closed", async () => {
+    const block = { type: "text", text: "不应保存" };
+    Object.defineProperty(block, "type", { value: "future-block" });
+    const chunk: StreamChunk = {
+      type: "block-end",
+      index: 0,
+      block: block as unknown as Extract<StreamChunk, { type: "block-end" }>["block"],
+    };
+    const f = fakeLlm([chunk, { type: "finish", reason: { kind: "stop" } }]);
+
+    const outcome = await generateReportOutcome(
+      GEN({ llm: f.llm, provider: "generic-provider", model: "generic-model" }),
+    );
+
+    expect(outcome).toMatchObject({
+      status: "failure",
+      failure: { kind: "unknown", code: "unknown-stream-event" },
+      result: { body: "", meta: { ok: false, error: "模型返回了未知流事件" } },
+    });
+  });
+
+  it("block-start tool-call 归 unsupported-tool（不进入正文成功）", async () => {
+    const f = fakeLlm([
+      { type: "block-start", index: 0, blockType: "tool-call" },
+      { type: "finish", reason: { kind: "stop" } },
+    ]);
+
+    const outcome = await generateReportOutcome(
+      GEN({ llm: f.llm, provider: "generic-provider", model: "generic-model" }),
+    );
+
+    expect(outcome).toMatchObject({
+      status: "failure",
+      failure: { kind: "permanent", code: "unsupported-tool" },
+      result: { body: "", meta: { ok: false, error: "模型返回了报告不支持的工具调用" } },
+    });
   });
 });

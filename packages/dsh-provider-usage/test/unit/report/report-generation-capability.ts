@@ -101,6 +101,40 @@ function registerBaseCapabilityCases(): void {
     expect(f.seen.calls).toHaveLength(0);
   });
 
+  it("resolveModelInfo 属性存在但非函数时仍归能力不可用（不抛 TypeError）", async () => {
+    const f = fakeLlm();
+    Object.assign(f.llm, { resolveModelInfo: "not-a-function" });
+
+    const result = await generateReport(
+      GEN({
+        llm: f.llm,
+        provider: "generic-provider",
+        model: "generic-model",
+        reasoningEffort: "vendor::deep",
+      }),
+    );
+
+    expect(result.meta).toMatchObject({ ok: false, error: "模型能力信息不可用" });
+    expect(f.seen.calls).toHaveLength(0);
+  });
+
+  it("resolveModelInfo 属性为 undefined 时仍归能力不可用", async () => {
+    const f = fakeLlm();
+    Object.assign(f.llm, { resolveModelInfo: undefined });
+
+    const result = await generateReport(
+      GEN({
+        llm: f.llm,
+        provider: "generic-provider",
+        model: "generic-model",
+        reasoningEffort: "vendor::deep",
+      }),
+    );
+
+    expect(result.meta).toMatchObject({ ok: false, error: "模型能力信息不可用" });
+    expect(f.seen.calls).toHaveLength(0);
+  });
+
   it("resolver 抛错时 fail closed 且 stream=0", async () => {
     const f = fakeLlm(CHUNKS, { capabilityError: "capability boom" });
 
