@@ -17,6 +17,7 @@ import * as React from "react";
 import { apply } from "../../src/client/index.tsx";
 import {
   advanceStepwiseTo,
+  clearToasts,
   clickAct,
   ControlledFetch,
   flush,
@@ -634,10 +635,54 @@ describe("SettingsCard：B3 刷新预算、跨周期晚归档与预取失败状�
 
   afterEach(() => {
     cleanup();
+    clearToasts();
     for (const d of disposers.splice(0)) d();
     globalThis.fetch = realFetch;
     globalThis.EventSource = realEventSource;
     vi.useRealTimers();
+  });
+
+  it("R1-T04：清空响应迟回与新通知延迟归档交叉后，渠道状态同步更新且轮询停止", async () => {
+    const oldTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const newTs = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(oldTs, "OLD-BEFORE-CLEAR", "ok")];
+    ctrl.statusAuto = { browser: { lastTs: oldTs, lastStatus: "ok" } };
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      ctrl.historyAuto = [];
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("10:00:00");
+
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "清理记录");
+    await clickAct(view.container, "确认清理记录？");
+    expect(heldDelete).not.toBeNull();
+
+    await clickAct(view.container, "发送测试通知");
+    ctrl.statusAuto = { browser: { lastTs: newTs, lastStatus: "ok" } };
+    await advanceStepwiseTo(600);
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 1 }));
+      await flush();
+    });
+
+    await advanceStepwiseTo(3_400);
+    ctrl.historyAuto = [mkTest(newTs, "D-NEW-STATUS-SYNC", "ok")];
+    await advanceStepwiseTo(3_000);
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("D-NEW-STATUS-SYNC");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advanceStepwiseTo(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("10:00:05");
   });
 
   it.each<B3Scenario>([

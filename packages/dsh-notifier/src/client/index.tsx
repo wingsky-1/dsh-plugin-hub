@@ -941,6 +941,11 @@ function SettingsCard() {
   const setDryRun = dryRunDraft[1];
 
   const mountedRef = ReactHooks.useRef(true);
+  const mountEpochRef = ReactHooks.useRef(0);
+  const clearArmedTimerRef = ReactHooks.useRef(null as ReturnType<typeof setTimeout> | null);
+  const clearOpSeqRef = ReactHooks.useRef(0);
+  const latestSucceededClearOpIdRef = ReactHooks.useRef(0);
+  const inFlightClearCycleIdsRef = ReactHooks.useRef(new Map<number, number>());
   const rawHistoryRef = ReactHooks.useRef(null as HistoryRecordView[] | null);
   const historyReqSeqRef = ReactHooks.useRef(0);
   const historyAppliedSeqRef = ReactHooks.useRef(0);
@@ -962,7 +967,7 @@ function SettingsCard() {
     },
   );
   const unresolvedTestRef = ReactHooks.useRef(
-    null as null | { baseline: HistoryRecordView[]; missing: number },
+    null as null | { cycleId: number; baseline: HistoryRecordView[]; missing: number },
   );
   const historyPollRef = ReactHooks.useRef(
     null as null | {
@@ -1021,6 +1026,13 @@ function SettingsCard() {
     }
   }
 
+  function clearArmedTimer() {
+    if (clearArmedTimerRef.current !== null) {
+      clearTimeout(clearArmedTimerRef.current);
+      clearArmedTimerRef.current = null;
+    }
+  }
+
   function resetTestCycle() {
     testCycleIdRef.current += 1;
     const cycle = testCycleRef.current;
@@ -1028,6 +1040,23 @@ function SettingsCard() {
     unresolvedTestRef.current = null;
     if (cycle !== null) clearPrefetch(cycle);
     cancelHistoryPoll();
+  }
+
+  function resetTestCyclesUpTo(maxCycleId: number) {
+    const poll = historyPollRef.current;
+    if (poll !== null && poll.cycleId <= maxCycleId) {
+      cancelHistoryPoll();
+    }
+    const cycle = testCycleRef.current;
+    if (cycle !== null && cycle.id <= maxCycleId) {
+      testCycleIdRef.current += 1;
+      testCycleRef.current = null;
+      clearPrefetch(cycle);
+    }
+    const unresolved = unresolvedTestRef.current;
+    if (unresolved !== null && unresolved.cycleId <= maxCycleId) {
+      unresolvedTestRef.current = null;
+    }
   }
 
   function settleCycleIfIdle(cycleId: number) {
@@ -1090,6 +1119,7 @@ function SettingsCard() {
   }
 
   function loadHistory(alive: { value: boolean }) {
+    if (!alive.value || !mountedRef.current) return;
     void readHistoryOnce(alive);
   }
 
@@ -1137,13 +1167,21 @@ function SettingsCard() {
 
   function acquireTestCycle() {
     const existing = testCycleRef.current;
+    let blockedByInFlightClear = false;
+    if (existing !== null) {
+      inFlightClearCycleIdsRef.current.forEach(function (clearCycleId) {
+        if (existing.id <= clearCycleId) blockedByInFlightClear = true;
+      });
+    }
     const reusable =
       existing !== null &&
       !existing.exhausted &&
+      !blockedByInFlightClear &&
       (historyPollRef.current !== null ||
         existing.inFlightPosts > 0 ||
         existing.prefetchCtrl !== null);
     if (reusable) return existing;
+    if (existing !== null && existing.prefetchCtrl !== null) clearPrefetch(existing);
     const id = ++testCycleIdRef.current;
     const cycle = {
       id: id,
@@ -1171,7 +1209,11 @@ function SettingsCard() {
       const missing = poll.baselineFromFallback
         ? Math.max(1, poll.needed - poll.lastNewCount)
         : Math.max(1, targetNew - poll.lastNewCount);
-      unresolvedTestRef.current = { baseline: poll.baseline, missing: missing };
+      unresolvedTestRef.current = {
+        cycleId: cycle.id,
+        baseline: poll.baseline,
+        missing: missing,
+      };
     } else if (poll.baseline !== null) {
       unresolvedTestRef.current = null;
     }
@@ -1376,6 +1418,9 @@ function SettingsCard() {
     return function () {
       alive.value = false;
       mountedRef.current = false;
+      mountEpochRef.current += 1;
+      clearArmedTimer();
+      inFlightClearCycleIdsRef.current.clear();
       resetTestCycle();
       historyAppliedSeqRef.current = ++historyReqSeqRef.current;
       statusAppliedSeqRef.current = ++statusReqSeqRef.current;
@@ -1933,30 +1978,54 @@ function SettingsCard() {
 
   function confirmClear() {
     if (!clearArmedValue) {
+      clearArmedTimer();
       setClearArmed(true);
-      setTimeout(function () {
-        setClearArmed(false);
+      const armedEpoch = mountEpochRef.current;
+      clearArmedTimerRef.current = setTimeout(function () {
+        clearArmedTimerRef.current = null;
+        if (mountedRef.current && mountEpochRef.current === armedEpoch) {
+          setClearArmed(false);
+        }
       }, 3000);
       return;
     }
+    clearArmedTimer();
     setClearArmed(false);
+    const clearMountEpoch = mountEpochRef.current;
+    const clearOpId = ++clearOpSeqRef.current;
+    const clearStartSeq = ++historyReqSeqRef.current;
+    const clearStartCycleId = testCycleIdRef.current;
+    inFlightClearCycleIdsRef.current.set(clearOpId, clearStartCycleId);
+    const isClearInstanceAlive = () =>
+      mountedRef.current && mountEpochRef.current === clearMountEpoch;
     fetch(ROUTES.history, { method: "DELETE" })
       .then(function (r: Response) {
         // 只挂响应码、不读响应体：DELETE 的失败体未必是 JSON，解析它会把一条失败请求
         // 变成两条（读体再抛）。状态码足以让判定侧不再依赖「文案里含 403」这条兜底。
         if (!r.ok) throw markHttpFailure(new Error("HTTP " + r.status), r.status);
+        if (!isClearInstanceAlive()) return null;
         return r.json();
       })
-      .then(function (data: ClearHistoryResult) {
-        resetTestCycle();
-        // 推进已应用序号，防止清空前发出的任何在飞 GET 晚到后回写旧记录。
-        historyAppliedSeqRef.current = ++historyReqSeqRef.current;
-        rawHistoryRef.current = [];
-        setHistory([]);
+      .then(function (data: ClearHistoryResult | null) {
+        inFlightClearCycleIdsRef.current.delete(clearOpId);
+        if (!isClearInstanceAlive() || data === null) return;
+        if (clearOpId <= latestSucceededClearOpIdRef.current) return;
+        latestSucceededClearOpIdRef.current = clearOpId;
+        resetTestCyclesUpTo(clearStartCycleId);
+        const hasPostClearAppliedRead = historyAppliedSeqRef.current > clearStartSeq;
+        if (!hasPostClearAppliedRead) {
+          // 推进已应用序号，防止清空前发出的任何在飞 GET 晚到后回写旧记录。
+          historyAppliedSeqRef.current = clearStartSeq;
+          rawHistoryRef.current = [];
+          setHistory([]);
+        }
         toast(t("cleared", { n: data.removed || 0 }));
-        loadHistory({ value: mountedRef.current });
+        loadHistory({ value: true });
       })
       .catch(function (error: unknown) {
+        inFlightClearCycleIdsRef.current.delete(clearOpId);
+        if (!isClearInstanceAlive()) return;
+        if (clearOpId <= latestSucceededClearOpIdRef.current) return;
         const failure = apiFailureOf(error, t);
         toast(t("clearFail", { msg: failure.message, hint: failure.hint }));
       });

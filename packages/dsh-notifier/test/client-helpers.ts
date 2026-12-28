@@ -113,6 +113,7 @@ export class ControlledFetch {
   onHistory: ((req: RecordedFetch) => void) | null = null;
   onStatus: ((req: RecordedFetch) => void) | null = null;
   onPostTest: ((req: RecordedFetch) => void) | null = null;
+  onDeleteHistory: ((req: RecordedFetch) => void) | null = null;
   statusReads = 0;
 
   count = (method: string, path: string): number =>
@@ -152,6 +153,10 @@ export class ControlledFetch {
     "POST /api/dsh-notifier/test": (r) =>
       this.onPostTest ? this.onPostTest(r) : r.resolve(jsonResp({ ok: true, sseConnections: 1 })),
     "DELETE /api/dsh-notifier/history": (r) => {
+      if (this.onDeleteHistory) {
+        this.onDeleteHistory(r);
+        return;
+      }
       this.historyAuto = [];
       r.resolve(jsonResp({ ok: true, removed: 0 }));
     },
@@ -218,6 +223,13 @@ export const btn = (c: HTMLElement, text: string): HTMLButtonElement => {
 
 export const items = (c: HTMLElement): string[] =>
   Array.from(c.querySelectorAll(".dn-set-historyItem")).map((el) => el.textContent ?? "");
+
+export const toasts = (): string[] =>
+  Array.from(document.body.querySelectorAll(".dn-toast")).map((el) => el.textContent ?? "");
+
+export const clearToasts = (): void => {
+  for (const node of document.body.querySelectorAll(".dn-toast")) node.remove();
+};
 
 export const clickAct = async (c: HTMLElement, text: string): Promise<void> => {
   await act(async () => {
