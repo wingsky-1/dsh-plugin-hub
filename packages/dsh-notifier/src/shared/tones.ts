@@ -67,7 +67,7 @@ export const TONES: Readonly<Record<string, ToneSpec>> = {
     notes: [{ freq: 880, at: 0, dur: 0.5 }],
     linuxFile: ["bell.oga"],
     darwinSound: "Tink",
-    win32File: ["Windows Chimes.wav"],
+    win32File: ["chimes.wav"],
   },
   chime: {
     notes: [
@@ -77,7 +77,7 @@ export const TONES: Readonly<Record<string, ToneSpec>> = {
     ],
     linuxFile: ["complete.oga", "dialog-information.oga"],
     darwinSound: "Sosumi",
-    win32File: ["Windows Chord.wav", "Windows Notify System Generic.wav"],
+    win32File: ["chord.wav", "Windows Notify System Generic.wav"],
   },
   pop: {
     notes: [{ freq: 392, at: 0, dur: 0.12, type: "triangle" }],

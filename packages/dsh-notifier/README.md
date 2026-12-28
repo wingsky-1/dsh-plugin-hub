@@ -207,8 +207,8 @@ curl -s http://127.0.0.1:3080/api/dsh-notifier/health
 | 音色 | 浏览器（Web Audio 合成） | macOS | Linux（事件音，缺失时合成） | Windows |
 |---|---|---|---|---|
 | `ding` | 双短高音 | Glass（NSSound） | `message-new-instant.oga` | `C:\Windows\Media\Windows Ding.wav` |
-| `bell` | 单中高音 | Tink | `bell.oga` | `Windows Chimes.wav` |
-| `chime` | 三音上行 | Sosumi | `complete.oga` | `Windows Chord.wav` |
+| `bell` | 单中高音 | Tink | `bell.oga` | `chimes.wav` |
+| `chime` | 三音上行 | Sosumi | `complete.oga` | `chord.wav`（回退 `Windows Notify System Generic.wav`） |
 | `pop` | 短促低音 | Pop | `message.oga` | `Windows Balloon.wav` |
 | `true`（跟随系统） | OS 默认（不 silent） | Glass（现状保留） | 默认事件音自播（缺失时合成） | toast 默认系统音；只响不弹时近似默认音 wav |
 

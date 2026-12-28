@@ -209,8 +209,8 @@ and sound**; with it on, popup × sound decide the shape):
 | Tone | Browser (Web Audio) | macOS | Linux (event sound, synthesized when missing) | Windows |
 |---|---|---|---|---|
 | `ding` | double short high | Glass (NSSound) | `message-new-instant.oga` | `C:\Windows\Media\Windows Ding.wav` |
-| `bell` | single mid-high | Tink | `bell.oga` | `Windows Chimes.wav` |
-| `chime` | three-note ascent | Sosumi | `complete.oga` | `Windows Chord.wav` |
+| `bell` | single mid-high | Tink | `bell.oga` | `chimes.wav` |
+| `chime` | three-note ascent | Sosumi | `complete.oga` | `chord.wav` (fallback `Windows Notify System Generic.wav`) |
 | `pop` | short low | Pop | `message.oga` | `Windows Balloon.wav` |
 | `true` (system) | OS default (not silent) | Glass (kept) | default event self-play (synthesized when missing) | toast default system sound; near-default wav for sound-only |
 
