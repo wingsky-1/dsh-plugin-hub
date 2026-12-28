@@ -1512,6 +1512,178 @@ function registerClearF2RegressionCases(): void {
     expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
   });
 }
+function registerR04PrefetchIgnoreAbortCases(): void {
+  it("R2-R04-T01：预取忽略 AbortSignal 时，多次有效点击在有限时间内各自最多发一次且迟到响应不补发不回写", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    let releasePrefetch: (() => void) | null = null;
+    let prefetchSignal: AbortSignal | undefined;
+    let trapped = false;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/dsh-notifier/history" && !trapped) {
+        trapped = true;
+        prefetchSignal = init?.signal ?? undefined;
+        await new Promise<void>((resolve) => {
+          releasePrefetch = resolve;
+        });
+        return jsonResp({ ok: true, records: [] });
+      }
+      return ctrl.impl(input, init);
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    expect(trapped).toBe(true);
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+
+    await advance(3_200);
+    expect(prefetchSignal?.aborted).toBe(true);
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(3);
+
+    ctrl.historyAuto = [
+      mkTest(1_700_000_004_001, "AFTER-TIMEOUT-1"),
+      mkTest(1_700_000_004_002, "AFTER-TIMEOUT-2"),
+      mkTest(1_700_000_004_003, "AFTER-TIMEOUT-3"),
+    ];
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(3);
+
+    await act(async () => {
+      releasePrefetch!();
+      await flush();
+    });
+    await advance(5_000);
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(3);
+    expect(items(view.container)).toHaveLength(3);
+    expect(items(view.container).join("\n")).toContain("AFTER-TIMEOUT-3");
+  });
+
+  it("R2-R04-T02：预取超时且旧请求仍未释放时，后续新点击不被阻塞并立即发出唯一一次 POST", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    let releasePrefetch: (() => void) | null = null;
+    let trapped = false;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/dsh-notifier/history" && !trapped) {
+        trapped = true;
+        await new Promise<void>((resolve) => {
+          releasePrefetch = resolve;
+        });
+        return jsonResp({ ok: true, records: [] });
+      }
+      return ctrl.impl(input, init);
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    await advance(3_200);
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+
+    // 挂起预取仍未释放，再次点击应立即发送而不重新卡住
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+
+    await act(async () => {
+      releasePrefetch!();
+      await flush();
+    });
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+  });
+
+  it("R2-R04-T03：预取忽略 AbortSignal 期间卸载，超时与迟到响应均零 POST、零 GET、零提示", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    let releasePrefetch: (() => void) | null = null;
+    let prefetchSignal: AbortSignal | undefined;
+    let trapped = false;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/dsh-notifier/history" && !trapped) {
+        trapped = true;
+        prefetchSignal = init?.signal ?? undefined;
+        await new Promise<void>((resolve) => {
+          releasePrefetch = resolve;
+        });
+        return jsonResp({ ok: true, records: [] });
+      }
+      return ctrl.impl(input, init);
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    expect(trapped).toBe(true);
+
+    const postsBefore = ctrl.count("POST", "/api/dsh-notifier/test");
+    const getsBefore = ctrl.count("GET", "/api/dsh-notifier/history");
+    clearToasts();
+    view.unmount();
+
+    expect(prefetchSignal?.aborted).toBe(true);
+    await advance(5_000);
+    await act(async () => {
+      releasePrefetch!();
+      await flush();
+    });
+    await advance(10_000);
+
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(postsBefore);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(getsBefore);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("R2-R04-T04：预取忽略 AbortSignal 期间清空成功，旧点击失效不补发，清空后新发送正常送达", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    let releasePrefetch: (() => void) | null = null;
+    let prefetchSignal: AbortSignal | undefined;
+    let trapped = false;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/dsh-notifier/history" && !trapped) {
+        trapped = true;
+        prefetchSignal = init?.signal ?? undefined;
+        await new Promise<void>((resolve) => {
+          releasePrefetch = resolve;
+        });
+        return jsonResp({ ok: true, records: [] });
+      }
+      return ctrl.impl(input, init);
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+
+    await armAndConfirmClear(view.container);
+    expect(prefetchSignal?.aborted).toBe(true);
+
+    await advance(4_000);
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+
+    await act(async () => {
+      releasePrefetch!();
+      await flush();
+    });
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    ctrl.historyAuto = [mkTest(1_700_000_009_000, "POST-CLEAR-FRESH")];
+    await advance(1_000);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("POST-CLEAR-FRESH");
+  });
+}
+
 describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-BUG-01 / #20）", () => {
   const realFetch = globalThis.fetch;
   beforeEach(() => {
@@ -1532,4 +1704,5 @@ describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-
   registerClearUnmountCases();
   registerClearF1RegressionCases();
   registerClearF2RegressionCases();
+  registerR04PrefetchIgnoreAbortCases();
 });

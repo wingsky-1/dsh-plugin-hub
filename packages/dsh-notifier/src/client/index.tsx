@@ -370,6 +370,9 @@ const HISTORY_POLL_DELAYS_MS: readonly number[] = [
 const HISTORY_POLL_BUDGET_MS = 14_500;
 const HISTORY_FETCH_TIMEOUT_MS = 3_000;
 const CLEAR_RECONCILE_DELAYS_MS: readonly number[] = [250, 750, 1500];
+const STATUS_RETRY_DELAYS_MS: readonly number[] = [250, 750, 1500, 3000];
+const STATUS_FETCH_TIMEOUT_MS = 3_000;
+const STATUS_EARLY_SYNC_DELAY_MS = 200;
 
 /** 生成单条历史记录的稳定内容键（不依赖客户端时钟或首行 ts）。 */
 function historyEntryKey(entry: HistoryRecordView): string {
@@ -462,12 +465,13 @@ function fetchHistoryRecords(signal?: AbortSignal): Promise<HistoryRecordView[]>
   });
 }
 
-/** 拉取频道投递状态（per-channel 最近投递终态）。
+/** 拉取频道投递状态（per-channel 最近投递终态），支持取消信号。
  *  失败向上抛（调用方决定保留旧态而非清空状态行）。 */
-function fetchStatus(): Promise<ChannelStatusMap> {
-  return fetch(ROUTES.status, { headers: { accept: "application/json" } }).then(function (
-    r: Response,
-  ) {
+function fetchStatus(signal?: AbortSignal): Promise<ChannelStatusMap> {
+  return fetch(ROUTES.status, {
+    headers: { accept: "application/json" },
+    signal: signal,
+  }).then(function (r: Response) {
     return r.json().then(function (body: { channels?: unknown }) {
       assertOk(r, body);
       const channels: unknown = body.channels;
@@ -956,6 +960,13 @@ function SettingsCard() {
   const historyAppliedSeqRef = ReactHooks.useRef(0);
   const statusReqSeqRef = ReactHooks.useRef(0);
   const statusAppliedSeqRef = ReactHooks.useRef(0);
+  const statusSyncRef = ReactHooks.useRef({
+    id: 0,
+    earlyTimer: null as ReturnType<typeof setTimeout> | null,
+    retryTimer: null as ReturnType<typeof setTimeout> | null,
+    timeoutTimer: null as ReturnType<typeof setTimeout> | null,
+    ctrl: null as AbortController | null,
+  });
   const historyPollIdRef = ReactHooks.useRef(0);
   const testCycleIdRef = ReactHooks.useRef(0);
   const invalidatedCycleIdRef = ReactHooks.useRef(0);
@@ -970,6 +981,7 @@ function SettingsCard() {
     exhausted: boolean;
     prefetchCtrl: AbortController | null;
     prefetchTimer: ReturnType<typeof setTimeout> | null;
+    settlePrefetch: (() => void) | null;
   };
   const testCycleRef = ReactHooks.useRef(null as null | TestCycleState);
   const activeCyclesRef = ReactHooks.useRef(new Set<TestCycleState>());
@@ -1017,6 +1029,11 @@ function SettingsCard() {
     if (cycle.prefetchCtrl !== null) {
       cycle.prefetchCtrl.abort();
       cycle.prefetchCtrl = null;
+    }
+    if (cycle.settlePrefetch !== null) {
+      const settle = cycle.settlePrefetch;
+      cycle.settlePrefetch = null;
+      settle();
     }
   }
 
@@ -1127,20 +1144,20 @@ function SettingsCard() {
       // 但该快照可能已包含本次归档的测试记录，故仍从状态接口同步一次真实终态。
       poll.baseline = records.slice();
       poll.baselineFromFallback = true;
-      if (countTestsFrom(records, 0) > 0) loadStatus({ value: mountedRef.current });
+      if (countTestsFrom(records, 0) > 0) syncStatusWithRetry();
       return false;
     }
     const added = countNewTestEntries(poll.baseline, records);
     if (added > poll.lastNewCount) {
       poll.lastNewCount = added;
-      if (poll.ambiguous) loadStatus({ value: mountedRef.current });
+      if (poll.ambiguous) syncStatusWithRetry();
     }
     if (!poll.ambiguous && added >= poll.needed) {
       const cycleId = poll.cycleId;
       unresolvedTestRef.current = null;
       cancelHistoryPoll();
       settleCycleIfIdle(cycleId);
-      loadStatus({ value: mountedRef.current });
+      syncStatusWithRetry();
       return true;
     }
     return false;
@@ -1215,40 +1232,48 @@ function SettingsCard() {
     const seq = ++historyReqSeqRef.current;
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     cycle.prefetchCtrl = ctrl;
-    if (ctrl !== null) {
+    return new Promise<HistoryRecordView[] | null>(function (resolve) {
+      let settled = false;
+      const finish = (baseline: HistoryRecordView[] | null) => {
+        if (settled) return;
+        settled = true;
+        if (cycle.prefetchTimer !== null) {
+          clearTimeout(cycle.prefetchTimer);
+          cycle.prefetchTimer = null;
+        }
+        if (cycle.prefetchCtrl === ctrl) cycle.prefetchCtrl = null;
+        cycle.settlePrefetch = null;
+        cycle.baseline = baseline;
+        cycle.baselineReady = true;
+        resolve(baseline);
+      };
+      cycle.settlePrefetch = () => finish(null);
       cycle.prefetchTimer = setTimeout(function () {
         cycle.prefetchTimer = null;
-        if (cycle.prefetchCtrl === ctrl) ctrl.abort();
+        if (ctrl !== null && cycle.prefetchCtrl === ctrl) ctrl.abort();
+        finish(null);
       }, HISTORY_FETCH_TIMEOUT_MS);
-    }
-    return fetchHistoryRecords(ctrl ? ctrl.signal : undefined)
-      .then(function (records) {
-        if (cycle.prefetchTimer !== null) {
-          clearTimeout(cycle.prefetchTimer);
-          cycle.prefetchTimer = null;
-        }
-        if (cycle.prefetchCtrl === ctrl) cycle.prefetchCtrl = null;
-        if (!isCycleValid(cycle)) return null;
-        applyHistoryRecords(seq, records);
-        // A newer manual read may have completed while this prefetch was in flight.
-        // Use the newest accepted snapshot as the send-time baseline instead of
-        // letting a stale prefetch reintroduce history that the page already saw.
-        cycle.baseline =
-          seq >= historyAppliedSeqRef.current
-            ? records.slice()
-            : (rawHistoryRef.current?.slice() ?? null);
-        cycle.baselineReady = true;
-        return cycle.baseline;
-      })
-      .catch(function () {
-        if (cycle.prefetchTimer !== null) {
-          clearTimeout(cycle.prefetchTimer);
-          cycle.prefetchTimer = null;
-        }
-        if (cycle.prefetchCtrl === ctrl) cycle.prefetchCtrl = null;
-        cycle.baselineReady = true;
-        return null;
-      });
+      void fetchHistoryRecords(ctrl ? ctrl.signal : undefined)
+        .then(function (records) {
+          if (settled) return;
+          if (!isCycleValid(cycle)) {
+            finish(null);
+            return;
+          }
+          applyHistoryRecords(seq, records);
+          // A newer manual read may have completed while this prefetch was in flight.
+          // Use the newest accepted snapshot as the send-time baseline instead of
+          // letting a stale prefetch reintroduce history that the page already saw.
+          const nextBaseline =
+            seq >= historyAppliedSeqRef.current
+              ? records.slice()
+              : (rawHistoryRef.current?.slice() ?? null);
+          finish(nextBaseline);
+        })
+        .catch(function () {
+          finish(null);
+        });
+    });
   }
 
   function acquireTestCycle() {
@@ -1273,6 +1298,7 @@ function SettingsCard() {
       exhausted: false,
       prefetchCtrl: null,
       prefetchTimer: null,
+      settlePrefetch: null,
     };
     activeCyclesRef.current.add(cycle);
     testCycleRef.current = cycle;
@@ -1301,6 +1327,7 @@ function SettingsCard() {
     if (testCycleRef.current === cycle) cycle.exhausted = true;
     cancelHistoryPoll();
     settleCycleIfIdle(cycle.id);
+    syncStatusWithRetry();
   }
 
   function armHistoryPollDeadline(
@@ -1333,6 +1360,7 @@ function SettingsCard() {
     poll.deadline = Date.now() + HISTORY_POLL_BUDGET_MS;
     poll.attempt = 0;
     armHistoryPollDeadline(cycle, poll);
+    scheduleEarlyStatusSync();
   }
 
   function startGlobalTestHistoryPoll(
@@ -1373,6 +1401,7 @@ function SettingsCard() {
     // Enforce the overall archive-wait budget independently of fetch/AbortSignal
     // behavior. Some fetch adapters can ignore abort and leave the step promise pending.
     armHistoryPollDeadline(cycle, poll);
+    scheduleEarlyStatusSync();
 
     const step = () => {
       if (!isActive()) return;
@@ -1415,14 +1444,115 @@ function SettingsCard() {
     step();
   }
 
+  function clearStatusEarlyTimer() {
+    const sync = statusSyncRef.current;
+    if (sync.earlyTimer !== null) {
+      clearTimeout(sync.earlyTimer);
+      sync.earlyTimer = null;
+    }
+  }
+
+  function cancelStatusSync() {
+    const sync = statusSyncRef.current;
+    sync.id += 1;
+    clearStatusEarlyTimer();
+    if (sync.retryTimer !== null) {
+      clearTimeout(sync.retryTimer);
+      sync.retryTimer = null;
+    }
+    if (sync.timeoutTimer !== null) {
+      clearTimeout(sync.timeoutTimer);
+      sync.timeoutTimer = null;
+    }
+    if (sync.ctrl !== null) {
+      sync.ctrl.abort();
+      sync.ctrl = null;
+    }
+  }
+
+  function applyStatusMap(seq: number, map: ChannelStatusMap) {
+    if (!mountedRef.current || seq < statusAppliedSeqRef.current) return;
+    statusAppliedSeqRef.current = seq;
+    statusRef.current = map;
+    setStatusMap(map);
+  }
+
+  function runStatusFetchWithTimeout(syncId: number): Promise<boolean> {
+    const sync = statusSyncRef.current;
+    const seq = ++statusReqSeqRef.current;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    sync.ctrl = ctrl;
+    return new Promise<boolean>(function (resolve) {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (sync.timeoutTimer !== null) {
+          clearTimeout(sync.timeoutTimer);
+          sync.timeoutTimer = null;
+        }
+        if (sync.ctrl === ctrl) sync.ctrl = null;
+        resolve(ok);
+      };
+      sync.timeoutTimer = setTimeout(function () {
+        sync.timeoutTimer = null;
+        if (ctrl !== null && sync.ctrl === ctrl) ctrl.abort();
+        finish(false);
+      }, STATUS_FETCH_TIMEOUT_MS);
+      void fetchStatus(ctrl ? ctrl.signal : undefined)
+        .then(function (map) {
+          if (settled) return;
+          if (mountedRef.current && sync.id === syncId) applyStatusMap(seq, map);
+          finish(true);
+        })
+        .catch(function () {
+          finish(false);
+        });
+    });
+  }
+
+  function syncStatusWithRetry() {
+    if (!mountedRef.current) return;
+    cancelStatusSync();
+    const sync = statusSyncRef.current;
+    const syncId = sync.id;
+    let attempt = 0;
+
+    const isSyncActive = () => mountedRef.current && sync.id === syncId;
+
+    const step = () => {
+      if (!isSyncActive()) return;
+      void runStatusFetchWithTimeout(syncId).then(function (ok) {
+        if (ok || !isSyncActive()) return;
+        if (attempt >= STATUS_RETRY_DELAYS_MS.length) return;
+        const delay = STATUS_RETRY_DELAYS_MS[attempt]!;
+        attempt += 1;
+        sync.retryTimer = setTimeout(function () {
+          sync.retryTimer = null;
+          step();
+        }, delay);
+      });
+    };
+
+    step();
+  }
+
+  function scheduleEarlyStatusSync() {
+    if (!mountedRef.current) return;
+    clearStatusEarlyTimer();
+    const sync = statusSyncRef.current;
+    sync.earlyTimer = setTimeout(function () {
+      sync.earlyTimer = null;
+      syncStatusWithRetry();
+    }, STATUS_EARLY_SYNC_DELAY_MS);
+  }
+
   function loadStatus(alive: { value: boolean }) {
     const seq = ++statusReqSeqRef.current;
     fetchStatus()
       .then(function (map) {
-        if (!alive.value || !mountedRef.current || seq < statusAppliedSeqRef.current) return;
-        statusAppliedSeqRef.current = seq;
-        statusRef.current = map;
-        setStatusMap(map);
+        if (!alive.value) return;
+        applyStatusMap(seq, map);
       })
       .catch(function () {
         // 拉取失败保留已加载状态行（不清空——旧实现 catch → {} 会把
@@ -1502,6 +1632,7 @@ function SettingsCard() {
       clearStateRef.current.mountEpoch += 1;
       clearArmedTimer();
       cancelClearReconcile();
+      cancelStatusSync();
       clearStateRef.current.inFlightCycles.clear();
       resetTestCycle();
       historyAppliedSeqRef.current = ++historyReqSeqRef.current;

@@ -707,3 +707,299 @@ describe("SettingsCard：B3 刷新预算、跨周期晚归档与预取失败状�
     await runB3Case(scenario, disposers);
   });
 });
+
+function registerR03StatusRecoveryCases(disposers: Array<() => void>): void {
+  it("R2-R03-T01：历史持续不可读（EIO/500）时渠道状态仍独立刷新，不虚构历史且请求有界", async () => {
+    const oldTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const newTs = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(oldTs, "OLD-BEFORE-EIO", "ok")];
+    ctrl.statusAuto = { browser: { lastTs: oldTs, lastStatus: "ok" } };
+    globalThis.fetch = ctrl.impl;
+
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("10:00:00");
+
+    await clickAct(view.container, "通知记录");
+    ctrl.onHistory = (req) =>
+      req.resolve(jsonResp({ ok: false, error: { error: "历史记录读取失败" } }, 500));
+    ctrl.onPostTest = (req) => {
+      ctrl.statusAuto = { browser: { lastTs: newTs, lastStatus: "ok" } };
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    await advanceStepwiseTo(18_000);
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("OLD-BEFORE-EIO");
+
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递成功 · 10:00:05");
+
+    const settledStatus = ctrl.statusReads;
+    const settledHistory = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advanceStepwiseTo(20_000);
+    expect(ctrl.statusReads).toBe(settledStatus);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledHistory);
+  });
+
+  it("R2-R03-T02：历史归档失败（始终返回旧记录）且慢渠道延后更新状态，耗尽后仍独立同步并停止", async () => {
+    const oldTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const newTs = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(oldTs, "OLD-STATIC-ROW", "ok")];
+    ctrl.statusAuto = { browser: { lastTs: oldTs, lastStatus: "ok" } };
+    globalThis.fetch = ctrl.impl;
+
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+
+    await advanceStepwiseTo(5_000);
+    ctrl.statusAuto = {
+      browser: {
+        lastTs: newTs,
+        lastStatus: "failed",
+        lastError: { code: "reasonWebhookHttp", params: { status: 503 } },
+      },
+    };
+    await advanceStepwiseTo(13_000);
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("OLD-STATIC-ROW");
+
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递失败 · 10:00:05");
+    expect(view.container.querySelector(".dn-ch-failBadge")).not.toBeNull();
+
+    const settledStatus = ctrl.statusReads;
+    await advanceStepwiseTo(20_000);
+    expect(ctrl.statusReads).toBe(settledStatus);
+  });
+
+  it.each([
+    { label: "单次网络断连", failures: ["net"] as const },
+    { label: "连续两次失败（断连+500）", failures: ["net", "500"] as const },
+  ])("R2-R03-T03：状态请求短暂故障（$label）后有界重试恢复并停止", async ({ failures }) => {
+    const oldTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const newTs = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const ctrl = new ControlledFetch();
+    ctrl.statusAuto = { browser: { lastTs: oldTs, lastStatus: "ok" } };
+    globalThis.fetch = ctrl.impl;
+
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("10:00:00");
+
+    let failed = 0;
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [mkTest(newTs, "STATUS-DROP-TEST", "failed")];
+      ctrl.statusAuto = {
+        browser: {
+          lastTs: newTs,
+          lastStatus: "failed",
+          lastError: { code: "reasonWebhookHttp", params: { status: 502 } },
+        },
+      };
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    ctrl.onStatus = (req) => {
+      if (failed < failures.length) {
+        const kind = failures[failed]!;
+        failed += 1;
+        if (kind === "net") req.reject(new Error("status network drop"));
+        else req.resolve(jsonResp({ ok: false, error: "status 500" }, 500));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, channels: { ...ctrl.statusAuto } }));
+    };
+
+    const startReads = ctrl.statusReads;
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "发送测试通知");
+    await advanceStepwiseTo(6_000);
+
+    expect(failed).toBe(failures.length);
+    expect(ctrl.statusReads - startReads).toBeGreaterThanOrEqual(failures.length + 1);
+
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递失败 · 10:00:05");
+
+    const settledStatus = ctrl.statusReads;
+    await advanceStepwiseTo(20_000);
+    expect(ctrl.statusReads).toBe(settledStatus);
+  });
+
+  it("R2-R03-T04：重试恢复后迟到旧状态响应不得回退，持续失败时重试有界且保留旧态", async () => {
+    const t0 = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const t1 = new Date(2026, 0, 1, 10, 0, 1).getTime();
+    const t2 = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const ctrl = new ControlledFetch();
+    ctrl.statusAuto = { browser: { lastTs: t0, lastStatus: "ok" } };
+    let releaseOldStatus: (() => void) | null = null;
+    let holdNextStatus = false;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/dsh-notifier/status" && holdNextStatus) {
+        holdNextStatus = false;
+        // 模拟类似真实宿主 window.after：已收到旧响应但延迟交付（忽略 abort）
+        await new Promise<void>((resolve) => {
+          releaseOldStatus = resolve;
+        });
+        return jsonResp({ ok: true, channels: { browser: { lastTs: t1, lastStatus: "ok" } } });
+      }
+      return ctrl.impl(input, init);
+    };
+
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知记录");
+
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [mkTest(t1, "SEND-1", "ok")];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    holdNextStatus = true;
+    await clickAct(view.container, "发送测试通知");
+    expect(releaseOldStatus).not.toBeNull();
+
+    let droppedOnce = false;
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [mkTest(t1, "SEND-1", "ok"), mkTest(t2, "SEND-2", "failed")];
+      ctrl.statusAuto = {
+        browser: {
+          lastTs: t2,
+          lastStatus: "failed",
+          lastError: { code: "reasonWebhookHttp", params: { status: 500 } },
+        },
+      };
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    ctrl.onStatus = (req) => {
+      if (!droppedOnce) {
+        droppedOnce = true;
+        req.reject(new Error("transient drop"));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, channels: { ...ctrl.statusAuto } }));
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    await advanceStepwiseTo(2_000);
+    expect(droppedOnce).toBe(true);
+
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递失败 · 10:00:05");
+
+    // 释放第一次发送挂起的旧状态响应，不得回退到 10:00:01 ok
+    await act(async () => {
+      releaseOldStatus!();
+      await flush();
+    });
+    expect(view.container.textContent ?? "").toContain("最近投递失败 · 10:00:05");
+    expect(view.container.textContent ?? "").not.toContain("最近投递成功");
+
+    // 持续失败时必须有界停止并保留旧态
+    const beforePermaFail = ctrl.statusReads;
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [
+        mkTest(t1, "SEND-1", "ok"),
+        mkTest(t2, "SEND-2", "failed"),
+        mkTest(t2 + 1000, "SEND-3", "ok"),
+      ];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    ctrl.onStatus = (req) => req.reject(new Error("persistent status down"));
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "发送测试通知");
+    await advanceStepwiseTo(10_000);
+    const afterBounded = ctrl.statusReads;
+    expect(afterBounded - beforePermaFail).toBeGreaterThan(1);
+    expect(afterBounded - beforePermaFail).toBeLessThanOrEqual(6);
+
+    await advanceStepwiseTo(20_000);
+    expect(ctrl.statusReads).toBe(afterBounded);
+
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递失败 · 10:00:05");
+  });
+
+  it("R2-R03-T05：状态重试等待或请求在途期间卸载，立即清理定时器与请求且卸载后零副作用", async () => {
+    const t0 = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const t1 = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const ctrl = new ControlledFetch();
+    ctrl.statusAuto = { browser: { lastTs: t0, lastStatus: "ok" } };
+    globalThis.fetch = ctrl.impl;
+
+    // 场景 A：状态请求失败进入退避等待期间卸载，退避定时器被立即清理且不再发起重试
+    const view1 = await mountSettingsCard(apply, disposers);
+    await clickAct(view1.container, "通知记录");
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [mkTest(t1, "UNMOUNT-DURING-RETRY", "ok")];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    ctrl.onStatus = (req) => req.reject(new Error("drop before unmount"));
+
+    await clickAct(view1.container, "发送测试通知");
+    const timersWithRetry = vi.getTimerCount();
+    const readsBeforeUnmount = ctrl.statusReads;
+    view1.unmount();
+
+    expect(vi.getTimerCount()).toBe(timersWithRetry - 1);
+    await advanceStepwiseTo(20_000);
+    expect(ctrl.statusReads).toBe(readsBeforeUnmount);
+
+    // 场景 B：状态请求在途挂起期间卸载，立即中止 signal 并清理超时定时器
+    const ctrl2 = new ControlledFetch();
+    ctrl2.statusAuto = { browser: { lastTs: t0, lastStatus: "ok" } };
+    globalThis.fetch = ctrl2.impl;
+    const view2 = await mountSettingsCard(apply, disposers);
+    await clickAct(view2.container, "通知记录");
+
+    let heldInFlightStatus: RecordedFetch | null = null;
+    ctrl2.onPostTest = (req) => {
+      ctrl2.historyAuto = [mkTest(t1, "UNMOUNT-IN-FLIGHT-STATUS", "ok")];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    ctrl2.onStatus = (req) => {
+      heldInFlightStatus = req;
+    };
+
+    await clickAct(view2.container, "发送测试通知");
+    expect(heldInFlightStatus).not.toBeNull();
+    const timersWithInFlight = vi.getTimerCount();
+    const reads2BeforeUnmount = ctrl2.statusReads;
+    view2.unmount();
+
+    expect(heldInFlightStatus!.signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(timersWithInFlight - 1);
+    await advanceStepwiseTo(20_000);
+    expect(ctrl2.statusReads).toBe(reads2BeforeUnmount);
+  });
+}
+
+describe("SettingsCard：S1-R03 渠道状态独立刷新与断连有界恢复", () => {
+  const realFetch = globalThis.fetch;
+  const realEventSource = globalThis.EventSource;
+  const disposers: Array<() => void> = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date(2026, 0, 1, 10, 0, 0));
+    globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearToasts();
+    for (const d of disposers.splice(0)) d();
+    globalThis.fetch = realFetch;
+    globalThis.EventSource = realEventSource;
+    vi.useRealTimers();
+  });
+
+  registerR03StatusRecoveryCases(disposers);
+});
