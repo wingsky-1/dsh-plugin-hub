@@ -375,6 +375,129 @@ test("win32 resolves full npm cmd-shim script with ENDLOCAL chain and falls back
   assert.deepEqual(recovered, { command: "D:\\node.exe", prefixArgs: [npmEntry] });
 });
 
+test("win32 does not split escaped ^& / ^| or line continuations and keeps normal & chains and quoted carets", () => {
+  const shimDir = "C:\\Bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const decoy = `${shimDir}\\old\\pnpm.cjs`;
+  const active = `${shimDir}\\active\\pnpm.cjs`;
+  const quotedCaret = "C:\\dir^name\\pnpm.cjs";
+  const files = { [decoy]: "", [active]: "", [quotedCaret]: "" };
+
+  const rejectedCases = [
+    ["escaped ampersand only", '@echo usage ^& node "%~dp0old\\pnpm.cjs"'],
+    ["escaped pipe only", '@echo usage ^| node "%~dp0old\\pnpm.cjs"'],
+    ["line continuation only", '@echo usage ^\r\nnode "%~dp0old\\pnpm.cjs"'],
+  ];
+  for (const [label, body] of rejectedCases) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { PATH: shimDir, PATHEXT: ".CMD" },
+          execPath: "D:\\node.exe",
+          ...fakeFs({ ...files, [shim]: `@echo off\r\n${body}\r\n` }),
+        }),
+      /未找到可用的 pnpm CLI/,
+      label,
+    );
+  }
+
+  const recoveryCases = [
+    [
+      "escaped ampersand before real node",
+      '@echo usage ^& node "%~dp0old\\pnpm.cjs"\r\nnode "%~dp0active\\pnpm.cjs" %*',
+      active,
+    ],
+    [
+      "escaped pipe before real node",
+      '@echo usage ^| node "%~dp0old\\pnpm.cjs"\r\nnode "%~dp0active\\pnpm.cjs" %*',
+      active,
+    ],
+    [
+      "line continuation before real node",
+      '@echo usage ^\r\nnode "%~dp0old\\pnpm.cjs"\r\nnode "%~dp0active\\pnpm.cjs" %*',
+      active,
+    ],
+    ["unescaped ampersand chain", '@echo text & node "%~dp0active\\pnpm.cjs" %*', active],
+    ["quoted path containing caret", `node "${quotedCaret}" %*`, quotedCaret],
+  ];
+  for (const [label, body, expected] of recoveryCases) {
+    const got = resolvePnpmInvocation({
+      platform: "win32",
+      env: { PATH: shimDir, PATHEXT: ".CMD" },
+      execPath: "D:\\node.exe",
+      ...fakeFs({ ...files, [shim]: `@echo off\r\n${body}\r\n` }),
+    });
+    assert.deepEqual(got, { command: "D:\\node.exe", prefixArgs: [expected] }, label);
+  }
+
+  const fallbackDir = "C:\\FallbackBin";
+  const fallbackExe = `${fallbackDir}\\pnpm.exe`;
+  const fellBack = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: `${shimDir};${fallbackDir}`, PATHEXT: ".CMD;.EXE" },
+    execPath: "D:\\node.exe",
+    ...fakeFs({
+      ...files,
+      [shim]: '@echo off\r\n@echo usage ^| node "%~dp0old\\pnpm.cjs"\r\n',
+      [fallbackExe]: "",
+    }),
+  });
+  assert.deepEqual(fellBack, { command: fallbackExe, prefixArgs: [] });
+});
+
+test("win32 only skips explicitly allowed standalone Node flags and rejects unknown or mode-changing options", () => {
+  const shimDir = "C:\\Bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const decoy = `${shimDir}\\old\\pnpm.cjs`;
+  const active = `${shimDir}\\active\\pnpm.cjs`;
+  const files = { [decoy]: "", [active]: "" };
+
+  const rejectedFlags = [
+    ["--run script name", 'node --run "%~dp0old\\pnpm.cjs"'],
+    ["unknown long flag", 'node --not-a-real-flag "%~dp0old\\pnpm.cjs"'],
+    ["unknown long flag with equals", 'node --unknown-opt=1 "%~dp0old\\pnpm.cjs"'],
+    ["mode-changing --test", 'node --test "%~dp0old\\pnpm.cjs"'],
+    ["mode-changing --watch", 'node --watch "%~dp0old\\pnpm.cjs"'],
+    ["invalid equals on allowed flag", 'node --no-deprecation=1 "%~dp0old\\pnpm.cjs"'],
+  ];
+  for (const [label, body] of rejectedFlags) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { PATH: shimDir, PATHEXT: ".CMD" },
+          execPath: "D:\\node.exe",
+          ...fakeFs({ ...files, [shim]: `@echo off\r\n${body}\r\n` }),
+        }),
+      /未找到可用的 pnpm CLI/,
+      label,
+    );
+  }
+
+  const recoveryCases = [
+    [
+      "--run followed by valid node call",
+      'node --run "%~dp0old\\pnpm.cjs"\r\nnode "%~dp0active\\pnpm.cjs" %*',
+    ],
+    [
+      "unknown flag followed by valid node call",
+      'node --not-a-real-flag "%~dp0old\\pnpm.cjs"\r\nnode "%~dp0active\\pnpm.cjs" %*',
+    ],
+    ["allowed --no-deprecation", 'node --no-deprecation "%~dp0active\\pnpm.cjs" %*'],
+    ["allowed --no-warnings", 'node --no-warnings "%~dp0active\\pnpm.cjs" %*'],
+  ];
+  for (const [label, body] of recoveryCases) {
+    const got = resolvePnpmInvocation({
+      platform: "win32",
+      env: { PATH: shimDir, PATHEXT: ".CMD" },
+      execPath: "D:\\node.exe",
+      ...fakeFs({ ...files, [shim]: `@echo off\r\n${body}\r\n` }),
+    });
+    assert.deepEqual(got, { command: "D:\\node.exe", prefixArgs: [active] }, label);
+  }
+});
+
 if (process.platform === "win32") {
   test("Windows real subprocess preserves exact argv across spaces, Chinese, quotes, empty args, and shell metacharacters", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "dsh pnpm 实测 "));

@@ -21,37 +21,7 @@ const PNPM_JS_ENTRY = /^pnpm\.(?:cjs|mjs|js)$/i;
 const BATCH_COMMENT_RE = /^\s*(?:@?rem(?:\s|$)|::)/i;
 const NODE_LAUNCHER_BASENAME_RE = /^node(?:\.exe)?$/i;
 const NODE_LAUNCHER_VAR_RE = /^%(?:_prog|node|node_exe)%$/i;
-const DISALLOWED_LONG_FLAGS = new Set([
-  "--check",
-  "--conditions",
-  "--cpu-prof-dir",
-  "--diagnostic-dir",
-  "--dns-result-order",
-  "--env-file",
-  "--env-file-if-exists",
-  "--eval",
-  "--heap-prof-dir",
-  "--heapsnapshot-signal",
-  "--help",
-  "--import",
-  "--input-type",
-  "--inspect-publish-uid",
-  "--loader",
-  "--max-http-header-size",
-  "--openssl-config",
-  "--print",
-  "--redirect-warnings",
-  "--require",
-  "--test-name-pattern",
-  "--test-reporter",
-  "--test-reporter-destination",
-  "--test-shard",
-  "--title",
-  "--tls-cipher-list",
-  "--use-largepages",
-  "--v8-options",
-  "--version",
-]);
+const ALLOWED_NODE_FLAGS = new Set(["--no-deprecation", "--no-warnings", "--enable-source-maps"]);
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const FALLBACK_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
 const DIRECT_PNPM_EXTENSIONS = new Set([".exe", ".com"]);
@@ -93,20 +63,36 @@ function expandShimVars(value, shimDir) {
   return value.replace(/%~dp0/gi, () => `${shimDir}\\`).replace(/%dp0%/gi, () => `${shimDir}\\`);
 }
 
+function isBatchSeparator(ch) {
+  return ch === "&" || ch === "|";
+}
+
+function endsWithUnquotedCaret(line) {
+  let inQuotes = false;
+  let escaped = false;
+  for (const ch of line) {
+    const wasEscaped = escaped;
+    escaped = !wasEscaped && !inQuotes && ch === "^";
+    if (!wasEscaped && ch === '"') inQuotes = !inQuotes;
+  }
+  return escaped;
+}
+
 function splitBatchSegments(line) {
   const segments = [];
   let current = "";
   let inQuotes = false;
+  let escaped = false;
   for (const ch of line) {
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-      current += ch;
-    } else if (!inQuotes && (ch === "&" || ch === "|")) {
+    const wasEscaped = escaped;
+    escaped = !wasEscaped && !inQuotes && ch === "^";
+    if (!wasEscaped && !inQuotes && isBatchSeparator(ch)) {
       segments.push(current);
       current = "";
-    } else {
-      current += ch;
+      continue;
     }
+    if (!wasEscaped && ch === '"') inQuotes = !inQuotes;
+    current += ch;
   }
   segments.push(current);
   return segments;
@@ -118,6 +104,7 @@ function tokenizeBatchSegment(segment) {
   let hasToken = false;
   let inQuotes = false;
   for (const ch of segment) {
+    if (!inQuotes && ch === "^") return null;
     if (ch === '"') {
       inQuotes = !inQuotes;
       hasToken = true;
@@ -143,10 +130,8 @@ function isNodeLauncher(token) {
   return NODE_LAUNCHER_BASENAME_RE.test(pathWin32.basename(token));
 }
 
-function isIgnorableNodeFlag(token) {
-  if (!token.startsWith("--") || token === "--") return false;
-  const name = token.split("=", 1)[0].toLowerCase();
-  return !DISALLOWED_LONG_FLAGS.has(name);
+function isAllowedNodeFlag(token) {
+  return ALLOWED_NODE_FLAGS.has(token.toLowerCase());
 }
 
 function extractNodeScriptArg(tokens) {
@@ -159,7 +144,7 @@ function extractNodeScriptArg(tokens) {
   }
   if (!isNodeLauncher(launcher)) return undefined;
   index += 1;
-  while (index < tokens.length && isIgnorableNodeFlag(tokens[index])) {
+  while (index < tokens.length && isAllowedNodeFlag(tokens[index])) {
     index += 1;
   }
   const script = tokens[index];
@@ -178,8 +163,14 @@ function candidateFromSegment(segment, shimDir) {
 
 function collectShimCandidates(text, shimDir) {
   const candidates = [];
+  let skipContinuation = false;
   for (const line of text.split(/\r?\n/)) {
-    if (BATCH_COMMENT_RE.test(line)) continue;
+    if (!skipContinuation && BATCH_COMMENT_RE.test(line)) continue;
+    const continuesNext = endsWithUnquotedCaret(line);
+    if (skipContinuation || continuesNext) {
+      skipContinuation = continuesNext;
+      continue;
+    }
     for (const segment of splitBatchSegments(line)) {
       const candidate = candidateFromSegment(segment, shimDir);
       if (candidate !== undefined) candidates.push(candidate);
