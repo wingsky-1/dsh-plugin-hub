@@ -755,3 +755,199 @@ test("CLI plan lists shard ids and writes shards JSON to GITHUB_OUTPUT", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const QUALITY_CLI = path.join(ROOT, "ci", "quality.mjs");
+
+function createQualityWorkspace(dir, { runnerExit = 0 } = {}) {
+  mkdirSync(path.join(dir, "ci"), { recursive: true });
+  mkdirSync(path.join(dir, "packages", "dsh-demo", "src"), { recursive: true });
+  writeFileSync(
+    path.join(dir, "packages", "dsh-demo", "package.json"),
+    JSON.stringify({ name: "@wingsky-1/dsh-demo", version: "0.0.1" }),
+    "utf8",
+  );
+  writeFileSync(
+    path.join(dir, "packages", "dsh-demo", "src", "a.ts"),
+    "export const a = 1;\n",
+    "utf8",
+  );
+  writeFileSync(
+    path.join(dir, "ci", "policy.json"),
+    JSON.stringify({
+      schema: 1,
+      protectedPaths: ["ci/**"],
+      quality: {
+        global: { lintWarnings: 0, complexity: { cyclomatic: 10, cognitive: 15 } },
+        coverage: { include: ["packages/*/src/**/*.ts"], exclude: [] },
+        mutation: { exclude: [], excludedMutations: [] },
+        packages: {
+          "dsh-demo": {
+            coverage: { lines: 0, branches: 0, functions: 0, statements: 0 },
+            mutation: { score: 0 },
+          },
+        },
+      },
+    }),
+    "utf8",
+  );
+  writeFileSync(
+    path.join(dir, "ci", "runner.mjs"),
+    `console.log("stub-runner:" + process.argv.slice(2).join(" ")); process.exit(${runnerExit});\n`,
+    "utf8",
+  );
+}
+
+function createFakeQualityPnpmEnv(baseDir, recordFile, behavior = {}) {
+  const cliDir = path.join(baseDir, "pnpm cli");
+  const shimDir = path.join(baseDir, "pnpm shim");
+  mkdirSync(cliDir, { recursive: true });
+  mkdirSync(shimDir, { recursive: true });
+  const cli = path.join(cliDir, "pnpm.cjs");
+  writeFileSync(
+    cli,
+    [
+      'const fs = require("node:fs");',
+      'const path = require("node:path");',
+      "const argv = process.argv.slice(2);",
+      `const recordFile = ${JSON.stringify(recordFile)};`,
+      `const behavior = ${JSON.stringify(behavior)};`,
+      "const calls = fs.existsSync(recordFile) ? JSON.parse(fs.readFileSync(recordFile, 'utf8')) : [];",
+      "calls.push({ argv, cwd: process.cwd(), proxy: process.env.NODE_USE_ENV_PROXY ?? null });",
+      "fs.writeFileSync(recordFile, JSON.stringify(calls, null, 2), 'utf8');",
+      "if (argv[0] === 'test:contract') { process.exit(Number(behavior.contractExit ?? 0)); }",
+      "if (argv[0] === 'exec' && argv[1] === 'vitest') {",
+      "  if (behavior.writeCoverage !== false) {",
+      "    fs.mkdirSync(path.join(process.cwd(), 'coverage'), { recursive: true });",
+      "    fs.writeFileSync(path.join(process.cwd(), 'coverage', 'coverage-summary.json'), '{}', 'utf8');",
+      "  }",
+      "  process.exit(Number(behavior.coverageExit ?? 0));",
+      "}",
+      "if (argv[0] === 'exec' && argv[1] === 'stryker') {",
+      "  const cfgPath = path.resolve(process.cwd(), argv[3]);",
+      "  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));",
+      "  const shouldWrite = behavior.writeOnRetryOnly ? cfg.vitest.related === false : behavior.writeMutation !== false;",
+      "  if (shouldWrite) {",
+      "    const out = path.resolve(process.cwd(), cfg.jsonReporter.fileName);",
+      "    fs.mkdirSync(path.dirname(out), { recursive: true });",
+      "    fs.writeFileSync(out, JSON.stringify({ files: {} }), 'utf8');",
+      "  }",
+      "  process.exit(Number(behavior.strykerExit ?? 0));",
+      "}",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const env = { ...process.env, NODE_USE_ENV_PROXY: "1" };
+  delete env.npm_execpath;
+  delete env.NPM_EXECPATH;
+  if (process.platform === "win32") {
+    const shim = path.join(shimDir, "pnpm.cmd");
+    writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${cli}" %*\r\n`, "utf8");
+    env.PATH = `${shimDir};${process.env.PATH ?? ""}`;
+    env.PATHEXT = ".CMD;.EXE";
+  } else {
+    const shim = path.join(shimDir, "pnpm");
+    writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, {
+      encoding: "utf8",
+      mode: 0o755,
+    });
+    env.PATH = `${shimDir}:${process.env.PATH ?? ""}`;
+  }
+  return env;
+}
+
+test("CLI coverage invokes pnpm via resolved entrypoint, strips NODE_USE_ENV_PROXY, and propagates failures", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "quality-cov- "));
+  try {
+    createQualityWorkspace(dir);
+    const recordFile = path.join(dir, "calls.json");
+    const env = createFakeQualityPnpmEnv(dir, recordFile);
+    const ok = spawnSync(process.execPath, [QUALITY_CLI, "coverage"], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`);
+    const calls = JSON.parse(readFileSync(recordFile, "utf8"));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].argv.slice(0, 4), ["exec", "vitest", "run", "--coverage"]);
+    assert.equal(calls[0].proxy, null);
+
+    const failEnv = createFakeQualityPnpmEnv(dir, path.join(dir, "fail-calls.json"), {
+      coverageExit: 1,
+    });
+    const failed = spawnSync(process.execPath, [QUALITY_CLI, "coverage"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: failEnv,
+    });
+    assert.equal(failed.status, 1, `${failed.stdout}\n${failed.stderr}`);
+
+    const missingEnv = { ...process.env, PATH: "" };
+    delete missingEnv.Path;
+    delete missingEnv.npm_execpath;
+    delete missingEnv.NPM_EXECPATH;
+    const missing = spawnSync(process.execPath, [QUALITY_CLI, "coverage"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: missingEnv,
+    });
+    assert.equal(missing.status, 2, `${missing.stdout}\n${missing.stderr}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI shard invokes Stryker through resolved pnpm and retries with full testInclude when empty", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "quality-shard- "));
+  try {
+    createQualityWorkspace(dir);
+    const recordFile = path.join(dir, "shard-calls.json");
+    const env = createFakeQualityPnpmEnv(dir, recordFile, { writeOnRetryOnly: true });
+    const res = spawnSync(process.execPath, [QUALITY_CLI, "shard", "--id", "dsh-demo-entry"], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+    const calls = JSON.parse(readFileSync(recordFile, "utf8"));
+    assert.equal(calls.length, 2, "expected initial related run + retry run");
+    assert.deepEqual(calls[0].argv.slice(0, 3), ["exec", "stryker", "run"]);
+    assert.equal(calls[0].proxy, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI measure invokes runner, test:contract, and coverage in order and stops on failure", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "quality-measure- "));
+  try {
+    createQualityWorkspace(dir);
+    const recordFile = path.join(dir, "measure-calls.json");
+    const env = createFakeQualityPnpmEnv(dir, recordFile);
+    const ok = spawnSync(process.execPath, [QUALITY_CLI, "measure"], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`);
+    assert.match(ok.stdout, /stub-runner:local --all/);
+    const calls = JSON.parse(readFileSync(recordFile, "utf8"));
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0].argv, ["test:contract"]);
+    assert.deepEqual(calls[1].argv.slice(0, 4), ["exec", "vitest", "run", "--coverage"]);
+
+    const failRecord = path.join(dir, "measure-fail-calls.json");
+    const failEnv = createFakeQualityPnpmEnv(dir, failRecord, { contractExit: 1 });
+    const failed = spawnSync(process.execPath, [QUALITY_CLI, "measure"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: failEnv,
+    });
+    assert.equal(failed.status, 1, `${failed.stdout}\n${failed.stderr}`);
+    const failCalls = JSON.parse(readFileSync(failRecord, "utf8"));
+    assert.equal(failCalls.length, 1, "coverage must not run after test:contract fails");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

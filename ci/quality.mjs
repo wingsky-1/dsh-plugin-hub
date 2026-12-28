@@ -13,6 +13,7 @@ import path, { matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
 import { childEnv } from "./env.mjs";
 import { qualityUnits } from "./plan.mjs";
+import { resolvePnpmInvocation } from "./pnpm.mjs";
 import { COVERAGE_PROJECTS, PACKAGE_LAYERS, ROOT_LAYERS } from "./test-layers.mjs";
 
 const QUALITY_SOURCE_LAYERS = ["unit", "integration", "client-unit", "client-dom"];
@@ -515,6 +516,20 @@ function describeChildResult(res) {
   return typeof res?.status === "number" ? `exit ${res.status}` : "no exit status";
 }
 
+function spawnTool(command, args, options = {}) {
+  const env = childEnv(options.env);
+  const spawnOptions = { ...options, env };
+  try {
+    if (command === "pnpm") {
+      const invocation = resolvePnpmInvocation({ env });
+      return spawnSync(invocation.command, [...invocation.prefixArgs, ...args], spawnOptions);
+    }
+    return spawnSync(command, args, spawnOptions);
+  } catch (err) {
+    return { status: null, error: err, signal: null };
+  }
+}
+
 function appendGithubOutput(shards) {
   const outputFile = process.env.GITHUB_OUTPUT;
   if (!outputFile) return;
@@ -559,9 +574,8 @@ function shardCommand(options) {
   rmSync(reportFile, { force: true });
   const runStryker = (candidate) => {
     writeFileSync(path.join(root, configRel), `${JSON.stringify(candidate, null, 2)}\n`, "utf8");
-    return spawnSync("pnpm", ["exec", "stryker", "run", configRel], {
+    return spawnTool("pnpm", ["exec", "stryker", "run", configRel], {
       stdio: "inherit",
-      env: childEnv(),
     });
   };
 
@@ -589,7 +603,7 @@ function runCoverage() {
   const projects = COVERAGE_PROJECTS.flatMap((project) => ["--project", project]);
   const args = ["exec", "vitest", "run", "--coverage", ...projects];
   console.log(`[quality] coverage: pnpm ${args.join(" ")}`);
-  const res = spawnSync("pnpm", args, { cwd, stdio: "inherit", env: childEnv() });
+  const res = spawnTool("pnpm", args, { cwd, stdio: "inherit" });
   const code = exitCodeFor(res);
   if (code !== 0) {
     console.error(`[quality] coverage: vitest ${describeChildResult(res)}`);
@@ -610,7 +624,7 @@ function measureCommand() {
   ];
   for (const [label, command, args] of steps) {
     console.log(`[quality] measure: ${label} ...`);
-    const res = spawnSync(command, args, { cwd, stdio: "inherit", env: childEnv() });
+    const res = spawnTool(command, args, { cwd, stdio: "inherit" });
     const code = exitCodeFor(res);
     if (code !== 0) {
       console.error(`[quality] measure: ${label} failed (${describeChildResult(res)})`);

@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { CHECKS } from "./manifest.mjs";
 import { childEnv } from "./env.mjs";
 import { computePlan, discoverUnits, qualityUnits } from "./plan.mjs";
+import { resolvePnpmInvocation } from "./pnpm.mjs";
 import { comparePolicy, redLineProblems } from "./policy-compare.mjs";
 
 const NOOP_UNIT = "__noop__";
@@ -310,12 +311,22 @@ function planCommand(options) {
   return code;
 }
 
-function spawnTask(command, check) {
-  const [file, ...args] = command;
+function resolveTaskInvocation(file, args, env) {
+  if (file !== "pnpm") return { file, args };
+  const invocation = resolvePnpmInvocation({ env });
+  return { file: invocation.command, args: [...invocation.prefixArgs, ...args] };
+}
+
+export function spawnTask(command, check, runtime = {}) {
+  const [rawFile, ...rawArgs] = command;
   const timeoutMs = Number(check.timeoutSeconds) * 1000;
-  const options = { stdio: "inherit", env: childEnv() };
+  const env = childEnv(runtime.env);
+  const options = { stdio: runtime.stdio ?? "inherit", env };
+  if (runtime.cwd !== undefined) options.cwd = runtime.cwd;
+  if (runtime.encoding !== undefined) options.encoding = runtime.encoding;
   if (Number.isFinite(timeoutMs) && timeoutMs > 0) options.timeout = timeoutMs;
   try {
+    const { file, args } = resolveTaskInvocation(rawFile, rawArgs, env);
     return spawnSync(file, args, options);
   } catch (err) {
     return { status: null, error: err, signal: null };
