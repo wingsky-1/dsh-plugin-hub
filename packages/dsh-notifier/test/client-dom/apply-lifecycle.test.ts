@@ -1161,6 +1161,357 @@ function registerClearUnmountCases(): void {
     expect(toasts().join("\n")).toContain("已清空 2 条通知记录");
   });
 }
+
+function registerClearF1RegressionCases(): void {
+  it("F1-T01：DELETE 在途刷新早回旧快照且清空后首读失败，网络恢复后旧记录不得残留", async () => {
+    const ctrl = new ControlledFetch();
+    const oldRec = mkTest(1_700_000_000_100, "PREVIOUS-ROW-EARLY");
+    ctrl.historyAuto = [oldRec];
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    expect(items(view.container).join("\n")).toContain("PREVIOUS-ROW-EARLY");
+
+    await armAndConfirmClear(view.container);
+    expect(heldDelete).not.toBeNull();
+
+    // 服务端尚未完成删除时点击刷新，旧快照在 DELETE 响应前即返回
+    await clickAct(view.container, "刷新");
+    expect(items(view.container).join("\n")).toContain("PREVIOUS-ROW-EARLY");
+
+    // 服务端实际清空，清空后首次重读模拟单次网络故障
+    ctrl.historyAuto = [];
+    let reloadFailed = false;
+    ctrl.onHistory = (req) => {
+      if (!reloadFailed) {
+        reloadFailed = true;
+        req.reject(new Error("transient reload error"));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 1 }));
+      await flush();
+    });
+
+    expect(reloadFailed).toBe(true);
+    expect(toasts().join("\n")).toContain("已清空 1 条通知记录");
+    expect(items(view.container)).toEqual([]);
+
+    await advance(2_000);
+    expect(items(view.container)).toEqual([]);
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(15_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("F1-T02：DELETE 在途刷新迟回旧快照且清空后首读失败，旧记录不得复活且重读有界", async () => {
+    const ctrl = new ControlledFetch();
+    const oldRec = mkTest(1_700_000_000_200, "PREVIOUS-ROW-LATE");
+    ctrl.historyAuto = [oldRec];
+    let heldDelete: RecordedFetch | null = null;
+    let heldStaleGet: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await armAndConfirmClear(view.container);
+    ctrl.onHistory = (req) => {
+      heldStaleGet = req;
+    };
+    await clickAct(view.container, "刷新");
+    expect(heldStaleGet).not.toBeNull();
+
+    ctrl.historyAuto = [];
+    let reloadFailed = false;
+    ctrl.onHistory = (req) => {
+      if (!reloadFailed) {
+        reloadFailed = true;
+        req.reject(new Error("transient reload error"));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 1 }));
+      await flush();
+    });
+    expect(reloadFailed).toBe(true);
+    expect(items(view.container)).toEqual([]);
+
+    // 释放清空前捕获的旧快照，不得复活已删除记录
+    await act(async () => {
+      heldStaleGet!.resolve(jsonResp({ ok: true, records: [oldRec] }));
+      await flush();
+    });
+    expect(items(view.container)).toEqual([]);
+
+    await advance(2_000);
+    expect(items(view.container)).toEqual([]);
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(15_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("F1-T03：清空后已显示合法新通知，自动重读短暂失败后仍保留并在恢复后保持一致", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_000_100, "OLD-ROW")];
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      ctrl.historyAuto = [];
+      heldDelete = req;
+    };
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [mkTest(1_700_000_001_000, "NEW-AFTER-CLEAR")];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await armAndConfirmClear(view.container);
+    await clickAct(view.container, "发送测试通知");
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("NEW-AFTER-CLEAR");
+
+    let reloadFailed = false;
+    ctrl.onHistory = (req) => {
+      if (!reloadFailed) {
+        reloadFailed = true;
+        req.reject(new Error("transient reload drop"));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 1 }));
+      await flush();
+    });
+
+    expect(reloadFailed).toBe(true);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("NEW-AFTER-CLEAR");
+
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("NEW-AFTER-CLEAR");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(15_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("F1-T04：清空后短暂读取失败恢复，归档中的合法新通知最终自动显示一次且轮询停止", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_000_100, "OLD-ROW")];
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      ctrl.historyAuto = [];
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await armAndConfirmClear(view.container);
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+
+    let failCount = 0;
+    ctrl.onHistory = (req) => {
+      if (failCount < 2) {
+        failCount += 1;
+        req.reject(new Error("transient history fail"));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 1 }));
+      await flush();
+    });
+
+    await advance(1_500);
+    expect(failCount).toBe(2);
+    ctrl.historyAuto = [mkTest(1_700_000_003_000, "RECOVERED-AFTER-CLEAR")];
+    await advance(3_000);
+
+    const list = items(view.container);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toContain("RECOVERED-AFTER-CLEAR");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+}
+
+function registerClearF2RegressionCases(): void {
+  it.each([
+    { label: "清空先失败、预取后返回", failClearFirst: true },
+    { label: "预取先返回、清空后失败", failClearFirst: false },
+  ])(
+    "F2-T01/F2-T02：首发送等待预取期间发起清空并再次发送，随后清空失败（$label）准确发出两次 POST",
+    async ({ failClearFirst }) => {
+      const ctrl = new ControlledFetch();
+      globalThis.fetch = ctrl.impl;
+      const view = await mountHistoryTab();
+      let firstPrefetch: RecordedFetch | null = null;
+      let heldDelete: RecordedFetch | null = null;
+      ctrl.onHistory = (req) => {
+        firstPrefetch = req;
+        ctrl.onHistory = null;
+      };
+      ctrl.onDeleteHistory = (req) => {
+        heldDelete = req;
+      };
+
+      await clickAct(view.container, "发送测试通知");
+      expect(firstPrefetch).not.toBeNull();
+      expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+
+      await armAndConfirmClear(view.container);
+      expect(heldDelete).not.toBeNull();
+
+      await clickAct(view.container, "发送测试通知");
+      expect(firstPrefetch!.signal?.aborted).toBe(false);
+
+      if (failClearFirst) {
+        await act(async () => {
+          heldDelete!.resolve(jsonResp({ ok: false, error: "busy" }, 500));
+          await flush();
+        });
+        await act(async () => {
+          firstPrefetch!.resolve(jsonResp({ ok: true, records: [] }));
+          await flush();
+        });
+      } else {
+        await act(async () => {
+          firstPrefetch!.resolve(jsonResp({ ok: true, records: [] }));
+          await flush();
+        });
+        await act(async () => {
+          heldDelete!.resolve(jsonResp({ ok: false, error: "busy" }, 500));
+          await flush();
+        });
+      }
+
+      expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+      expect(toasts().join("\n")).toContain("清空失败");
+
+      ctrl.historyAuto = [mkTest(1_700_000_001_000, "SEND-1"), mkTest(1_700_000_002_000, "SEND-2")];
+      await advance(2_000);
+      expect(items(view.container)).toHaveLength(2);
+      const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+      await advance(20_000);
+      expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+    },
+  );
+
+  it("F2-T03：清空成功时中止旧预取且即便旧预取迟回也不补发，而清空后新发送照常送达并归档", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    let firstPrefetch: RecordedFetch | null = null;
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onHistory = (req) => {
+      firstPrefetch = req;
+      ctrl.onHistory = null;
+    };
+    ctrl.onDeleteHistory = (req) => {
+      ctrl.historyAuto = [];
+      heldDelete = req;
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    await armAndConfirmClear(view.container);
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 0 }));
+      await flush();
+    });
+    expect(firstPrefetch!.signal?.aborted).toBe(true);
+    // 即使旧预取迟回 resolve，也不得再补发第一次 POST
+    await act(async () => {
+      firstPrefetch!.resolve(jsonResp({ ok: true, records: [] }));
+      await flush();
+    });
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+
+    ctrl.historyAuto = [mkTest(1_700_000_004_000, "SECOND-POST-SURVIVED")];
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("SECOND-POST-SURVIVED");
+  });
+
+  it("F2-T04：等待预取与清空在途期间卸载，迟到的预取与清空回调均不触发补发、GET 或提示", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    let heldPrefetch: RecordedFetch | null = null;
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onHistory = (req) => {
+      heldPrefetch = req;
+      ctrl.onHistory = null;
+    };
+    ctrl.onDeleteHistory = (req) => {
+      heldDelete = req;
+    };
+
+    await clickAct(view.container, "发送测试通知");
+    await armAndConfirmClear(view.container);
+    expect(heldPrefetch).not.toBeNull();
+    expect(heldDelete).not.toBeNull();
+
+    view.unmount();
+    clearToasts();
+    const postsAfterUnmount = ctrl.count("POST", "/api/dsh-notifier/test");
+    const getsAfterUnmount = ctrl.count("GET", "/api/dsh-notifier/history");
+
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: false, error: "busy" }, 500));
+      heldPrefetch!.resolve(jsonResp({ ok: true, records: [] }));
+      await flush();
+    });
+    await advance(16_000);
+
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(postsAfterUnmount);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(getsAfterUnmount);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("F2-T05：已有 POST 发出后清空失败，不得重复提交该次 POST 且原轮询可正常归档", async () => {
+    const ctrl = new ControlledFetch();
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+
+    await armAndConfirmClear(view.container);
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: false, error: "disk-busy" }, 500));
+      await flush();
+    });
+
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    expect(toasts().join("\n")).toContain("清空失败");
+
+    ctrl.historyAuto = [mkTest(1_700_000_002_000, "SINGLE-POST-ARCHIVED")];
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("SINGLE-POST-ARCHIVED");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+  });
+}
 describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-BUG-01 / #20）", () => {
   const realFetch = globalThis.fetch;
   beforeEach(() => {
@@ -1179,4 +1530,6 @@ describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-
   registerB2HExtraCases();
   registerClearTimingCases();
   registerClearUnmountCases();
+  registerClearF1RegressionCases();
+  registerClearF2RegressionCases();
 });
