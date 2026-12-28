@@ -1945,6 +1945,233 @@ function registerClearF3RegressionCases(): void {
     expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(getsBefore);
     expect(toasts()).toEqual([]);
   });
+
+  it.each([
+    { variant: "no-clear", withClear: false, holdPrefetch: false, earlyResponse: false },
+    { variant: "clear-early-response", withClear: true, holdPrefetch: false, earlyResponse: true },
+    { variant: "clear-staggered", withClear: true, holdPrefetch: false, earlyResponse: false },
+    { variant: "clear-held-prefetch", withClear: true, holdPrefetch: true, earlyResponse: false },
+  ])(
+    "F3-T08：$variant 场景下第二次 POST 响应迟到（首次已归档记账），不得重复抵扣旧记录",
+    async ({ withClear, holdPrefetch, earlyResponse }) => {
+      const ctrl = new ControlledFetch();
+      let heldDelete: RecordedFetch | null = null;
+      let heldPrefetch: RecordedFetch | null = null;
+      let heldSecondPost: RecordedFetch | null = null;
+      ctrl.onDeleteHistory = (req) => {
+        heldDelete = req;
+      };
+      globalThis.fetch = ctrl.impl;
+      const view = await mountHistoryTab();
+      const baseStatus = ctrl.statusReads;
+
+      if (holdPrefetch) {
+        ctrl.onHistory = (req) => {
+          heldPrefetch = req;
+          ctrl.onHistory = null;
+        };
+      }
+      await clickAct(view.container, "发送测试通知");
+      if (withClear) await armAndConfirmClear(view.container);
+      if (heldPrefetch !== null) {
+        await act(async () => {
+          heldPrefetch!.resolve(jsonResp({ ok: true, records: [] }));
+          await flush();
+        });
+      }
+
+      ctrl.onPostTest = (req) => {
+        heldSecondPost = req;
+      };
+      await clickAct(view.container, "发送测试通知");
+      if (heldDelete !== null) {
+        await act(async () => {
+          heldDelete!.resolve(jsonResp({ ok: false, error: "busy" }, 500));
+          await flush();
+        });
+      }
+      expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+
+      const recA = mkTest(1_700_000_080_000, "LATE-POST-A");
+      const recB = mkTest(1_700_000_080_600, "LATE-POST-B");
+      ctrl.historyAuto = [recA];
+      if (!earlyResponse) {
+        await advance(600);
+        expect(items(view.container)).toHaveLength(1);
+      }
+
+      await act(async () => {
+        heldSecondPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+        await flush();
+      });
+      await advance(600);
+      ctrl.historyAuto = [recA, recB];
+      await advance(3_000);
+
+      const shown = items(view.container);
+      expect(shown).toHaveLength(2);
+      expect(shown[0]).toContain("LATE-POST-B");
+      expect(shown[1]).toContain("LATE-POST-A");
+      expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+      expect(ctrl.statusReads).toBeGreaterThan(baseStatus);
+
+      const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+      await advance(20_000);
+      expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+    },
+  );
+
+  it("F3-T09：A/B POST 响应乱序且归档乱序（清空失败），B 先归档记账后迟到的 POST A 仍完整等待 A", async () => {
+    const ctrl = new ControlledFetch();
+    let heldDelete: RecordedFetch | null = null;
+    let heldFirstPost: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    ctrl.onPostTest = (req) => {
+      heldFirstPost = req;
+      ctrl.onPostTest = null;
+    };
+    await clickAct(view.container, "发送测试通知");
+    await armAndConfirmClear(view.container);
+    await clickAct(view.container, "发送测试通知");
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: false, error: "busy" }, 500));
+      await flush();
+    });
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+
+    const recB = mkTest(1_700_000_090_600, "OUT-OF-ORDER-B");
+    const recA = mkTest(1_700_000_090_100, "OUT-OF-ORDER-A");
+    ctrl.historyAuto = [recB];
+    await advance(600);
+    expect(items(view.container)).toHaveLength(1);
+
+    await act(async () => {
+      heldFirstPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      await flush();
+    });
+    await advance(600);
+    ctrl.historyAuto = [recB, recA];
+    await advance(3_000);
+
+    const shown = items(view.container);
+    expect(shown).toHaveLength(2);
+    expect(shown.join("\n")).toContain("OUT-OF-ORDER-A");
+    expect(shown.join("\n")).toContain("OUT-OF-ORDER-B");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("F3-T10：无清空场景下第二次 POST 响应迟到且两条记录内容完全相同，同一记录跨 POST 最多抵扣一次", async () => {
+    const ctrl = new ControlledFetch();
+    let heldSecondPost: RecordedFetch | null = null;
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    ctrl.onPostTest = (req) => {
+      heldSecondPost = req;
+    };
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+
+    const identical = mkTest(1_700_000_100_000, "LATE-IDENTICAL");
+    ctrl.historyAuto = [identical];
+    await advance(600);
+    expect(items(view.container)).toHaveLength(1);
+
+    await act(async () => {
+      heldSecondPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      await flush();
+    });
+    await advance(600);
+    expect(items(view.container)).toHaveLength(1);
+
+    ctrl.historyAuto = [identical, { ...identical }];
+    await advance(3_000);
+
+    expect(items(view.container)).toHaveLength(2);
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("F3-T11：第二次 POST 返回前两条记录均已归档，首次结算仅消费一条，次发送入账后立即收敛零多余轮询", async () => {
+    const ctrl = new ControlledFetch();
+    let heldSecondPost: RecordedFetch | null = null;
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    ctrl.onPostTest = (req) => {
+      heldSecondPost = req;
+    };
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+
+    const recA = mkTest(1_700_000_110_000, "BOTH-EARLY-A");
+    const recB = mkTest(1_700_000_110_200, "BOTH-EARLY-B");
+    ctrl.historyAuto = [recA, recB];
+    await advance(600);
+    expect(items(view.container)).toHaveLength(2);
+
+    await act(async () => {
+      heldSecondPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      await flush();
+    });
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("F3-T12：首次已归档记账后清空成功并删盘，迟到的清空后 POST 仍能正常匹配新记录且不复活旧记录", async () => {
+    const ctrl = new ControlledFetch();
+    let heldDelete: RecordedFetch | null = null;
+    let heldSecondPost: RecordedFetch | null = null;
+    ctrl.onDeleteHistory = (req) => {
+      ctrl.historyAuto = [];
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    await armAndConfirmClear(view.container);
+    ctrl.onPostTest = (req) => {
+      heldSecondPost = req;
+    };
+    await clickAct(view.container, "发送测试通知");
+
+    const sameShape = mkTest(1_700_000_120_000, "SAME-AFTER-CLEAR");
+    ctrl.historyAuto = [sameShape];
+    await advance(600);
+    expect(items(view.container)).toHaveLength(1);
+
+    ctrl.historyAuto = [];
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 1 }));
+      await flush();
+    });
+    expect(items(view.container)).toEqual([]);
+
+    await act(async () => {
+      heldSecondPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      await flush();
+    });
+    ctrl.historyAuto = [{ ...sameShape }];
+    await advance(2_000);
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("SAME-AFTER-CLEAR");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
 }
 
 describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-BUG-01 / #20）", () => {

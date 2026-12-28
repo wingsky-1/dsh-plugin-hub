@@ -460,6 +460,45 @@ function findNewTestIndices(
   return multisetNewTestIndices(before, after, beforeKeys, resolvedAfterKeys);
 }
 
+type ConsumedTestCredit = {
+  cycleId: number;
+  key: string;
+};
+
+/** 从候选新增 test 下标中扣除已被其他发送消费过的记录（按内容键 1 对 1 扣减）。 */
+function unconsumedTestIndices(
+  baseline: readonly HistoryRecordView[],
+  extraConsumed: readonly ConsumedTestCredit[],
+  records: readonly HistoryRecordView[],
+  recordKeys: readonly string[],
+): number[] {
+  const candidates = findNewTestIndices(baseline, records, recordKeys);
+  if (extraConsumed.length === 0 || candidates.length === 0) return candidates;
+  const consumedCounts = new Map<string, number>();
+  for (let i = 0; i < extraConsumed.length; i += 1) {
+    const key = extraConsumed[i]!.key;
+    consumedCounts.set(key, (consumedCounts.get(key) ?? 0) + 1);
+  }
+  const available: number[] = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const idx = candidates[i]!;
+    const key = recordKeys[idx]!;
+    const prev = consumedCounts.get(key) ?? 0;
+    if (prev > 0) consumedCounts.set(key, prev - 1);
+    else available.push(idx);
+  }
+  return available;
+}
+
+function pruneConsumedCredits(
+  credits: readonly ConsumedTestCredit[],
+  maxCycleId: number,
+): ConsumedTestCredit[] {
+  return credits.filter(function (credit) {
+    return credit.cycleId > maxCycleId;
+  });
+}
+
 /** 统计相对于发送前快照新增的 kind==="test" 记录条数。 */
 function countNewTestEntries(
   before: readonly HistoryRecordView[],
@@ -994,6 +1033,7 @@ function SettingsCard() {
     baselinePromise: Promise<HistoryRecordView[] | null> | null;
     baseline: HistoryRecordView[] | null;
     baselineReady: boolean;
+    extraConsumed: ConsumedTestCredit[];
     inFlightPosts: number;
     exhausted: boolean;
     prefetchCtrl: AbortController | null;
@@ -1005,6 +1045,7 @@ function SettingsCard() {
     cycleId: number;
     baseline: HistoryRecordView[] | null;
     baselineFromFallback: boolean;
+    extraConsumed: ConsumedTestCredit[];
     deadline: number;
     ambiguous: boolean;
     lastNewCount: number;
@@ -1119,7 +1160,9 @@ function SettingsCard() {
   function resetTestCyclesUpTo(maxCycleId: number) {
     invalidatedCycleIdRef.current = Math.max(invalidatedCycleIdRef.current, maxCycleId);
     pendingSendsRef.current = pendingSendsRef.current.filter(function (entry) {
-      return entry.cycleId > maxCycleId;
+      if (entry.cycleId <= maxCycleId) return false;
+      entry.extraConsumed = pruneConsumedCredits(entry.extraConsumed, maxCycleId);
+      return true;
     });
     if (pendingSendsRef.current.length === 0) {
       cancelHistoryPoll();
@@ -1130,6 +1173,8 @@ function SettingsCard() {
       if (activeCycle.id <= maxCycleId) {
         clearPrefetch(activeCycle);
         activeCyclesRef.current.delete(activeCycle);
+      } else {
+        activeCycle.extraConsumed = pruneConsumedCredits(activeCycle.extraConsumed, maxCycleId);
       }
     });
     const cycle = testCycleRef.current;
@@ -1165,45 +1210,76 @@ function SettingsCard() {
     }
   }
 
+  function recordCreditIfVisible(
+    baseline: readonly HistoryRecordView[] | null,
+    extraConsumed: ConsumedTestCredit[],
+    hit: number,
+    credit: ConsumedTestCredit,
+    records: readonly HistoryRecordView[],
+    recordKeys: readonly string[],
+  ) {
+    if (baseline === null) return;
+    if (unconsumedTestIndices(baseline, extraConsumed, records, recordKeys).includes(hit)) {
+      extraConsumed.push(credit);
+    }
+  }
+
+  function propagateClaimedHit(
+    hit: number,
+    credit: ConsumedTestCredit,
+    records: readonly HistoryRecordView[],
+    recordKeys: readonly string[],
+    current: readonly PendingTestSend[],
+    startIndex: number,
+  ) {
+    for (let j = startIndex; j < current.length; j += 1) {
+      const other = current[j]!;
+      recordCreditIfVisible(other.baseline, other.extraConsumed, hit, credit, records, recordKeys);
+    }
+    activeCyclesRef.current.forEach(function (activeCycle) {
+      if (!activeCycle.baselineReady) return;
+      recordCreditIfVisible(
+        activeCycle.baseline,
+        activeCycle.extraConsumed,
+        hit,
+        credit,
+        records,
+        recordKeys,
+      );
+    });
+  }
+
   function reconcilePendingEntry(
     entry: PendingTestSend,
     records: HistoryRecordView[],
     recordKeys: readonly string[],
-    claimed: Set<number>,
-  ): { settled: boolean; shouldSyncStatus: boolean } {
+  ): { settled: boolean; shouldSyncStatus: boolean; hit: number | null } {
     if (entry.baseline === null) {
       // 基线不明时首次读到的快照只用作基准，绝不把既有旧记录误判为本次测试结果；
       // 但该快照可能已包含本次归档的测试记录，故仍从状态接口同步一次真实终态。
       entry.baseline = records.slice();
       entry.baselineFromFallback = true;
-      return { settled: false, shouldSyncStatus: countTestsFrom(records, 0) > 0 };
+      entry.extraConsumed = [];
+      return { settled: false, shouldSyncStatus: countTestsFrom(records, 0) > 0, hit: null };
     }
-    const candidates = findNewTestIndices(entry.baseline, records, recordKeys);
+    const available = unconsumedTestIndices(
+      entry.baseline,
+      entry.extraConsumed,
+      records,
+      recordKeys,
+    );
     if (entry.ambiguous) {
-      const unclaimed = candidates.filter(function (idx) {
-        return !claimed.has(idx);
-      }).length;
-      if (unclaimed > entry.lastNewCount) {
-        entry.lastNewCount = unclaimed;
-        return { settled: false, shouldSyncStatus: true };
+      if (available.length > entry.lastNewCount) {
+        entry.lastNewCount = available.length;
+        return { settled: false, shouldSyncStatus: true, hit: null };
       }
-      return { settled: false, shouldSyncStatus: false };
+      return { settled: false, shouldSyncStatus: false, hit: null };
     }
-    const hit = candidates.find(function (idx) {
-      return !claimed.has(idx);
-    });
+    const hit = available[0];
     if (hit !== undefined) {
-      claimed.add(hit);
-      return { settled: true, shouldSyncStatus: true };
+      return { settled: true, shouldSyncStatus: true, hit: hit };
     }
-    if (
-      candidates.some(function (idx) {
-        return claimed.has(idx);
-      })
-    ) {
-      entry.baseline = records.slice();
-    }
-    return { settled: false, shouldSyncStatus: false };
+    return { settled: false, shouldSyncStatus: false, hit: null };
   }
 
   function clearRecoveredUnresolved(records: HistoryRecordView[], settledCount: number) {
@@ -1218,22 +1294,34 @@ function SettingsCard() {
     const current = pendingSendsRef.current;
     if (current.length === 0) return false;
     const recordKeys = records.map(historyEntryKey);
-    const claimed = new Set<number>();
     const remaining: PendingTestSend[] = [];
     const settledCycles = new Set<number>();
+    let settledCount = 0;
     let shouldSyncStatus = false;
 
     for (let i = 0; i < current.length; i += 1) {
       const entry = current[i]!;
-      const outcome = reconcilePendingEntry(entry, records, recordKeys, claimed);
+      const outcome = reconcilePendingEntry(entry, records, recordKeys);
       if (outcome.shouldSyncStatus) shouldSyncStatus = true;
-      if (outcome.settled) settledCycles.add(entry.cycleId);
-      else remaining.push(entry);
+      if (outcome.settled && outcome.hit !== null) {
+        settledCount += 1;
+        settledCycles.add(entry.cycleId);
+        propagateClaimedHit(
+          outcome.hit,
+          { cycleId: entry.cycleId, key: recordKeys[outcome.hit]! },
+          records,
+          recordKeys,
+          current,
+          i + 1,
+        );
+      } else {
+        remaining.push(entry);
+      }
     }
 
     pendingSendsRef.current = remaining;
     if (remaining.length === 0) {
-      clearRecoveredUnresolved(records, claimed.size);
+      clearRecoveredUnresolved(records, settledCount);
       cancelHistoryPoll();
     } else if (settledCycles.size > 0 && historyPollRef.current !== null) {
       armHistoryPollDeadline(historyPollRef.current);
@@ -1382,6 +1470,7 @@ function SettingsCard() {
       baselinePromise: null,
       baseline: null,
       baselineReady: false,
+      extraConsumed: [],
       inFlightPosts: 0,
       exhausted: false,
       prefetchCtrl: null,
@@ -1493,6 +1582,7 @@ function SettingsCard() {
       cycleId: cycle.id,
       baseline: baseline,
       baselineFromFallback: false,
+      extraConsumed: cycle.extraConsumed.slice(),
       deadline: Date.now() + HISTORY_POLL_BUDGET_MS,
       ambiguous: ambiguous,
       lastNewCount: 0,
