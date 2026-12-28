@@ -82,6 +82,8 @@ export type HistoryRecordView = {
   kind: string;
   title: string;
   message: string;
+  /** 全局测试通知归属关联标识（可选；旧服务端或非全局测试记录缺省）。 */
+  testId?: string;
   /** 被压制的原因；真正投递出去时缺省。 */
   suppressed?: string;
   /** 逐出口投递明细（结构由 rows.tsx deliveryLines 经 reason-text 解释）。 */
@@ -169,6 +171,7 @@ export type PutResult = {
  * 调用点按有无 channelId 区分两套（dry-run 恒带 channelId）。 */
 export type SendTestResult = {
   sseConnections?: unknown;
+  testId?: unknown;
   channelId?: unknown;
   status?: unknown;
   reason?: unknown;

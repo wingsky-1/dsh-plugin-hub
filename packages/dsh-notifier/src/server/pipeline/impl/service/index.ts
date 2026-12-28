@@ -132,6 +132,9 @@ class NotificationPipeline {
       title: request.title,
       message: request.body,
     };
+    if (typeof request.testId === "string" && request.testId.trim().length > 0) {
+      entry.testId = request.testId;
+    }
     if ("suppressed" in outcome) {
       entry.suppressed = outcome.suppressed;
     } else {

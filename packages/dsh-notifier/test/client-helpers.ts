@@ -55,6 +55,7 @@ export interface TestHistoryItem {
   readonly kind: string;
   readonly title: string;
   readonly message: string;
+  readonly testId?: string;
   readonly channels?: ReadonlyArray<{
     readonly channelId: string;
     readonly status: string;
@@ -76,11 +77,13 @@ export const mkTest = (
   title: string,
   status: "ok" | "failed" | "skipped" = "ok",
   channelId = "browser",
+  testId?: string,
 ): TestHistoryItem => ({
   ts,
   kind: "test",
   title,
   message: "测试消息",
+  ...(testId === undefined ? {} : { testId }),
   channels: [{ channelId, status }],
 });
 

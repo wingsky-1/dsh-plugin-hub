@@ -209,31 +209,57 @@ afterEach(() => {
 });
 
 describe("POST /test：测试通知走同一条裁决管线", () => {
-  it("没有 body 时按全频道测试：提交固定的 test 文案，并报出服务端真实的 SSE 句柄数", async () => {
+  it("没有 body 时按全频道测试：提交固定的 test 文案与唯一 testId，并报出服务端真实的 SSE 句柄数", async () => {
     streamHub.install({ logger: makeLogger() });
     streamHub.handle(makeReq({ method: "GET" }), makeSseRes(), makeRemoteAccess());
 
     const { rec, json, pipeline } = await post({});
     expect(rec.status).toBe(200);
+    const body = json() as { ok: boolean; sseConnections: number; testId?: unknown };
+    expect(typeof body.testId).toBe("string");
+    expect((body.testId as string).length).toBeGreaterThan(0);
+    expect(body).toEqual({ ok: true, sseConnections: 1, testId: body.testId });
     expect(pipeline.submitted).toEqual([
-      { kind: "test", title: "DSH：测试通知", body: "通知链路工作正常（此通知来自测试按钮）" },
+      {
+        kind: "test",
+        title: "DSH：测试通知",
+        body: "通知链路工作正常（此通知来自测试按钮）",
+        testId: body.testId,
+      },
     ]);
-    expect(json()).toEqual({ ok: true, sseConnections: 1 });
+  });
+
+  it("连续全局测试生成不同的服务端 testId，且忽略客户端伪造的 testId", async () => {
+    const first = await post({ body: { testId: "forged-client-id" } });
+    const second = await post({});
+    const firstBody = first.json() as { testId?: unknown };
+    const secondBody = second.json() as { testId?: unknown };
+
+    expect(typeof firstBody.testId).toBe("string");
+    expect(typeof secondBody.testId).toBe("string");
+    expect(firstBody.testId).not.toBe("forged-client-id");
+    expect(firstBody.testId).not.toBe(secondBody.testId);
+    expect(first.pipeline.submitted[0]).toMatchObject({ testId: firstBody.testId });
+    expect(second.pipeline.submitted[0]).toMatchObject({ testId: secondBody.testId });
   });
 
   it("readLocale=en 时测试通知使用英文标题与已审正文", async () => {
-    const { pipeline } = await postEnglish({});
+    const { json, pipeline } = await postEnglish({});
+    const body = json() as { testId?: unknown };
+    expect(typeof body.testId).toBe("string");
     expect(pipeline.submitted).toEqual([
       {
         kind: "test",
         title: "DSH: Test notification",
         body: "Notifications are working (sent using the test button)",
+        testId: body.testId,
       },
     ]);
   });
 
-  it("带 channelId 时只多一个 onlyChannel（指定出口不能变成另一条通知文案）", async () => {
-    const { pipeline } = await post({ body: { channelId: "bark:main" } });
+  it("带 channelId 时只多一个 onlyChannel，且不生成或返回全局 testId", async () => {
+    const { json, pipeline } = await post({ body: { channelId: "bark:main" } });
+    expect(json()).toEqual({ ok: true, sseConnections: 0 });
     expect(pipeline.submitted).toEqual([
       {
         kind: "test",
@@ -306,10 +332,17 @@ describe("POST /test：body 读不出来时 fail-closed（不许当成「没给 
   });
 
   it("纯空白 body 仍是「没给 body」：按全频道测试受理，不判畸形", async () => {
-    const { rec, pipeline } = await post({ rawBody: "   \n\t " });
+    const { rec, json, pipeline } = await post({ rawBody: "   \n\t " });
     expect(rec.status).toBe(200);
+    const body = json() as { testId?: unknown };
+    expect(typeof body.testId).toBe("string");
     expect(pipeline.submitted).toEqual([
-      { kind: "test", title: "DSH：测试通知", body: "通知链路工作正常（此通知来自测试按钮）" },
+      {
+        kind: "test",
+        title: "DSH：测试通知",
+        body: "通知链路工作正常（此通知来自测试按钮）",
+        testId: body.testId,
+      },
     ]);
   });
 });

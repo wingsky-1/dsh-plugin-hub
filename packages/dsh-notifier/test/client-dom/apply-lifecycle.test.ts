@@ -299,6 +299,9 @@ async function mountHistoryTab() {
 function registerBasicRefreshCases(): void {
   it("首读空后归档：仅发一次 POST，有界重试后自动显示并刷新状态后停止", async () => {
     const ctrl = new ControlledFetch();
+    ctrl.onPostTest = (req) => {
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-basic-1" }));
+    };
     globalThis.fetch = ctrl.impl;
     const view = await mountHistoryTab();
     const baseGets = ctrl.count("GET", "/api/dsh-notifier/history");
@@ -306,7 +309,7 @@ function registerBasicRefreshCases(): void {
     await clickAct(view.container, "发送测试通知");
     expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
     expect(items(view.container)).toEqual([]);
-    ctrl.historyAuto = [mkTest(1_700_000_001_000, "R12-NEW-TEST")];
+    ctrl.historyAuto = [mkTest(1_700_000_001_000, "R12-NEW-TEST", "ok", "browser", "tid-basic-1")];
     await advance(300);
     expect(items(view.container).join("\n")).toContain("R12-NEW-TEST");
     expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
@@ -319,8 +322,10 @@ function registerBasicRefreshCases(): void {
   it("首读已有结果（POST 受理时产生新记录）：立即显示且不再继续轮询", async () => {
     const ctrl = new ControlledFetch();
     ctrl.onPostTest = (req) => {
-      ctrl.historyAuto = [mkTest(1_700_000_002_000, "R12-FAST-TEST")];
-      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      ctrl.historyAuto = [
+        mkTest(1_700_000_002_000, "R12-FAST-TEST", "ok", "browser", "tid-basic-2"),
+      ];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-basic-2" }));
     };
     globalThis.fetch = ctrl.impl;
     const view = await mountHistoryTab();
@@ -2104,24 +2109,30 @@ function registerClearF3RegressionCases(): void {
   it("F3-T11：第二次 POST 返回前两条记录均已归档，首次结算仅消费一条，次发送入账后立即收敛零多余轮询", async () => {
     const ctrl = new ControlledFetch();
     let heldSecondPost: RecordedFetch | null = null;
+    let postSeq = 0;
+    ctrl.onPostTest = (req) => {
+      postSeq += 1;
+      if (postSeq === 1) {
+        req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-f3-t11-a" }));
+        return;
+      }
+      heldSecondPost = req;
+    };
     globalThis.fetch = ctrl.impl;
     const view = await mountHistoryTab();
 
     await clickAct(view.container, "发送测试通知");
-    ctrl.onPostTest = (req) => {
-      heldSecondPost = req;
-    };
     await clickAct(view.container, "发送测试通知");
     expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
 
-    const recA = mkTest(1_700_000_110_000, "BOTH-EARLY-A");
-    const recB = mkTest(1_700_000_110_200, "BOTH-EARLY-B");
+    const recA = mkTest(1_700_000_110_000, "BOTH-EARLY-A", "ok", "browser", "tid-f3-t11-a");
+    const recB = mkTest(1_700_000_110_200, "BOTH-EARLY-B", "ok", "browser", "tid-f3-t11-b");
     ctrl.historyAuto = [recA, recB];
     await advance(600);
     expect(items(view.container)).toHaveLength(2);
 
     await act(async () => {
-      heldSecondPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      heldSecondPost!.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-f3-t11-b" }));
       await flush();
     });
     const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
@@ -2196,4 +2207,308 @@ describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-
   registerClearF2RegressionCases();
   registerR04PrefetchIgnoreAbortCases();
   registerClearF3RegressionCases();
+  registerR01TestIdExactCases();
+  registerR01CompatAndMixedCases();
 });
+
+function registerR01TestIdExactCases(): void {
+  it("R01-T01：精确 testId 模式 LOCAL 先到、FOREIGN 后到，归档即停且零多余历史 GET", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.onPostTest = (req) => {
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-local-1" }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    ctrl.historyAuto = [mkTest(1_700_000_201_000, "LOCAL-FIRST", "ok", "browser", "tid-local-1")];
+    await advance(300);
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("LOCAL-FIRST");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+
+    ctrl.historyAuto = [
+      ...ctrl.historyAuto,
+      mkTest(1_700_000_201_500, "FOREIGN-LATER", "ok", "browser", "tid-foreign-1"),
+    ];
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("R01-T02：FOREIGN 先归档且 LOCAL 延迟 6.9s，精确 testId 不误停并自动显示全部记录后零多余 GET", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.onPostTest = (req) => {
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-local-j10" }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    const baseStatus = ctrl.statusReads;
+
+    await clickAct(view.container, "发送测试通知");
+    await advance(1_500);
+    const foreign = mkTest(1_700_000_202_000, "J10-FOREIGN", "ok", "browser", "tid-foreign-j10");
+    ctrl.historyAuto = [foreign];
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("J10-FOREIGN");
+
+    await advance(3_400);
+    const local = mkTest(1_700_000_208_900, "J10-LOCAL", "ok", "browser", "tid-local-j10");
+    ctrl.historyAuto = [foreign, local];
+    await advance(2_000);
+
+    const shown = items(view.container);
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toContain("J10-LOCAL");
+    expect(shown[1]).toContain("J10-FOREIGN");
+    expect(ctrl.statusReads).toBeGreaterThan(baseStatus);
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("R01-T03：多条 FOREIGN 与无关 done 插入后 LOCAL 才归档，仍精确收敛并显示全部合法记录", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.onPostTest = (req) => {
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-local-multi" }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    const f1 = mkTest(1_700_000_203_000, "FOREIGN-1", "ok", "browser", "tid-f-1");
+    const f2 = mkTest(1_700_000_203_100, "FOREIGN-2", "ok", "browser", "tid-f-2");
+    const doneRow = { ts: 1_700_000_203_200, kind: "done", title: "TASK-DONE", message: "完成" };
+    ctrl.historyAuto = [f1, f2, doneRow];
+    await advance(2_500);
+    expect(items(view.container)).toHaveLength(3);
+
+    const local = mkTest(
+      1_700_000_206_000,
+      "LOCAL-AFTER-MULTI",
+      "ok",
+      "browser",
+      "tid-local-multi",
+    );
+    ctrl.historyAuto = [f1, f2, doneRow, local];
+    await advance(2_000);
+
+    const shown = items(view.container);
+    expect(shown).toHaveLength(4);
+    expect(shown[0]).toContain("LOCAL-AFTER-MULTI");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("R01-T04：同标题、同正文、同时间戳仅 testId 不同时，仍精确区分外端与本端归档", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.onPostTest = (req) => {
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-same-local" }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    const sameTs = 1_700_000_204_000;
+    const foreignSame = mkTest(sameTs, "DSH：测试通知", "ok", "browser", "tid-same-foreign");
+    ctrl.historyAuto = [foreignSame];
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(1);
+
+    const localSame = mkTest(sameTs, "DSH：测试通知", "ok", "browser", "tid-same-local");
+    ctrl.historyAuto = [foreignSame, localSame];
+    await advance(2_000);
+    expect(items(view.container)).toHaveLength(2);
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("R01-T05：三次发送 POST 响应乱序且归档顺序颠倒，各按独立 testId 精准收敛并立即停表", async () => {
+    const ctrl = new ControlledFetch();
+    const posts: RecordedFetch[] = [];
+    ctrl.onPostTest = (req) => {
+      posts.push(req);
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    expect(posts).toHaveLength(3);
+
+    // 响应顺序：2 -> 0 -> 1；归档顺序：1 -> 2 -> 0
+    await act(async () => {
+      posts[2]!.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-3-c" }));
+      posts[0]!.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-3-a" }));
+      posts[1]!.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-3-b" }));
+      await flush();
+    });
+
+    const rB = mkTest(1_700_000_205_100, "TRIPLE-B", "ok", "browser", "tid-3-b");
+    const rC = mkTest(1_700_000_205_200, "TRIPLE-C", "ok", "browser", "tid-3-c");
+    const rA = mkTest(1_700_000_205_300, "TRIPLE-A", "ok", "browser", "tid-3-a");
+    ctrl.historyAuto = [rB];
+    await advance(600);
+    ctrl.historyAuto = [rB, rC];
+    await advance(600);
+    ctrl.historyAuto = [rB, rC, rA];
+    await advance(1_500);
+
+    const shown = items(view.container);
+    expect(shown).toHaveLength(3);
+    expect(shown.join("\n")).toContain("TRIPLE-A");
+    expect(shown.join("\n")).toContain("TRIPLE-B");
+    expect(shown.join("\n")).toContain("TRIPLE-C");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+
+  it("R01-T06：部分发送归档、部分目标 testId 始终未出现时，在 14.5s 独立预算内有界超时停止", async () => {
+    const ctrl = new ControlledFetch();
+    let seq = 0;
+    ctrl.onPostTest = (req) => {
+      seq += 1;
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: `tid-partial-${seq}` }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    ctrl.historyAuto = [
+      mkTest(1_700_000_206_000, "PARTIAL-1-OK", "ok", "browser", "tid-partial-1"),
+    ];
+    await advance(16_000);
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("PARTIAL-1-OK");
+    const exhaustedGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(15_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(exhaustedGets);
+  });
+
+  it("R01-T07：带 testId 发送与清空成功/失败/迟回及卸载交错时，边界裁剪与资源清理准确", async () => {
+    const ctrl = new ControlledFetch();
+    let seq = 0;
+    let heldDelete: RecordedFetch | null = null;
+    ctrl.onPostTest = (req) => {
+      seq += 1;
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: `tid-clr-${seq}` }));
+    };
+    ctrl.onDeleteHistory = (req) => {
+      ctrl.historyAuto = [];
+      heldDelete = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    await armAndConfirmClear(view.container);
+    await clickAct(view.container, "发送测试通知");
+    await act(async () => {
+      heldDelete!.resolve(jsonResp({ ok: true, removed: 0 }));
+      await flush();
+    });
+
+    // 清空前 tid-clr-1 即使出现也不应抵扣清空后 tid-clr-2
+    const oldRow = mkTest(1_700_000_207_000, "OLD-TID-1", "ok", "browser", "tid-clr-1");
+    ctrl.historyAuto = [oldRow];
+    await advance(1_000);
+    const newRow = mkTest(1_700_000_207_500, "NEW-TID-2", "ok", "browser", "tid-clr-2");
+    ctrl.historyAuto = [oldRow, newRow];
+    await advance(1_500);
+    expect(items(view.container).join("\n")).toContain("NEW-TID-2");
+
+    // 卸载时中止挂起轮询且后续不再发 GET
+    let hung: AbortSignal | undefined;
+    ctrl.onHistory = (req) => {
+      hung = req.signal;
+    };
+    await clickAct(view.container, "发送测试通知");
+    const preUnmountGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    view.unmount();
+    expect(hung?.aborted).toBe(true);
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(preUnmountGets);
+  });
+}
+
+function registerR01CompatAndMixedCases(): void {
+  it.each<[string, Record<string, unknown>]>([
+    ["缺失 testId", { ok: true, sseConnections: 1 }],
+    ["空字符串 testId", { ok: true, sseConnections: 1, testId: "" }],
+    ["纯空白 testId", { ok: true, sseConnections: 1, testId: "   " }],
+    ["非字符串 testId", { ok: true, sseConnections: 1, testId: 123 }],
+  ])(
+    "R01-T08：旧服务端或非法响应（%s）安全降级并执行有界延后核对，捕获先 FOREIGN 后 LOCAL",
+    async (_label, postBody) => {
+      const ctrl = new ControlledFetch();
+      ctrl.onPostTest = (req) => {
+        ctrl.historyAuto.push(mkTest(Date.now(), "LEGACY-FOREIGN"));
+        req.resolve(jsonResp(postBody));
+      };
+      globalThis.fetch = ctrl.impl;
+      const view = await mountHistoryTab();
+
+      await clickAct(view.container, "发送测试通知");
+      expect(items(view.container).join("\n")).toContain("LEGACY-FOREIGN");
+
+      await advance(250);
+      ctrl.historyAuto.push(mkTest(Date.now(), "LEGACY-LOCAL"));
+      await advance(2_000);
+
+      const shown = items(view.container);
+      expect(shown).toHaveLength(2);
+      expect(shown.join("\n")).toContain("LEGACY-LOCAL");
+      const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+      await advance(16_000);
+      expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+    },
+  );
+
+  it("R01-T09：混合模式（精确 testId 与无标识发送并存、新旧历史混合），精确记录不得被无标识发送重复抵扣", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_209_000, "OLD-NO-TID-SEED")];
+    let seq = 0;
+    ctrl.onPostTest = (req) => {
+      seq += 1;
+      if (seq === 1) {
+        // 第一笔为无标识降级发送
+        req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+        return;
+      }
+      // 第二笔为精确 testId 发送
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-mixed-2" }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+
+    // 带 tid-mixed-2 的精确记录先到达：只应结算第二笔，绝不能抵扣第一笔无标识发送
+    const exactRec = mkTest(1_700_000_209_500, "MIXED-EXACT-2", "ok", "browser", "tid-mixed-2");
+    ctrl.historyAuto = [...ctrl.historyAuto, exactRec];
+    await advance(1_000);
+    expect(items(view.container).join("\n")).toContain("MIXED-EXACT-2");
+
+    // 稍后无标识发送对应的记录归档：第一笔仍在等待，能够自动捕获并最终停表
+    const legacyRec = mkTest(1_700_000_211_000, "MIXED-LEGACY-1");
+    ctrl.historyAuto = [...ctrl.historyAuto, legacyRec];
+    await advance(3_000);
+
+    const shown = items(view.container);
+    expect(shown).toHaveLength(3);
+    expect(shown.join("\n")).toContain("MIXED-LEGACY-1");
+    expect(shown.join("\n")).toContain("MIXED-EXACT-2");
+    const settledGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(16_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settledGets);
+  });
+}

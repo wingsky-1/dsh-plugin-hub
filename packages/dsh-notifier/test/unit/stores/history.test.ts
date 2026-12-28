@@ -834,4 +834,31 @@ describe("写队列的次序", () => {
     await pollUntil(() => lines().length === 1, "清空抛错之后的追加落盘");
     expect(lines()[0]).toContain("清空抛错之后");
   });
+
+  it("history.jsonl 写入并重读保留合法 testId，兼容无 testId 旧记录并过滤坏值 testId", async () => {
+    writeHistoryFile(
+      [
+        JSON.stringify(entry({ ts: 1_000, kind: "test", title: "legacy-no-id" })),
+        JSON.stringify({
+          ...entry({ ts: 2_000, kind: "test", title: "bad-type-id" }),
+          testId: 12345,
+        }),
+        JSON.stringify({
+          ...entry({ ts: 3_000, kind: "test", title: "blank-id" }),
+          testId: "   ",
+        }),
+      ].join("\n") + "\n",
+    );
+    assemble();
+    appendHistory(entry({ ts: 4_000, kind: "test", title: "with-valid-id", testId: "tid-disk-1" }));
+    await pollUntil(() => lines().length === 4, "带 testId 记录落盘");
+
+    const records = await readHistory();
+    expect(records).toHaveLength(4);
+    expect("testId" in records[0]!).toBe(false);
+    expect("testId" in records[1]!).toBe(false);
+    expect("testId" in records[2]!).toBe(false);
+    expect(records[3]!.title).toBe("with-valid-id");
+    expect(records[3]!.testId).toBe("tid-disk-1");
+  });
 });

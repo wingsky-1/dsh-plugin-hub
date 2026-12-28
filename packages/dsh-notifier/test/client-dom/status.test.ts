@@ -938,8 +938,8 @@ function registerR03StatusRecoveryCases(disposers: Array<() => void>): void {
     const view1 = await mountSettingsCard(apply, disposers);
     await clickAct(view1.container, "通知记录");
     ctrl.onPostTest = (req) => {
-      ctrl.historyAuto = [mkTest(t1, "UNMOUNT-DURING-RETRY", "ok")];
-      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      ctrl.historyAuto = [mkTest(t1, "UNMOUNT-DURING-RETRY", "ok", "browser", "tid-r03-t05-a")];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-r03-t05-a" }));
     };
     ctrl.onStatus = (req) => req.reject(new Error("drop before unmount"));
 
@@ -961,8 +961,10 @@ function registerR03StatusRecoveryCases(disposers: Array<() => void>): void {
 
     let heldInFlightStatus: RecordedFetch | null = null;
     ctrl2.onPostTest = (req) => {
-      ctrl2.historyAuto = [mkTest(t1, "UNMOUNT-IN-FLIGHT-STATUS", "ok")];
-      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      ctrl2.historyAuto = [
+        mkTest(t1, "UNMOUNT-IN-FLIGHT-STATUS", "ok", "browser", "tid-r03-t05-b"),
+      ];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1, testId: "tid-r03-t05-b" }));
     };
     ctrl2.onStatus = (req) => {
       heldInFlightStatus = req;

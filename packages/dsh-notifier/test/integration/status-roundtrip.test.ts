@@ -448,12 +448,16 @@ describe("POST /test 时序：先 200 受理，投递终态随后才可见", () 
       made.res,
     );
     expect(made.rec.status).toBe(200);
-    expect(made.json()).toEqual({ ok: true, sseConnections: 0 });
+    const receipt = made.json() as { ok: boolean; sseConnections: number; testId?: unknown };
+    expect(typeof receipt.testId).toBe("string");
+    expect((receipt.testId as string).length).toBeGreaterThan(0);
+    expect(receipt).toEqual({ ok: true, sseConnections: 0, testId: receipt.testId });
     // fire-and-forget：响应只承诺已受理，投递还在门后——此刻历史必须仍是空的。
     expect(await readHistory()).toEqual([]);
 
     if (releaseGate !== undefined) releaseGate();
     const released = await pollTestHistory();
+    expect(released[0].testId).toBe(receipt.testId);
     const releasedChannels = released[0].channels ?? [];
     const okItem = releasedChannels.find((item) => item.channelId === "browser");
     expect(okItem?.status).toBe("ok");

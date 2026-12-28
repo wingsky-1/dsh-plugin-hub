@@ -339,4 +339,35 @@ describe("归档：发出与压制只在载荷上分叉", () => {
     expect(logger.warns[0]).toContain("投递失败");
     expect(logger.warns[0]).toContain("历史文件不可写");
   });
+
+  it("全局测试 testId 仅写入历史归档（含正常投递与被压制），绝不泄漏到出站消息或 SSE 帧", async () => {
+    const harness = assemble();
+    harness.useConfig({
+      channels: [
+        { ...builtinOf("browser"), enabled: true },
+        { ...builtinOf("system"), enabled: false },
+        barkChannel(),
+      ],
+    });
+    submit(requestOf({ kind: "test", testId: "tid-pipeline-1" }));
+    await settleMicrotasks();
+
+    expect(harness.history).toHaveLength(1);
+    expect(harness.history[0]!.testId).toBe("tid-pipeline-1");
+    expect(harness.delivered).toHaveLength(2);
+    for (const item of harness.delivered) {
+      expect("testId" in item.message).toBe(false);
+    }
+    for (const frame of harness.frames) {
+      expect("testId" in frame).toBe(false);
+    }
+
+    // 无可投递目标被压制时，归档同样保留 testId；普通通知不含 testId 键
+    harness.useConfig({ channels: builtinsOff() });
+    submit(requestOf({ kind: "test", testId: "tid-suppressed-2" }));
+    submit(requestOf({ kind: "done" }));
+    expect(harness.history[1]!.suppressed).toBe("no-target");
+    expect(harness.history[1]!.testId).toBe("tid-suppressed-2");
+    expect("testId" in harness.history[2]!).toBe(false);
+  });
 });

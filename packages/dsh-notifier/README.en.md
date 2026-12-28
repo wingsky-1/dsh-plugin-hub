@@ -585,11 +585,11 @@ SSE notification frames (browser EventSource subscription). Every connection run
 
 #### `/test`
 
-Test notification (funnels through the service pipeline, bypasses Do-Not-Disturb; optional body `{channelId}` to test a single channel)
+Test notification (funnels through the service pipeline, bypasses Do-Not-Disturb; optional body `{channelId}` to test a single channel). Global test acceptance returns `{ok, sseConnections, testId}` where `testId` is an opaque server-generated correlation ID used only to match the test request with its archived history entry (client-supplied values are ignored; never sent in SSE frames or outbound channel payloads; omitted for single-channel and dry-run tests).
 
 #### `/history`
 
-GET recent notification records (up to 200, filtered by `historyMaxAgeDays`; entries suppressed by DND are flagged `suppressed`; every record carries per-channel delivery detail `channels[]` whose `reason` is a structured reason); **DELETE clears**
+GET recent notification records (up to 200, filtered by `historyMaxAgeDays`; entries suppressed by DND are flagged `suppressed`; global `/test` archives optionally carry the server-generated `testId` for precise client correlation while legacy records without it remain readable; every record carries per-channel delivery detail `channels[]` whose `reason` is a structured reason); **DELETE clears**
 
 #### `/status`
 

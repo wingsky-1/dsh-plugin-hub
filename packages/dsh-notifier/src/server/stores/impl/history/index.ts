@@ -224,13 +224,21 @@ function parseLine(line: string): ParsedHistoryLine {
  * 早已退役的种类，本域不认识不等于该丢。
  */
 function normalizeEntry(entry: HistoryEntry): HistoryEntry {
-  if (!Array.isArray(entry.channels)) return entry;
-  const channels: ChannelDelivery[] = [];
-  for (const delivery of entry.channels) {
-    const normalized = normalizeDelivery(delivery);
-    if (normalized !== undefined) channels.push(normalized);
+  const hasInvalidTestId =
+    "testId" in entry && (typeof entry.testId !== "string" || entry.testId.trim().length === 0);
+  const hasChannels = Array.isArray(entry.channels);
+  if (!hasInvalidTestId && !hasChannels) return entry;
+  const next: HistoryEntry = { ...entry };
+  if (hasInvalidTestId) delete next.testId;
+  if (hasChannels) {
+    const channels: ChannelDelivery[] = [];
+    for (const delivery of entry.channels!) {
+      const normalized = normalizeDelivery(delivery);
+      if (normalized !== undefined) channels.push(normalized);
+    }
+    next.channels = channels;
   }
-  return { ...entry, channels };
+  return next;
 }
 
 /** 逐出口明细的值域校验：陌生状态与读不出的理由都不该透传到设置页（那里直接渲染它们）。 */
