@@ -260,6 +260,121 @@ test("win32 throws clear diagnostic error when shim is unresolvable or unreadabl
   );
 });
 
+test("win32 rejects non-execution batch statements even when referenced pnpm file exists", () => {
+  const shimDir = "C:\\Bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const existingEntry = "C:\\Legacy\\pnpm.cjs";
+  const nonExecShims = [
+    ["echo only", `echo "${existingEntry}"`],
+    ["@echo only", `@echo "${existingEntry}"`],
+    ["if exist check only", `if exist "${existingEntry}" echo found`],
+    ["set assignment only", `set "PNPM_HINT=${existingEntry}"`],
+    ["REM comment with node call", `REM node "${existingEntry}" %*`],
+    ["@REM comment with node call", `@rem node "${existingEntry}" %*`],
+    [":: comment with node call", `:: node "${existingEntry}" %*`],
+    ["non-node command with pnpm arg", `type "${existingEntry}"`],
+    ["look-alike launcher", `"C:\\Tools\\not-node.exe" "${existingEntry}" %*`],
+    ["node eval carrying pnpm path", `node -e "console.log('${existingEntry}')"`],
+    [
+      "node running other script with pnpm as trailing arg",
+      `node "C:\\corepack\\corepack.cjs" "${existingEntry}"`,
+    ],
+    ["unbalanced quotes", `node "${existingEntry}`],
+  ];
+
+  for (const [label, content] of nonExecShims) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { PATH: shimDir, PATHEXT: ".CMD" },
+          execPath: "D:\\node.exe",
+          ...fakeFs({ [shim]: `@echo off\r\n${content}\r\n`, [existingEntry]: "" }),
+        }),
+      /未找到可用的 pnpm CLI/,
+      label,
+    );
+  }
+});
+
+test("win32 ignores earlier non-execution statements and resolves the real node invocation", () => {
+  const shimDir = "C:\\Bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const decoyEntry = "C:\\Legacy\\pnpm.cjs";
+  const activeEntry = "C:\\Runtime\\pnpm.cjs";
+  const cases = [
+    ["@echo before node", `@echo "${decoyEntry}"\r\nnode "${activeEntry}" %*`],
+    ["echo before @node", `echo "${decoyEntry}"\r\n@node "${activeEntry}" %*`],
+    ["if exist before node", `if exist "${decoyEntry}" echo legacy\r\nnode "${activeEntry}" %*`],
+    ["set assignment before node", `set "unused=${decoyEntry}"\r\nnode "${activeEntry}" %*`],
+    [
+      "non-node command chained before node",
+      `echo "${decoyEntry}" & "D:\\Apps\\NodeJS\\node.exe" "${activeEntry}" %*`,
+    ],
+    [
+      "node with standalone flag after decoy",
+      `set "old=${decoyEntry}"\r\nnode --no-deprecation "${activeEntry}" %*`,
+    ],
+  ];
+
+  for (const [label, content] of cases) {
+    const got = resolvePnpmInvocation({
+      platform: "win32",
+      env: { PATH: shimDir, PATHEXT: ".CMD" },
+      execPath: "D:\\node.exe",
+      ...fakeFs({ [shim]: content, [decoyEntry]: "", [activeEntry]: "" }),
+    });
+    assert.deepEqual(got, { command: "D:\\node.exe", prefixArgs: [activeEntry] }, label);
+  }
+});
+
+test("win32 resolves full npm cmd-shim script with ENDLOCAL chain and falls back across PATH", () => {
+  const npmDir = "C:\\Users\\me\\AppData\\Roaming\\npm";
+  const npmShim = `${npmDir}\\pnpm.cmd`;
+  const npmEntry = `${npmDir}\\node_modules\\pnpm\\bin\\pnpm.cjs`;
+  const fullNpmShim = [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+    "",
+    'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\pnpm\\bin\\pnpm.cjs" %*',
+  ].join("\r\n");
+
+  const got = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: npmDir, PATHEXT: ".CMD" },
+    execPath: "D:\\node.exe",
+    ...fakeFs({ [npmShim]: fullNpmShim, [npmEntry]: "" }),
+  });
+  assert.deepEqual(got, { command: "D:\\node.exe", prefixArgs: [npmEntry] });
+
+  const decoyDir = "C:\\DecoyBin";
+  const decoyEntry = "C:\\Legacy\\pnpm.cjs";
+  const recovered = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: `${decoyDir};${npmDir}`, PATHEXT: ".CMD" },
+    execPath: "D:\\node.exe",
+    ...fakeFs({
+      [`${decoyDir}\\pnpm.cmd`]: `@echo off\r\necho "${decoyEntry}"\r\n`,
+      [decoyEntry]: "",
+      [npmShim]: fullNpmShim,
+      [npmEntry]: "",
+    }),
+  });
+  assert.deepEqual(recovered, { command: "D:\\node.exe", prefixArgs: [npmEntry] });
+});
+
 if (process.platform === "win32") {
   test("Windows real subprocess preserves exact argv across spaces, Chinese, quotes, empty args, and shell metacharacters", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "dsh pnpm 实测 "));

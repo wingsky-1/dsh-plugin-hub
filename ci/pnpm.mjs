@@ -18,6 +18,40 @@ import { readFileSync, statSync } from "node:fs";
 import { win32 as pathWin32 } from "node:path";
 
 const PNPM_JS_ENTRY = /^pnpm\.(?:cjs|mjs|js)$/i;
+const BATCH_COMMENT_RE = /^\s*(?:@?rem(?:\s|$)|::)/i;
+const NODE_LAUNCHER_BASENAME_RE = /^node(?:\.exe)?$/i;
+const NODE_LAUNCHER_VAR_RE = /^%(?:_prog|node|node_exe)%$/i;
+const DISALLOWED_LONG_FLAGS = new Set([
+  "--check",
+  "--conditions",
+  "--cpu-prof-dir",
+  "--diagnostic-dir",
+  "--dns-result-order",
+  "--env-file",
+  "--env-file-if-exists",
+  "--eval",
+  "--heap-prof-dir",
+  "--heapsnapshot-signal",
+  "--help",
+  "--import",
+  "--input-type",
+  "--inspect-publish-uid",
+  "--loader",
+  "--max-http-header-size",
+  "--openssl-config",
+  "--print",
+  "--redirect-warnings",
+  "--require",
+  "--test-name-pattern",
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--test-shard",
+  "--title",
+  "--tls-cipher-list",
+  "--use-largepages",
+  "--v8-options",
+  "--version",
+]);
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const FALLBACK_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
 const DIRECT_PNPM_EXTENSIONS = new Set([".exe", ".com"]);
@@ -55,22 +89,101 @@ function envValue(env, name) {
   return key === undefined ? undefined : env[key];
 }
 
-function stripBatchComments(text) {
-  return text
-    .split(/\r?\n/)
-    .filter((line) => !/^\s*(?:@?rem(?:\s|$)|::)/i.test(line))
-    .join("\n");
+function expandShimVars(value, shimDir) {
+  return value.replace(/%~dp0/gi, () => `${shimDir}\\`).replace(/%dp0%/gi, () => `${shimDir}\\`);
 }
 
-function collectShimCandidates(activeText) {
-  const candidates = [];
-  for (const match of activeText.matchAll(/"([^"\r\n]*pnpm\.[cm]?js)"/gi)) {
-    candidates.push(match[1]);
+function splitBatchSegments(line) {
+  const segments = [];
+  let current = "";
+  let inQuotes = false;
+  for (const ch of line) {
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if (!inQuotes && (ch === "&" || ch === "|")) {
+      segments.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
   }
-  for (const match of activeText.matchAll(
-    /(?:^|\s)([A-Za-z]:[\\/][^\s"']*?pnpm\.[cm]?js)(?=[\s"']|$)/gim,
-  )) {
-    candidates.push(match[1]);
+  segments.push(current);
+  return segments;
+}
+
+function tokenizeBatchSegment(segment) {
+  const tokens = [];
+  let current = "";
+  let hasToken = false;
+  let inQuotes = false;
+  for (const ch of segment) {
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      hasToken = true;
+    } else if (!inQuotes && /\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = "";
+        hasToken = false;
+      }
+    } else {
+      current += ch;
+      hasToken = true;
+    }
+  }
+  if (inQuotes) return null;
+  if (hasToken) tokens.push(current);
+  return tokens;
+}
+
+function isNodeLauncher(token) {
+  if (!token) return false;
+  if (NODE_LAUNCHER_VAR_RE.test(token)) return true;
+  return NODE_LAUNCHER_BASENAME_RE.test(pathWin32.basename(token));
+}
+
+function isIgnorableNodeFlag(token) {
+  if (!token.startsWith("--") || token === "--") return false;
+  const name = token.split("=", 1)[0].toLowerCase();
+  return !DISALLOWED_LONG_FLAGS.has(name);
+}
+
+function extractNodeScriptArg(tokens) {
+  if (tokens.length < 2) return undefined;
+  let index = 0;
+  let launcher = tokens[0].replace(/^@+/, "");
+  if (launcher.toLowerCase() === "call") {
+    index = 1;
+    launcher = (tokens[1] ?? "").replace(/^@+/, "");
+  }
+  if (!isNodeLauncher(launcher)) return undefined;
+  index += 1;
+  while (index < tokens.length && isIgnorableNodeFlag(tokens[index])) {
+    index += 1;
+  }
+  const script = tokens[index];
+  if (!script || script.startsWith("-")) return undefined;
+  return script;
+}
+
+function candidateFromSegment(segment, shimDir) {
+  const trimmed = segment.trim();
+  if (!trimmed || BATCH_COMMENT_RE.test(trimmed) || trimmed.startsWith(":")) return undefined;
+  const tokens = tokenizeBatchSegment(trimmed);
+  if (!tokens || tokens.length < 2) return undefined;
+  const expanded = tokens.map((token) => expandShimVars(token, shimDir));
+  return extractNodeScriptArg(expanded);
+}
+
+function collectShimCandidates(text, shimDir) {
+  const candidates = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (BATCH_COMMENT_RE.test(line)) continue;
+    for (const segment of splitBatchSegments(line)) {
+      const candidate = candidateFromSegment(segment, shimDir);
+      if (candidate !== undefined) candidates.push(candidate);
+    }
   }
   return candidates;
 }
@@ -83,11 +196,7 @@ function pnpmEntryFromShim(shimPath, readFile, fileExists) {
     return undefined;
   }
   const shimDir = pathWin32.dirname(shimPath);
-  const expanded = text
-    .replace(/%~dp0/gi, () => `${shimDir}\\`)
-    .replace(/%dp0%/gi, () => `${shimDir}\\`);
-  const active = stripBatchComments(expanded);
-  for (const raw of collectShimCandidates(active)) {
+  for (const raw of collectShimCandidates(text, shimDir)) {
     const candidate = pathWin32.normalize(raw.trim());
     if (isPnpmJsEntry(candidate) && fileExists(candidate)) return candidate;
   }
