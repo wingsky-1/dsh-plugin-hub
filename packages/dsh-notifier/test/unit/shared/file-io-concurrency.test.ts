@@ -25,6 +25,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,6 +41,9 @@ const gate = vi.hoisted(() => ({
     failNextWrite: false,
     /** 下一次 `rename` 抛错（制造「写成功、改名失败」——临时名已存在的那个窗口）。 */
     failNextRename: false,
+    /** 按次注入改名错误，验证 Windows 锁重试与非锁错误边界。 */
+    renameErrors: [] as Error[],
+    renameSources: [] as string[],
     /**
      * 按**序号**（`writeCalls` 递增后的值，1 起）拦 `writeFile`。
      *
@@ -65,6 +69,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return actual.writeFile(...args);
     },
     rename: async (...args: Parameters<typeof actual.rename>) => {
+      gate.state.renameSources.push(String(args[0]));
+      const failure = gate.state.renameErrors.shift();
+      if (failure !== undefined) throw failure;
       if (gate.state.failNextRename) {
         gate.state.failNextRename = false;
         throw new Error("注入：改名失败");
@@ -122,6 +129,8 @@ beforeEach(() => {
   gate.state.writeCalls = 0;
   gate.state.failNextWrite = false;
   gate.state.failNextRename = false;
+  gate.state.renameErrors.length = 0;
+  gate.state.renameSources.length = 0;
   gate.state.holds.clear();
 });
 
@@ -319,6 +328,121 @@ function registerFileModesAndSynchronousWrites(): void {
     expect(statSync(own).mode & 0o777).toBe(0o700);
   });
 }
+
+describe.each(["win32", "linux"] as const)("%s 改名与读句柄竞争", (platform) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", {
+      configurable: true,
+      enumerable: originalPlatform.enumerable,
+      get: () => originalPlatform.value,
+    });
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setTimerTickMode("nextTimerAsync");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    Object.defineProperty(process, "platform", originalPlatform);
+  });
+
+  it.each(["ENOENT", "EXDEV", "EIO", undefined])("改名 %s 不重试", async (code) => {
+    const dir = scratch();
+    const error =
+      code === undefined ? new Error("普通错误") : Object.assign(new Error(code), { code });
+    gate.state.renameErrors.push(error);
+    expect(await writeTextAtomic(join(dir, "file"), "content")).toEqual({
+      ok: false,
+      reason: code ?? "普通错误",
+    });
+    expect(gate.state.renameSources).toHaveLength(1);
+    expect(temporaryLeftovers(dir)).toEqual([]);
+  });
+
+  it("写临时文件失败时不触发替换重试", async () => {
+    const dir = scratch();
+    gate.state.failNextWrite = true;
+    expect(await writeTextAtomic(join(dir, "file"), "content")).toEqual({
+      ok: false,
+      reason: "注入：写失败",
+    });
+    expect(gate.state.writeCalls).toBe(1);
+    expect(gate.state.renameSources).toEqual([]);
+    expect(temporaryLeftovers(dir)).toEqual([]);
+  });
+
+  it("仅 Windows 在短锁后复用同一个临时文件", async () => {
+    const dir = scratch();
+    const file = join(dir, "file");
+    for (const code of ["EPERM", "EBUSY", "EACCES"])
+      gate.state.renameErrors.push(Object.assign(new Error(code), { code }));
+    const result = await writeTextAtomic(file, "new");
+    expect(gate.state.writeCalls).toBe(1);
+    expect(new Set(gate.state.renameSources).size).toBe(1);
+    expect(temporaryLeftovers(dir)).toEqual([]);
+    if (platform === "win32") {
+      expect(result).toEqual({ ok: true });
+      expect(gate.state.renameSources).toHaveLength(4);
+      expect(readFileSync(file, "utf8")).toBe("new");
+    } else {
+      expect(result).toEqual({ ok: false, reason: "EPERM" });
+      expect(gate.state.renameSources).toHaveLength(1);
+    }
+  });
+
+  it.each(["EPERM", "EBUSY", "EACCES"])("%s 耗尽锁错误预算后仍有一次最终机会", async (code) => {
+    const dir = scratch();
+    const file = join(dir, "file");
+    for (let i = 0; i < 8; i++)
+      gate.state.renameErrors.push(Object.assign(new Error(`${code}-${i}`), { code }));
+    const start = Date.now();
+    const result = await writeTextAtomic(file, "last");
+    expect(Date.now() - start).toBe(platform === "win32" ? 380 : 0);
+    expect(result).toEqual(
+      platform === "win32" ? { ok: true } : { ok: false, reason: `${code}-0` },
+    );
+    expect(gate.state.renameSources).toHaveLength(platform === "win32" ? 9 : 1);
+    expect(new Set(gate.state.renameSources).size).toBe(1);
+    expect(gate.state.writeCalls).toBe(1);
+    expect(temporaryLeftovers(dir)).toEqual([]);
+    if (platform === "win32") expect(readFileSync(file, "utf8")).toBe("last");
+  });
+
+  it("持续锁定耗尽后保留首错、清理临时文件并保留旧文件", async () => {
+    const dir = scratch();
+    const file = join(dir, "file");
+    expect(writeTextAtomicSync(file, "old")).toEqual({ ok: true });
+    for (let i = 0; i < 9; i++)
+      gate.state.renameErrors.push(Object.assign(new Error(`lock-${i}`), { code: "EPERM" }));
+    expect(await writeTextAtomic(file, "new")).toEqual({ ok: false, reason: "lock-0" });
+    expect(gate.state.writeCalls).toBe(1);
+    expect(gate.state.renameSources).toHaveLength(platform === "win32" ? 9 : 1);
+    expect(new Set(gate.state.renameSources).size).toBe(1);
+    expect(temporaryLeftovers(dir)).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe("old");
+  });
+});
+
+describe("改名与读句柄竞争", () => {
+  it("真盘 500 次替换并发读取：无失败、无半行、终态精确", async () => {
+    const dir = scratch();
+    const file = join(dir, "file");
+    expect(writeTextAtomicSync(file, "row-0")).toEqual({ ok: true });
+    for (let i = 1; i <= 500; i++) {
+      const [result, snapshots] = await Promise.all([
+        writeTextAtomic(file, `row-${i}`),
+        Promise.all(Array.from({ length: 5 }, () => readFile(file, "utf8"))),
+      ]);
+      expect(result).toEqual({ ok: true });
+      for (const text of snapshots) expect([`row-${i - 1}`, `row-${i}`]).toContain(text);
+    }
+    expect(readFileSync(file, "utf8")).toBe("row-500");
+    expect(temporaryLeftovers(dir)).toEqual([]);
+  }, 30000);
+});
 
 describe("writeTextAtomic 并发双写", () => {
   registerConcurrentWrites();

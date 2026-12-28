@@ -92,6 +92,27 @@ async function ensureDir(dir: string): Promise<void> {
   await chmod(dir, DIR_MODE).catch(() => undefined);
 }
 
+const WINDOWS_LOCK_CODES: readonly unknown[] = ["EPERM", "EBUSY", "EACCES"];
+const REPLACE_RETRY_MS = [5, 10, 20, 40, 60, 75, 85, 85] as const;
+
+/** Windows 上短暂的读句柄锁可能阻止 rename。只重试替换，不重写临时文件。 */
+async function replaceFile(temporary: string, file: string): Promise<void> {
+  let firstFailure: unknown;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(temporary, file);
+      return;
+    } catch (cause) {
+      const code =
+        typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+      if (process.platform !== "win32" || !WINDOWS_LOCK_CODES.includes(code)) throw cause;
+      firstFailure ??= cause;
+      if (attempt >= REPLACE_RETRY_MS.length) throw firstFailure;
+      await new Promise((resolve) => setTimeout(resolve, REPLACE_RETRY_MS[attempt]));
+    }
+  }
+}
+
 /** 单次写（不含串行）：写临时名 → `rename` 覆盖；失败清掉临时名后**上抛原错误**。 */
 async function writeOnce(file: string, text: string): Promise<void> {
   // 目录补齐放在 try 外：mkdir 失败时临时名还不存在，没有可清的东西。
@@ -99,7 +120,7 @@ async function writeOnce(file: string, text: string): Promise<void> {
   const temporary = temporaryNameFor(file);
   try {
     await writeFile(temporary, text, { encoding: "utf8", mode: FILE_MODE });
-    await rename(temporary, file);
+    await replaceFile(temporary, file);
   } catch (cause) {
     // 清理失败不掩盖原始错误：调用方要看到的是「为什么没写成」，不是「清理也没成」。
     await rm(temporary, { force: true }).catch(() => undefined);

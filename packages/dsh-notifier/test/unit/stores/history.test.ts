@@ -22,6 +22,8 @@
  * 故「写坏了要出声」与「写成了不许出声」两条都要有：只判前者，把 `!written.ok` 写反成恒真也绿。
  */
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,6 +72,33 @@ function lines(): string[] {
     return readFileSync(historyFile, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
+  }
+}
+
+/** 只拦隔离历史文件的异步读取，写入和检查仍访问真实临时文件。 */
+async function withReadFault(
+  code: string,
+  failures: number,
+  task: () => Promise<void>,
+): Promise<number> {
+  const original = fs.readFile;
+  let calls = 0;
+  fs.readFile = new Proxy(original, {
+    apply(target, receiver, args) {
+      if (args[0] === historyFile && ++calls <= failures) {
+        const error = new Error(`注入读错误：${code}`);
+        return Promise.reject(code === "Error" ? error : Object.assign(error, { code }));
+      }
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  syncBuiltinESMExports();
+  try {
+    await task();
+    return calls;
+  } finally {
+    fs.readFile = original;
+    syncBuiltinESMExports();
   }
 }
 
@@ -528,7 +557,121 @@ describe("写入侧的清理与截断", () => {
   });
 });
 
+describe.each(["win32", "linux"] as const)("%s 历史读取锁", (platform) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", {
+      configurable: true,
+      enumerable: originalPlatform.enumerable,
+      get: () => originalPlatform.value,
+    });
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.setTimerTickMode("nextTimerAsync");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    Object.defineProperty(process, "platform", originalPlatform);
+  });
+
+  it("ENOENT 只读一次即返回空历史", async () => {
+    assemble();
+    const reads = await withReadFault("ENOENT", 1, async () =>
+      expect(await readHistory()).toEqual([]),
+    );
+    expect(reads).toBe(1);
+  });
+
+  it.each(["EIO", "EXDEV", "Error", "EPERM", "EBUSY", "EACCES"])(
+    "%s 读失败保留旧文件、拒绝闪空并告警追加失败",
+    async (code) => {
+      const logger = assemble();
+      const old = [entry({ title: "既有记录一" }), entry({ title: "既有记录二" })];
+      const stored = `${old.map((row) => JSON.stringify(row)).join("\n")}\n`;
+      writeHistoryFile(stored);
+      const retry =
+        platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
+
+      const readCalls = await withReadFault(code, 9, async () => {
+        await expect(readHistory()).rejects.toThrow(/^历史记录读取失败$/);
+      });
+      expect(readCalls).toBe(retry ? 9 : 1);
+
+      const appendCalls = await withReadFault(code, 9, async () => {
+        appendHistory(entry({ title: "读取故障期间不得追加" }));
+        await pollUntil(() => logger.warns.length > 0, "历史追加读错告警");
+      });
+      expect(appendCalls).toBe(retry ? 9 : 1);
+      expect(readFileSync(historyFile, "utf8")).toBe(stored);
+      expect(logger.warns).toHaveLength(1);
+      expect(logger.warns[0]).toContain("历史记录写入失败");
+      expect(await readHistory()).toEqual(old);
+
+      if (retry) {
+        for (const failures of [1, 8]) {
+          const added = entry({ title: `锁解除后追加-${failures}` });
+          const recoveredReads = await withReadFault(code, failures, async () =>
+            expect(await readHistory()).toEqual(old),
+          );
+          expect(recoveredReads).toBe(failures + 1);
+          const recoveredAppendReads = await withReadFault(code, failures, async () => {
+            appendHistory(added);
+            await pollUntil(() => lines().length === old.length + 1, "短暂读锁解除后追加");
+          });
+          expect(recoveredAppendReads).toBe(failures + 1);
+          expect(await readHistory()).toEqual([...old, added]);
+          expect(logger.warns).toHaveLength(1);
+          old.push(added);
+        }
+      }
+    },
+  );
+});
+
 describe("写入失败的唯一出口", () => {
+  it("持续 EIO 读错时 append 不得用新记录覆盖已有历史", async () => {
+    const logger = assemble();
+    const old = [entry({ title: "旧记录一" }), entry({ title: "旧记录二" })];
+    const stored = `${old.map((row) => JSON.stringify(row)).join("\n")}\n`;
+    writeHistoryFile(stored);
+
+    const original = fs.readFile;
+    let faultedReads = 0;
+    fs.readFile = new Proxy(original, {
+      apply(target, receiver, args) {
+        if (args[0] === historyFile) {
+          faultedReads += 1;
+          return Promise.reject(Object.assign(new Error("injected EIO"), { code: "EIO" }));
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+    syncBuiltinESMExports();
+    try {
+      appendHistory(entry({ title: "不得覆盖旧历史" }));
+      await pollUntil(
+        () => logger.warns.length > 0 || lines().length !== old.length,
+        "持续读错后的追加完成",
+      );
+    } finally {
+      fs.readFile = original;
+      syncBuiltinESMExports();
+    }
+
+    expect(faultedReads).toBe(1);
+    expect(readFileSync(historyFile, "utf8")).toBe(stored);
+    expect(logger.warns.join("\n")).toContain("历史记录写入失败");
+    expect(await readHistory()).toEqual(old);
+
+    const recovered = entry({ title: "故障解除后的正常追加" });
+    appendHistory(recovered);
+    await pollUntil(() => lines().length === old.length + 1, "EIO 解除后的追加");
+    expect(await readHistory()).toEqual([...old, recovered]);
+  });
+
   it("历史落盘失败经日志出口告警（append 是 fire-and-forget，没有 Promise 的接收方）", async () => {
     const logger = assemble();
     // 目标位置被目录占住：临时文件写得进去，rename 覆盖不了它。
