@@ -10,9 +10,22 @@
  *
  * 时间纪律：本文件无定时器、无异步等待、无落盘。
  */
-import { describe, expect, it } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import * as React from "react";
+
+import { apply } from "../../src/client/index.tsx";
+import {
+  advanceStepwiseTo,
+  clickAct,
+  ControlledFetch,
+  flush,
+  items,
+  jsonResp,
+  mkTest,
+  mountSettingsCard,
+  type RecordedFetch,
+} from "../client-helpers.ts";
 
 import {
   failBadge,
@@ -287,5 +300,365 @@ describe("failBadge 失败徽标", () => {
     );
     expect(html).toContain('class="dn-ch-failBadge"');
     expect(html).toContain("[chLastFail] · 03:04:05");
+  });
+});
+
+// ---- B2-S：真实 SettingsCard 频道状态请求顺序与生命周期保护 ----
+// 时间与网络纪律：仅假 setTimeout/clearTimeout/Date；手写可控 fetch；不强求 POST 后发双 GET /status。
+class StubEventSource {
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  close(): void {}
+}
+
+function registerB2SOrderCases(disposers: Array<() => void>): void {
+  it("挂载期旧 ok 晚于归档后 failed 返回：状态文字、圆点 tone、徽标与记录一致保持失败", async () => {
+    const ctrl = new ControlledFetch();
+    const okTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const failTs = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const held: RecordedFetch[] = [];
+    ctrl.onStatus = (req) => {
+      if (held.length === 0) held.push(req);
+      else
+        req.resolve(
+          jsonResp({
+            ok: true,
+            channels: {
+              browser: {
+                lastTs: failTs,
+                lastStatus: "failed",
+                lastError: { code: "reasonWebhookHttp", params: { status: 500 } },
+              },
+            },
+          }),
+        );
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountSettingsCard(apply, disposers);
+    expect(held).toHaveLength(1);
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "发送测试通知");
+    ctrl.historyAuto = [mkTest(failTs, "B2S-FAIL-RECORD", "failed")];
+    await advanceStepwiseTo(300);
+    expect(items(view.container).join("\n")).toContain("B2S-FAIL-RECORD");
+    expect(items(view.container).join("\n")).toContain("投递失败");
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递失败");
+    expect(view.container.querySelector(".dn-ch-failBadge")).not.toBeNull();
+    expect(view.container.querySelector(".dsu-status")?.getAttribute("data-dsu-tone")).toBe("err");
+    await act(async () => {
+      held[0]!.resolve(
+        jsonResp({ ok: true, channels: { browser: { lastTs: okTs, lastStatus: "ok" } } }),
+      );
+      await flush();
+    });
+    const after = view.container.textContent ?? "";
+    expect(after).toContain("最近投递失败");
+    expect(after).not.toContain("最近投递成功");
+    expect(view.container.querySelector(".dn-ch-failBadge")).not.toBeNull();
+    expect(view.container.querySelector(".dsu-status")?.getAttribute("data-dsu-tone")).toBe("err");
+  });
+
+  it("反向：挂载期旧 failed 晚于归档后 ok 返回：不得覆盖新成功终态", async () => {
+    const ctrl = new ControlledFetch();
+    const failTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const okTs = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const held: RecordedFetch[] = [];
+    ctrl.onStatus = (req) => {
+      if (held.length === 0) held.push(req);
+      else
+        req.resolve(
+          jsonResp({ ok: true, channels: { browser: { lastTs: okTs, lastStatus: "ok" } } }),
+        );
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "发送测试通知");
+    ctrl.historyAuto = [mkTest(okTs, "B2S-OK-RECORD", "ok")];
+    await advanceStepwiseTo(300);
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递成功");
+    expect(view.container.querySelector(".dn-ch-failBadge")).toBeNull();
+    expect(view.container.querySelector(".dsu-status")?.getAttribute("data-dsu-tone")).toBe("ok");
+    await act(async () => {
+      held[0]!.resolve(
+        jsonResp({
+          ok: true,
+          channels: {
+            browser: {
+              lastTs: failTs,
+              lastStatus: "failed",
+              lastError: { code: "reasonWebhookHttp", params: { status: 500 } },
+            },
+          },
+        }),
+      );
+      await flush();
+    });
+    const after = view.container.textContent ?? "";
+    expect(after).toContain("最近投递成功");
+    expect(after).not.toContain("最近投递失败");
+    expect(view.container.querySelector(".dn-ch-failBadge")).toBeNull();
+    expect(view.container.querySelector(".dsu-status")?.getAttribute("data-dsu-tone")).toBe("ok");
+  });
+}
+
+function registerB2SLifecycleCases(disposers: Array<() => void>): void {
+  it("状态读取暂时失败保留旧态；skipped 沿用历史直达解释", async () => {
+    const ctrl = new ControlledFetch();
+    const okTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    ctrl.statusAuto = { browser: { lastTs: okTs, lastStatus: "ok" } };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountSettingsCard(apply, disposers);
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递成功");
+    ctrl.onStatus = (req) => req.reject(new Error("status network down"));
+    await clickAct(view.container, "通知记录");
+    await clickAct(view.container, "发送测试通知");
+    ctrl.historyAuto = [mkTest(okTs + 1000, "B2S-FAIL-KEEP", "failed")];
+    await advanceStepwiseTo(300);
+    await clickAct(view.container, "通知频道");
+    expect(view.container.textContent ?? "").toContain("最近投递成功");
+    view.unmount();
+
+    const ctrlSkip = new ControlledFetch();
+    ctrlSkip.statusAuto = {};
+    ctrlSkip.historyAuto = [
+      {
+        ts: okTs + 2000,
+        kind: "test",
+        title: "B2S-SKIP",
+        message: "跳过",
+        channels: [
+          { channelId: "browser", status: "skipped", reason: { code: "reasonQuietHours" } },
+        ],
+      },
+    ];
+    globalThis.fetch = ctrlSkip.impl;
+    const viewSkip = await mountSettingsCard(apply, disposers);
+    await clickAct(viewSkip.container, "通知频道");
+    expect(viewSkip.container.textContent ?? "").toContain("尚未投递");
+    expect(viewSkip.container.textContent ?? "").toContain("通知记录");
+  });
+
+  it("卸载重开后，旧卡片挂起的 GET /status 返回不得污染新卡片", async () => {
+    const ctrl = new ControlledFetch();
+    const oldFailTs = new Date(2026, 0, 1, 9, 0, 0).getTime();
+    const newOkTs = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    let firstReq: RecordedFetch | null = null;
+    ctrl.onStatus = (req) => {
+      if (firstReq === null) firstReq = req;
+      else
+        req.resolve(
+          jsonResp({ ok: true, channels: { browser: { lastTs: newOkTs, lastStatus: "ok" } } }),
+        );
+    };
+    globalThis.fetch = ctrl.impl;
+    const first = await mountSettingsCard(apply, disposers);
+    expect(firstReq).not.toBeNull();
+    first.unmount();
+    const second = await mountSettingsCard(apply, disposers);
+    await clickAct(second.container, "通知频道");
+    expect(second.container.textContent ?? "").toContain("最近投递成功");
+    await act(async () => {
+      firstReq!.resolve(
+        jsonResp({
+          ok: true,
+          channels: {
+            browser: {
+              lastTs: oldFailTs,
+              lastStatus: "failed",
+              lastError: { code: "reasonWebhookHttp", params: { status: 500 } },
+            },
+          },
+        }),
+      );
+      await flush();
+    });
+    expect(second.container.textContent ?? "").toContain("最近投递成功");
+    expect(second.container.textContent ?? "").not.toContain("最近投递失败");
+  });
+}
+
+describe("SettingsCard：频道状态乱序与生命周期保护（B2-S）", () => {
+  const realFetch = globalThis.fetch;
+  const realEventSource = globalThis.EventSource;
+  const disposers: Array<() => void> = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date(2026, 0, 1, 10, 0, 0));
+    globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
+  });
+
+  afterEach(() => {
+    cleanup();
+    for (const d of disposers.splice(0)) d();
+    globalThis.fetch = realFetch;
+    globalThis.EventSource = realEventSource;
+    vi.useRealTimers();
+  });
+
+  registerB2SOrderCases(disposers);
+  registerB2SLifecycleCases(disposers);
+});
+
+interface B3Scenario {
+  readonly name: string;
+  readonly clicks: readonly number[];
+  readonly archive: readonly number[];
+  readonly timeoutSec: number;
+  readonly failPrefetch?: boolean;
+  readonly failFirstRead?: boolean;
+}
+
+const B3_CHANNEL = "webhook:wh-slow";
+const B3_REASON = { code: "reasonWebhookHttp", params: { status: 500 }, detail: "synthetic-500" };
+const B3_EPOCH = new Date(2026, 0, 1, 10, 0, 0).getTime();
+
+function b3Row(ts: number, status: "ok" | "failed") {
+  const delivery =
+    status === "failed"
+      ? { channelId: B3_CHANNEL, status, reason: B3_REASON }
+      : { channelId: B3_CHANNEL, status };
+  return {
+    ts,
+    kind: "test",
+    title: "DSH：测试通知",
+    message: "通知链路工作正常（此通知来自测试按钮）",
+    channels: [delivery],
+  };
+}
+
+function setupB3Ctrl(s: B3Scenario) {
+  const ctrl = new ControlledFetch();
+  const posts: number[] = [];
+  const reads: number[] = [];
+  let prefetchFailed = false;
+  const archived = () =>
+    posts.flatMap((t, i) => {
+      const at = s.archive[i] ?? Number.POSITIVE_INFINITY;
+      return at <= Date.now() - B3_EPOCH
+        ? [b3Row(B3_EPOCH + t, i === s.clicks.length - 1 ? "failed" : "ok")]
+        : [];
+    });
+  ctrl.channelsConfig = [
+    {
+      id: "wh-slow",
+      type: "webhook",
+      name: "SlowHook",
+      url: "http://127.0.0.1:1/slow/2000",
+      preset: "custom",
+      auth: "none",
+      enabled: true,
+      timeoutSec: s.timeoutSec,
+    },
+  ];
+  ctrl.onPostTest = (req) => {
+    posts.push(Date.now() - B3_EPOCH);
+    req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+  };
+  ctrl.onHistory = (req) => {
+    reads.push(Date.now() - B3_EPOCH);
+    if (s.failPrefetch && reads.length === 2 && posts.length === 0) {
+      prefetchFailed = true;
+      req.reject(new Error("simulated prefetch failure"));
+      return;
+    }
+    if (s.failFirstRead && reads.length === 3 && posts.length === 1) {
+      req.reject(new Error("simulated read failure"));
+      return;
+    }
+    req.resolve(jsonResp({ ok: true, records: archived() }));
+  };
+  ctrl.onStatus = (req) => {
+    const done = archived();
+    const lastStatus = done.length === s.clicks.length ? "failed" : "ok";
+    const lastTs = B3_EPOCH + (done.length > 0 ? s.archive[done.length - 1]! : -10_000);
+    const entry =
+      lastStatus === "failed"
+        ? { lastTs, lastStatus, failStreak: 1, lastError: B3_REASON }
+        : { lastTs, lastStatus, failStreak: 0 };
+    req.resolve(jsonResp({ ok: true, channels: { [B3_CHANNEL]: entry } }));
+  };
+  return { ctrl, posts, reads, didFailPrefetch: () => prefetchFailed };
+}
+
+async function runB3Case(s: B3Scenario, disposers: Array<() => void>): Promise<void> {
+  const { ctrl, posts, reads, didFailPrefetch } = setupB3Ctrl(s);
+  globalThis.fetch = ctrl.impl;
+  const view = await mountSettingsCard(apply, disposers);
+  await clickAct(view.container, "通知记录");
+  for (const t of s.clicks) {
+    const delta = t - (Date.now() - B3_EPOCH);
+    if (delta > 0) await advanceStepwiseTo(delta);
+    await clickAct(view.container, "发送测试通知");
+  }
+  const observeEnd = s.clicks[s.clicks.length - 1]! + 18_000;
+  await advanceStepwiseTo(observeEnd - (Date.now() - B3_EPOCH));
+  const auto = items(view.container);
+  const lastGet = reads[reads.length - 1] ?? -1;
+  await clickAct(view.container, "通知频道");
+  const tone = view.container.querySelector(".dsu-status")?.getAttribute("data-dsu-tone");
+  const badge = view.container.querySelector(".dn-ch-failBadge");
+  const statusTxt = view.container.querySelector(".dn-ch-statusTxt")?.textContent ?? "";
+  await clickAct(view.container, "通知记录");
+  await clickAct(view.container, "刷新");
+  const manual = items(view.container);
+
+  expect(posts).toEqual(s.clicks);
+  if (s.failPrefetch) expect(didFailPrefetch()).toBe(true);
+  expect(lastGet).toBeLessThanOrEqual(observeEnd);
+  expect(auto, JSON.stringify({ posts, reads, observeEnd, auto, manual }, null, 2)).toEqual(manual);
+  expect(manual).toHaveLength(s.clicks.length);
+  expect(manual[0]).toContain(B3_CHANNEL);
+  expect(manual[0]).toContain("投递失败");
+  expect(manual[0]).toContain("HTTP 500");
+  if (s.clicks.length === 2) expect(manual[1]).toContain("已投递");
+  expect(tone).toBe("err");
+  expect(badge).not.toBeNull();
+  expect(statusTxt).toContain("最近投递失败");
+}
+
+describe("SettingsCard：B3 刷新预算、跨周期晚归档与预取失败状态同步", () => {
+  const realFetch = globalThis.fetch;
+  const realEventSource = globalThis.EventSource;
+  const disposers: Array<() => void> = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date(2026, 0, 1, 10, 0, 0));
+    globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
+  });
+
+  afterEach(() => {
+    cleanup();
+    for (const d of disposers.splice(0)) d();
+    globalThis.fetch = realFetch;
+    globalThis.EventSource = realEventSource;
+    vi.useRealTimers();
+  });
+
+  it.each<B3Scenario>([
+    { name: "B3-1 overlap-9s-each", clicks: [0, 8_000], archive: [9_000, 17_000], timeoutSec: 10 },
+    { name: "B3-2 H-16-15-17", clicks: [0, 15_000], archive: [16_000, 17_000], timeoutSec: 20 },
+    {
+      name: "B3-3 prefetch-failed-fast",
+      clicks: [0],
+      archive: [0],
+      timeoutSec: 10,
+      failPrefetch: true,
+    },
+    {
+      name: "B3-3 prefetch-and-first-read-failed",
+      clicks: [0],
+      archive: [100],
+      timeoutSec: 10,
+      failPrefetch: true,
+      failFirstRead: true,
+    },
+  ])("$name", async (scenario) => {
+    await runB3Case(scenario, disposers);
   });
 });

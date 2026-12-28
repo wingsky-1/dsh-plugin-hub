@@ -19,11 +19,25 @@
  * 点在 afterEach 里兜底触发（disposer 释放幂等），并用一枚固定归属令牌把 titleFlasher 的恢复
  * 缓存接盘清空——否则上个用例残留的「闪烁中」状态会串进下一个。
  */
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent } from "@testing-library/react";
 
 import { apply } from "../../src/client/index.tsx";
 import { t } from "../../src/client/locale.ts";
 import { titleFlasher } from "../../src/client/notify/title.ts";
+import {
+  advanceStepwiseTo,
+  btn,
+  clickAct,
+  ControlledFetch,
+  flush,
+  items,
+  jsonResp,
+  mkTest,
+  mountSettingsCard,
+  ThisSensitiveLocale,
+  type RecordedFetch,
+} from "../client-helpers.ts";
 
 /** 实现写入的样式幂等键。写字面量而不是从实现 import：同源期望会让常量改成任何值都绿。 */
 const STYLE_ID = "dsh-notifier-style";
@@ -260,48 +274,6 @@ describe("apply：页面级单例的归属判定", () => {
   });
 });
 
-/** this 敏感的假 locale 服务：最小复刻宿主实现（bind 读 this 上的 bound/translate），detached 摘出调用即抛。 */
-class ThisSensitiveLocale {
-  private readonly dicts = new Map<
-    string,
-    { zh: Record<string, string>; en: Record<string, string> }
-  >();
-  private readonly bound = new Map<string, (key: string) => string>();
-  private readonly listeners = new Set<() => void>();
-  private active: "zh" | "en" = "en";
-  register(ns: string, dict: { zh: Record<string, string>; en: Record<string, string> }): void {
-    this.dicts.set(ns, dict);
-  }
-  bind(ns: string): (key: string) => string {
-    let fn = this.bound.get(ns);
-    if (fn === undefined) {
-      fn = (key: string) => this.translate(ns, key);
-      this.bound.set(ns, fn);
-    }
-    return fn;
-  }
-  private translate(ns: string, key: string): string {
-    const dict = this.dicts.get(ns);
-    if (dict === undefined) return key;
-    const table = this.active === "zh" ? dict.zh : dict.en;
-    return table[key] ?? key;
-  }
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-  getSnapshot(): number {
-    return this.listeners.size;
-  }
-  setLocale(next: "zh" | "en"): void {
-    this.active = next;
-    const pending = [...this.listeners];
-    for (const listener of pending) listener();
-  }
-}
-
 describe("apply：locale 绑定必须带接收者调用", () => {
   // 宿主 bind 依赖 this：旧代码把方法摘出再调会抛，失败被 catch 吞掉后整面板回落 key 本体。
   // 本用例在旧代码下红在第一条断言（t 回落为 key 本体）。
@@ -312,4 +284,487 @@ describe("apply：locale 绑定必须带接收者调用", () => {
     service.setLocale("zh");
     expect(t("tabLabel")).toBe("通知中心");
   });
+});
+
+// ------------------------------------------------------------ 全局发送测试后的历史自动刷新（NTF-BUG-01 / #20 / B2）
+// 时间与网络纪律：仅假 setTimeout/clearTimeout/Date；逐个定时器推进并排空微任务。
+const advance = advanceStepwiseTo;
+async function mountHistoryTab() {
+  const view = await mountSettingsCard(apply, disposers);
+  await clickAct(view.container, "通知记录");
+  return view;
+}
+function registerBasicRefreshCases(): void {
+  it("首读空后归档：仅发一次 POST，有界重试后自动显示并刷新状态后停止", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    const baseGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    const baseStatus = ctrl.statusReads;
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    expect(items(view.container)).toEqual([]);
+    ctrl.historyAuto = [mkTest(1_700_000_001_000, "R12-NEW-TEST")];
+    await advance(300);
+    expect(items(view.container).join("\n")).toContain("R12-NEW-TEST");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    expect(ctrl.statusReads).toBeGreaterThan(baseStatus);
+    const settled = ctrl.count("GET", "/api/dsh-notifier/history");
+    expect(settled).toBeGreaterThan(baseGets + 1);
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(settled);
+  });
+  it("首读已有结果（POST 受理时产生新记录）：立即显示且不再继续轮询", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.onPostTest = (req) => {
+      ctrl.historyAuto = [mkTest(1_700_000_002_000, "R12-FAST-TEST")];
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "发送测试通知");
+    expect(items(view.container).join("\n")).toContain("R12-FAST-TEST");
+    const done = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(15_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(done);
+  });
+  it("已有旧 test 且满 10 条、穿插其他事件且新 test ts 更小时仍精准收敛", async () => {
+    const ctrl = new ControlledFetch();
+    const initial = Array.from({ length: 10 }, (_, i) =>
+      mkTest(1_700_000_000_000 + i * 100, `OLD-${i}`),
+    );
+    ctrl.historyAuto = initial;
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    expect(items(view.container)).toHaveLength(10);
+    await clickAct(view.container, "发送测试通知");
+    const withDone = [
+      ...initial,
+      { ts: 1_700_000_005_000, kind: "done", title: "OTHER-DONE", message: "完成" },
+    ];
+    ctrl.historyAuto = withDone;
+    await advance(300);
+    expect(items(view.container).join("\n")).toContain("OTHER-DONE");
+    const before = ctrl.count("GET", "/api/dsh-notifier/history");
+    ctrl.historyAuto = [...withDone, mkTest(1_700_000_004_500, "SLOW-LOW-TS")];
+    await advance(500);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBeGreaterThan(before);
+    expect(items(view.container).join("\n")).toContain("SLOW-LOW-TS");
+  });
+  it("POST /test 失败：不进入发送后历史轮询", async () => {
+    const ctrl = new ControlledFetch();
+    let getsAtPostFail = 0;
+    ctrl.onPostTest = (req) => {
+      getsAtPostFail = ctrl.count("GET", "/api/dsh-notifier/history");
+      req.resolve(jsonResp({ ok: false, error: "boom" }, 500));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    const baseGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    expect(getsAtPostFail).toBeLessThanOrEqual(baseGets + 1);
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(getsAtPostFail);
+  });
+  it("GET 暂时失败保留已显示内容，下一轮成功自动恢复", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_000_001, "KEEP-ME")];
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    let postDone = false;
+    let postReadCount = 0;
+    ctrl.onPostTest = (req) => {
+      postDone = true;
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    ctrl.onHistory = (req) => {
+      if (!postDone) {
+        req.resolve(jsonResp({ ok: true, records: [mkTest(1_700_000_000_001, "KEEP-ME")] }));
+        return;
+      }
+      postReadCount += 1;
+      if (postReadCount === 1) req.reject(new Error("transient"));
+      else
+        req.resolve(
+          jsonResp({
+            ok: true,
+            records: [
+              mkTest(1_700_000_000_001, "KEEP-ME"),
+              mkTest(1_700_000_000_900, "RECOVERED-TEST"),
+            ],
+          }),
+        );
+    };
+    await clickAct(view.container, "发送测试通知");
+    expect(items(view.container).join("\n")).toContain("KEEP-ME");
+    await advance(300);
+    expect(items(view.container).join("\n")).toContain("RECOVERED-TEST");
+  });
+}
+function registerLifecycleAndConcurrencyCases(): void {
+  it("总时限不依赖 fetch 遵守 abort；超时后下一轮测试重新读取基线", async () => {
+    const ctrl = new ControlledFetch();
+    const hanging: RecordedFetch[] = [];
+    const postReadCounts: number[] = [];
+    let historyReads = 0;
+    ctrl.onHistory = (req) => {
+      historyReads += 1;
+      if (historyReads === 3) hanging.push(req);
+      else req.resolve(jsonResp({ ok: true, records: [] }));
+    };
+    ctrl.onPostTest = (req) => {
+      postReadCounts.push(historyReads);
+      req.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+    };
+    globalThis.fetch = (input, init) => ctrl.impl(input, { ...init, signal: undefined });
+    const view = await mountHistoryTab();
+
+    await clickAct(view.container, "发送测试通知");
+    expect(hanging).toHaveLength(1);
+    expect(postReadCounts).toEqual([2]);
+    await advance(15_000);
+
+    await clickAct(view.container, "发送测试通知");
+    expect(postReadCounts).toEqual([2, 4]);
+  });
+  it("覆盖约 10 秒延迟归档，并在预算耗尽或卸载时停止且中止挂起请求", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "发送测试通知");
+    await advance(9_900);
+    expect(items(view.container)).toEqual([]);
+    ctrl.historyAuto = [mkTest(1_700_000_010_200, "TEN-SECOND-TEST")];
+    await advance(2_000);
+    expect(items(view.container).join("\n")).toContain("TEN-SECOND-TEST");
+    ctrl.onHistory = (req) =>
+      req.resolve(jsonResp({ ok: true, records: [mkTest(1_700_000_010_200, "TEN-SECOND-TEST")] }));
+    await clickAct(view.container, "发送测试通知");
+    await advance(20_000);
+    const exhausted = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(exhausted);
+    let hung: AbortSignal | undefined;
+    ctrl.onHistory = (req) => {
+      hung = req.signal;
+    };
+    await clickAct(view.container, "发送测试通知");
+    const preUnmount = ctrl.count("GET", "/api/dsh-notifier/history");
+    view.unmount();
+    expect(hung?.aborted).toBe(true);
+    await advance(20_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(preUnmount);
+  });
+  it("重叠点击不并行暴涨且晚到旧响应不覆盖新列表", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    const pending: RecordedFetch[] = [];
+    ctrl.onHistory = (req) => pending.push(req);
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    const active = pending.filter((r) => r.signal?.aborted !== true);
+    expect(active.length).toBeLessThanOrEqual(1);
+    await act(async () => {
+      active[0]!.resolve(
+        jsonResp({
+          ok: true,
+          records: [mkTest(1_700_000_000_500, "FRESH-1"), mkTest(1_700_000_000_600, "FRESH-2")],
+        }),
+      );
+      await flush();
+    });
+    if (pending[0] && pending[0] !== active[0])
+      await act(async () => {
+        pending[0]!.resolve(jsonResp({ ok: true, records: [] }));
+        await flush();
+      });
+    expect(items(view.container).join("\n")).toContain("FRESH-2");
+  });
+  it("手动刷新乱序响应：晚到的旧 GET 不覆盖新结果", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    const pending: RecordedFetch[] = [];
+    ctrl.onHistory = (req) => pending.push(req);
+    fireEvent.click(btn(view.container, "刷新"));
+    fireEvent.click(btn(view.container, "刷新"));
+    await act(async () => {
+      pending[1]!.resolve(
+        jsonResp({ ok: true, records: [mkTest(1_700_000_001_000, "NEWER-MANUAL")] }),
+      );
+      await flush();
+    });
+    await act(async () => {
+      pending[0]!.resolve(
+        jsonResp({ ok: true, records: [mkTest(1_700_000_000_100, "STALE-MANUAL")] }),
+      );
+      await flush();
+    });
+    expect(items(view.container).join("\n")).toContain("NEWER-MANUAL");
+    expect(items(view.container).join("\n")).not.toContain("STALE-MANUAL");
+  });
+  it("确认清空取消在飞轮询且晚到旧响应不回写旧记录", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_000_001, "OLD-BEFORE-CLEAR")];
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    const pending: RecordedFetch[] = [];
+    ctrl.onHistory = (req) => pending.push(req);
+    await clickAct(view.container, "发送测试通知");
+    ctrl.onHistory = null;
+    await clickAct(view.container, "清理记录");
+    await clickAct(view.container, "确认清理记录？");
+    expect(pending[0]!.signal?.aborted).toBe(true);
+    expect(items(view.container)).toEqual([]);
+    await act(async () => {
+      pending[0]!.resolve(
+        jsonResp({ ok: true, records: [mkTest(1_700_000_000_001, "OLD-BEFORE-CLEAR")] }),
+      );
+      await flush();
+    });
+    expect(items(view.container)).toEqual([]);
+  });
+  it("单频道草稿测试仍走 dry-run，不触发全局历史轮询", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "通知频道");
+    const baseGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await clickAct(view.container, "发送测试");
+    await advance(15_000);
+    const posts = ctrl.callsOf("POST", "/api/dsh-notifier/test");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]!.bodyText)).toMatchObject({
+      channelId: "browser",
+      draft: { channels: expect.any(Array) },
+    });
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(baseGets);
+  });
+}
+function registerB2ReproCases(): void {
+  it("B2-H：上一笔 16s 晚归档后，t=17s 再点第 2 次必须自动出现两条（最新在前）", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    expect(items(view.container)).toEqual([]);
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    await advance(16_000);
+    ctrl.log("archive", "FIRST-LATE");
+    ctrl.historyAuto = [mkTest(1_700_000_000_000, "FIRST-LATE", "ok")];
+    await advance(1_000);
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+    await advance(2_000);
+    ctrl.log("archive", "SECOND-AFTER-LATE");
+    ctrl.historyAuto = [
+      mkTest(1_700_000_000_000, "FIRST-LATE", "ok"),
+      mkTest(1_700_000_017_000, "SECOND-AFTER-LATE", "failed"),
+    ];
+    await advance(6_000);
+    const list = items(view.container);
+    console.log(
+      "B2-H-TIMELINE=" +
+        JSON.stringify({
+          list,
+          count: list.length,
+          posts: ctrl.count("POST", "/api/dsh-notifier/test"),
+          gets: ctrl.callsOf("GET", "/api/dsh-notifier/history").map((r) => r.atMs),
+        }),
+    );
+    expect(list).toHaveLength(2);
+    expect(list[0]).toContain("SECOND-AFTER-LATE");
+    expect(list[0]).toContain("投递失败");
+    expect(list[1]).toContain("FIRST-LATE");
+    expect(list[1]).toContain("已投递");
+    await clickAct(view.container, "刷新");
+    expect(items(view.container)).toHaveLength(2);
+  });
+
+  it("B2-H 边界：预取失败/超时不吞点击、仍发唯一 POST，且基线不明时不误认旧记录", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_000_100, "STALE-OLD")];
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    let failPrefetch = true;
+    ctrl.onHistory = (req) => {
+      if (failPrefetch) {
+        failPrefetch = false;
+        req.reject(new Error("prefetch failed"));
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    const afterStart = ctrl.count("GET", "/api/dsh-notifier/history");
+    ctrl.historyAuto = [
+      mkTest(1_700_000_000_100, "STALE-OLD"),
+      mkTest(1_700_000_000_600, "AFTER-PREFETCH-FAIL"),
+    ];
+    await advance(300);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBeGreaterThan(afterStart);
+    expect(items(view.container).join("\n")).toContain("AFTER-PREFETCH-FAIL");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+  });
+
+  it("B2-H 边界：基线预取挂起超时后自动继续发送 POST 且不吞点击", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    let abortedPrefetch = false;
+    ctrl.onHistory = (req) => {
+      if (!abortedPrefetch) {
+        req.signal?.addEventListener("abort", () => {
+          abortedPrefetch = true;
+        });
+        return;
+      }
+      req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+    await advance(3_100);
+    expect(abortedPrefetch).toBe(true);
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+  });
+
+  it("B2-H 边界：重叠点击只归档一条不得提前停读，直到第二条出现", async () => {
+    const ctrl = new ControlledFetch();
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "发送测试通知");
+    await clickAct(view.container, "发送测试通知");
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(2);
+    ctrl.historyAuto = [mkTest(1_700_000_000_200, "OVERLAP-1")];
+    await advance(500);
+    const midGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    await advance(1_500);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBeGreaterThan(midGets);
+    ctrl.historyAuto = [
+      mkTest(1_700_000_000_200, "OVERLAP-1"),
+      mkTest(1_700_000_001_200, "OVERLAP-2"),
+    ];
+    await advance(2_000);
+    const list = items(view.container);
+    expect(list).toHaveLength(2);
+    expect(list[0]).toContain("OVERLAP-2");
+    expect(list[1]).toContain("OVERLAP-1");
+  });
+}
+
+function registerB2HExtraCases(): void {
+  it("独立旧记录负例：发送前已存在的旧 test 不得被当作本次新结果提前停读", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_000_100, "PRE-EXISTING-OLD")];
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "发送测试通知");
+    const afterFirst = ctrl.count("GET", "/api/dsh-notifier/history");
+    ctrl.historyAuto = [
+      mkTest(1_700_000_000_100, "PRE-EXISTING-OLD"),
+      mkTest(1_700_000_000_500, "BRAND-NEW-TEST"),
+    ];
+    await advance(300);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBeGreaterThan(afterFirst);
+    expect(items(view.container).join("\n")).toContain("BRAND-NEW-TEST");
+  });
+
+  it("B2-H 边界：首次加载 GET /history 尚未返回时点击，挂载旧读不覆盖新结果", async () => {
+    const ctrl = new ControlledFetch();
+    let mountRead: RecordedFetch | null = null;
+    ctrl.onHistory = (req) => {
+      if (mountRead === null) mountRead = req;
+      else req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    expect(mountRead).not.toBeNull();
+    await clickAct(view.container, "发送测试通知");
+    ctrl.historyAuto = [mkTest(1_700_000_000_900, "AFTER-PENDING-LOAD")];
+    await advance(300);
+    expect(items(view.container).join("\n")).toContain("AFTER-PENDING-LOAD");
+    await act(async () => {
+      mountRead!.resolve(jsonResp({ ok: true, records: [] }));
+      await flush();
+    });
+    expect(items(view.container).join("\n")).toContain("AFTER-PENDING-LOAD");
+  });
+
+  it("B2-H 生命周期：POST 在卸载后才返回 200，不得重启轮询或发 GET", async () => {
+    const ctrl = new ControlledFetch();
+    let heldPost: RecordedFetch | null = null;
+    ctrl.onPostTest = (req) => {
+      heldPost = req;
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "发送测试通知");
+    const preUnmountGets = ctrl.count("GET", "/api/dsh-notifier/history");
+    view.unmount();
+    await act(async () => {
+      heldPost!.resolve(jsonResp({ ok: true, sseConnections: 1 }));
+      await flush();
+    });
+    await advance(15_000);
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBe(preUnmountGets);
+  });
+
+  it("B2-H 乱序基线：较旧预取晚于手动刷新返回，不得把刷新中已见旧记录算作本次归档", async () => {
+    const ctrl = new ControlledFetch();
+    const unrelated = mkTest(1_700_000_000_100, "VISIBLE-BEFORE-POST");
+    const newRecord = mkTest(1_700_000_000_500, "ACTUAL-POST-ARCHIVE");
+    let heldPrefetch: RecordedFetch | null = null;
+    let historyReads = 0;
+    ctrl.onHistory = (req) => {
+      historyReads += 1;
+      if (historyReads === 1) {
+        req.resolve(jsonResp({ ok: true, records: [] }));
+      } else if (historyReads === 2) {
+        heldPrefetch = req;
+      } else if (historyReads === 3) {
+        req.resolve(jsonResp({ ok: true, records: [unrelated] }));
+      } else {
+        req.resolve(jsonResp({ ok: true, records: ctrl.historyAuto.slice() }));
+      }
+    };
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await clickAct(view.container, "发送测试通知");
+    expect(heldPrefetch).not.toBeNull();
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(0);
+
+    await clickAct(view.container, "刷新");
+    expect(items(view.container).join("\n")).toContain("VISIBLE-BEFORE-POST");
+    ctrl.historyAuto = [unrelated];
+    await act(async () => {
+      heldPrefetch!.resolve(jsonResp({ ok: true, records: [] }));
+      await flush();
+    });
+    expect(ctrl.count("POST", "/api/dsh-notifier/test")).toBe(1);
+    expect(historyReads).toBe(4);
+
+    ctrl.historyAuto = [unrelated, newRecord];
+    await advance(300);
+    expect(historyReads).toBeGreaterThan(4);
+    expect(items(view.container).join("\n")).toContain("ACTUAL-POST-ARCHIVE");
+  });
+}
+describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-BUG-01 / #20）", () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date(2026, 0, 1, 10, 0, 0));
+  });
+  afterEach(() => {
+    cleanup();
+    globalThis.fetch = realFetch;
+    vi.useRealTimers();
+  });
+  registerBasicRefreshCases();
+  registerLifecycleAndConcurrencyCases();
+  registerB2ReproCases();
+  registerB2HExtraCases();
 });

@@ -61,8 +61,6 @@ import {
   snapshotBaseline,
 } from "./settings/diff.ts";
 import { createSaveGuard } from "./settings/save-guard.ts";
-// 测试投递的终态收敛轮询（#912 症状2）：纯逻辑模块，单测直测，卡片内只做薄接线。
-import { pollChannelStatus } from "./settings/status-poll.ts";
 // 一次失败请求的结构化结论（是否围栏拒答 / 引导文案 / 展示正文）与结构化字段挂载：
 // 判定顺序是两端契约（结构化优先、状态码与文案兜底），故收在纯函数模块里由单测直接打红。
 import { apiFailureOf, markHttpFailure } from "./api-error.ts";
@@ -365,15 +363,100 @@ function fetchConfig(): Promise<ConfigSnapshot> {
   });
 }
 
-/** 拉取最近历史记录（最近 10 条，倒序）。 */
-function fetchHistory(): Promise<HistoryRecordView[]> {
-  return fetch(ROUTES.history, { headers: { accept: "application/json" } }).then(function (
-    r: Response,
+/** 全局测试后历史轮询退避表（ms，首轮即时读，累计等待 14s，覆盖默认 10s 超时并留余量）。 */
+const HISTORY_POLL_DELAYS_MS: readonly number[] = [
+  150, 250, 400, 600, 900, 1200, 1500, 1500, 1500, 1500, 1500, 1500, 1500,
+];
+const HISTORY_POLL_BUDGET_MS = 14_500;
+const HISTORY_FETCH_TIMEOUT_MS = 3_000;
+
+/** 生成单条历史记录的稳定内容键（不依赖客户端时钟或首行 ts）。 */
+function historyEntryKey(entry: HistoryRecordView): string {
+  return JSON.stringify([
+    entry.ts,
+    entry.kind,
+    entry.title,
+    entry.message,
+    entry.suppressed ?? null,
+    entry.channels ?? null,
+  ]);
+}
+
+function keysMatchAt(
+  beforeKeys: readonly string[],
+  afterKeys: readonly string[],
+  beforeStart: number,
+  length: number,
+): boolean {
+  for (let i = 0; i < length; i += 1) {
+    if (beforeKeys[beforeStart + i] !== afterKeys[i]) return false;
+  }
+  return true;
+}
+
+function countTestsFrom(records: readonly HistoryRecordView[], start: number): number {
+  let added = 0;
+  for (let i = start; i < records.length; i += 1) {
+    if (records[i]!.kind === "test") added += 1;
+  }
+  return added;
+}
+
+function countMultisetNewTests(
+  before: readonly HistoryRecordView[],
+  after: readonly HistoryRecordView[],
+  beforeKeys: readonly string[],
+  afterKeys: readonly string[],
+): number {
+  const beforeCounts = new Map<string, number>();
+  for (let i = 0; i < beforeKeys.length; i += 1) {
+    if (before[i]!.kind !== "test") continue;
+    const key = beforeKeys[i]!;
+    beforeCounts.set(key, (beforeCounts.get(key) ?? 0) + 1);
+  }
+  let added = 0;
+  for (let i = 0; i < afterKeys.length; i += 1) {
+    if (after[i]!.kind !== "test") continue;
+    const key = afterKeys[i]!;
+    const prev = beforeCounts.get(key) ?? 0;
+    if (prev > 0) beforeCounts.set(key, prev - 1);
+    else added += 1;
+  }
+  return added;
+}
+
+/** 统计相对于发送前快照新增的 kind==="test" 记录条数。 */
+function countNewTestEntries(
+  before: readonly HistoryRecordView[],
+  after: readonly HistoryRecordView[],
+): number {
+  const beforeKeys = before.map(historyEntryKey);
+  const afterKeys = after.map(historyEntryKey);
+  if (
+    afterKeys.length >= beforeKeys.length &&
+    keysMatchAt(beforeKeys, afterKeys, 0, beforeKeys.length)
   ) {
+    return countTestsFrom(after, beforeKeys.length);
+  }
+  const maxOverlap = Math.min(beforeKeys.length, afterKeys.length);
+  for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
+    if (keysMatchAt(beforeKeys, afterKeys, beforeKeys.length - overlap, overlap)) {
+      return countTestsFrom(after, overlap);
+    }
+  }
+  return countMultisetNewTests(before, after, beforeKeys, afterKeys);
+}
+
+/** 拉取原始历史记录（按服务端写入顺序，旧 → 新），支持取消信号。 */
+function fetchHistoryRecords(signal?: AbortSignal): Promise<HistoryRecordView[]> {
+  return fetch(ROUTES.history, {
+    headers: { accept: "application/json" },
+    signal: signal,
+  }).then(function (r: Response) {
     return r.json().then(function (body: { records?: unknown }) {
       assertOk(r, body);
       const records: unknown = body.records;
-      return (Array.isArray(records) ? records : []).slice(-10).reverse() as HistoryRecordView[];
+      return (Array.isArray(records) ? records : []) as HistoryRecordView[];
     });
   });
 }
@@ -857,23 +940,366 @@ function SettingsCard() {
   const dryRun = dryRunDraft[0];
   const setDryRun = dryRunDraft[1];
 
-  function loadHistory(alive: { value: boolean }) {
-    fetchHistory()
+  const mountedRef = ReactHooks.useRef(true);
+  const rawHistoryRef = ReactHooks.useRef(null as HistoryRecordView[] | null);
+  const historyReqSeqRef = ReactHooks.useRef(0);
+  const historyAppliedSeqRef = ReactHooks.useRef(0);
+  const statusReqSeqRef = ReactHooks.useRef(0);
+  const statusAppliedSeqRef = ReactHooks.useRef(0);
+  const historyPollIdRef = ReactHooks.useRef(0);
+  const testCycleIdRef = ReactHooks.useRef(0);
+  const testCycleRef = ReactHooks.useRef(
+    null as null | {
+      id: number;
+      baselinePromise: Promise<HistoryRecordView[] | null> | null;
+      baseline: HistoryRecordView[] | null;
+      baselineReady: boolean;
+      accepted: number;
+      inFlightPosts: number;
+      exhausted: boolean;
+      prefetchCtrl: AbortController | null;
+      prefetchTimer: ReturnType<typeof setTimeout> | null;
+    },
+  );
+  const unresolvedTestRef = ReactHooks.useRef(
+    null as null | { baseline: HistoryRecordView[]; missing: number },
+  );
+  const historyPollRef = ReactHooks.useRef(
+    null as null | {
+      id: number;
+      cycleId: number;
+      baseline: HistoryRecordView[] | null;
+      needed: number;
+      deadline: number;
+      attempt: number;
+      ambiguous: boolean;
+      baselineFromFallback: boolean;
+      lastNewCount: number;
+      timer: ReturnType<typeof setTimeout> | null;
+      ctrl: AbortController | null;
+      timeoutTimer: ReturnType<typeof setTimeout> | null;
+      deadlineTimer: ReturnType<typeof setTimeout> | null;
+    },
+  );
+
+  function clearHistoryPollTimers(poll: NonNullable<typeof historyPollRef.current>) {
+    if (poll.timer !== null) {
+      clearTimeout(poll.timer);
+      poll.timer = null;
+    }
+    if (poll.timeoutTimer !== null) {
+      clearTimeout(poll.timeoutTimer);
+      poll.timeoutTimer = null;
+    }
+    if (poll.deadlineTimer !== null) {
+      clearTimeout(poll.deadlineTimer);
+      poll.deadlineTimer = null;
+    }
+  }
+
+  function clearPrefetch(cycle: NonNullable<typeof testCycleRef.current>) {
+    if (cycle.prefetchTimer !== null) {
+      clearTimeout(cycle.prefetchTimer);
+      cycle.prefetchTimer = null;
+    }
+    if (cycle.prefetchCtrl !== null) {
+      cycle.prefetchCtrl.abort();
+      cycle.prefetchCtrl = null;
+    }
+  }
+
+  function cancelHistoryPoll() {
+    historyPollIdRef.current += 1;
+    const poll = historyPollRef.current;
+    historyPollRef.current = null;
+    if (poll !== null) {
+      clearHistoryPollTimers(poll);
+      if (poll.ctrl !== null) {
+        poll.ctrl.abort();
+        poll.ctrl = null;
+      }
+    }
+  }
+
+  function resetTestCycle() {
+    testCycleIdRef.current += 1;
+    const cycle = testCycleRef.current;
+    testCycleRef.current = null;
+    unresolvedTestRef.current = null;
+    if (cycle !== null) clearPrefetch(cycle);
+    cancelHistoryPoll();
+  }
+
+  function settleCycleIfIdle(cycleId: number) {
+    const cycle = testCycleRef.current;
+    if (cycle !== null && cycle.id === cycleId && cycle.inFlightPosts === 0) {
+      if (historyPollRef.current === null) testCycleRef.current = null;
+    }
+  }
+
+  function applyHistoryRecords(seq: number, records: HistoryRecordView[]): boolean {
+    if (!mountedRef.current || seq < historyAppliedSeqRef.current) return false;
+    historyAppliedSeqRef.current = seq;
+    rawHistoryRef.current = records;
+    setHistory(records.slice(-10).reverse());
+    const poll = historyPollRef.current;
+    if (poll === null) return false;
+    if (poll.baseline === null) {
+      // 基线不明时首次读到的快照只用作基准，绝不把既有旧记录误判为本次测试结果；
+      // 但该快照可能已包含本次归档的测试记录，故仍从状态接口同步一次真实终态。
+      poll.baseline = records.slice();
+      poll.baselineFromFallback = true;
+      if (countTestsFrom(records, 0) > 0) loadStatus({ value: mountedRef.current });
+      return false;
+    }
+    const added = countNewTestEntries(poll.baseline, records);
+    if (added > poll.lastNewCount) {
+      poll.lastNewCount = added;
+      if (poll.ambiguous) loadStatus({ value: mountedRef.current });
+    }
+    if (!poll.ambiguous && added >= poll.needed) {
+      const cycleId = poll.cycleId;
+      unresolvedTestRef.current = null;
+      cancelHistoryPoll();
+      settleCycleIfIdle(cycleId);
+      loadStatus({ value: mountedRef.current });
+      return true;
+    }
+    return false;
+  }
+
+  function readHistoryOnce(alive: { value: boolean }, signal?: AbortSignal): Promise<boolean> {
+    const seq = ++historyReqSeqRef.current;
+    return fetchHistoryRecords(signal)
       .then(function (records) {
-        if (alive.value) setHistory(records);
+        if (!alive.value || !mountedRef.current) return false;
+        return applyHistoryRecords(seq, records);
       })
       .catch(function () {
-        if (alive.value) setHistory([]);
+        // 短暂读失败保留已显示列表；仅当从未成功加载过时落回空数组以退出加载态。
+        if (
+          alive.value &&
+          mountedRef.current &&
+          seq >= historyAppliedSeqRef.current &&
+          rawHistoryRef.current === null
+        ) {
+          setHistory([]);
+        }
+        return false;
       });
   }
 
+  function loadHistory(alive: { value: boolean }) {
+    void readHistoryOnce(alive);
+  }
+
+  function prefetchCycleBaseline(
+    cycle: NonNullable<typeof testCycleRef.current>,
+  ): Promise<HistoryRecordView[] | null> {
+    const seq = ++historyReqSeqRef.current;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    cycle.prefetchCtrl = ctrl;
+    if (ctrl !== null) {
+      cycle.prefetchTimer = setTimeout(function () {
+        cycle.prefetchTimer = null;
+        if (cycle.prefetchCtrl === ctrl) ctrl.abort();
+      }, HISTORY_FETCH_TIMEOUT_MS);
+    }
+    return fetchHistoryRecords(ctrl ? ctrl.signal : undefined)
+      .then(function (records) {
+        if (cycle.prefetchTimer !== null) {
+          clearTimeout(cycle.prefetchTimer);
+          cycle.prefetchTimer = null;
+        }
+        if (cycle.prefetchCtrl === ctrl) cycle.prefetchCtrl = null;
+        if (!mountedRef.current || cycle.id !== testCycleIdRef.current) return null;
+        applyHistoryRecords(seq, records);
+        // A newer manual read may have completed while this prefetch was in flight.
+        // Use the newest accepted snapshot as the send-time baseline instead of
+        // letting a stale prefetch reintroduce history that the page already saw.
+        cycle.baseline =
+          seq >= historyAppliedSeqRef.current
+            ? records.slice()
+            : (rawHistoryRef.current?.slice() ?? null);
+        cycle.baselineReady = true;
+        return cycle.baseline;
+      })
+      .catch(function () {
+        if (cycle.prefetchTimer !== null) {
+          clearTimeout(cycle.prefetchTimer);
+          cycle.prefetchTimer = null;
+        }
+        if (cycle.prefetchCtrl === ctrl) cycle.prefetchCtrl = null;
+        cycle.baselineReady = true;
+        return null;
+      });
+  }
+
+  function acquireTestCycle() {
+    const existing = testCycleRef.current;
+    const reusable =
+      existing !== null &&
+      !existing.exhausted &&
+      (historyPollRef.current !== null ||
+        existing.inFlightPosts > 0 ||
+        existing.prefetchCtrl !== null);
+    if (reusable) return existing;
+    const id = ++testCycleIdRef.current;
+    const cycle = {
+      id: id,
+      baselinePromise: null as Promise<HistoryRecordView[] | null> | null,
+      baseline: null as HistoryRecordView[] | null,
+      baselineReady: false,
+      accepted: 0,
+      inFlightPosts: 0,
+      exhausted: false,
+      prefetchCtrl: null as AbortController | null,
+      prefetchTimer: null as ReturnType<typeof setTimeout> | null,
+    };
+    testCycleRef.current = cycle;
+    cycle.baselinePromise = prefetchCycleBaseline(cycle);
+    return cycle;
+  }
+
+  function finishExhaustedPoll(
+    cycle: NonNullable<typeof testCycleRef.current>,
+    poll: NonNullable<typeof historyPollRef.current>,
+  ) {
+    const prior = unresolvedTestRef.current;
+    const targetNew = poll.needed + (prior !== null && poll.ambiguous ? prior.missing : 0);
+    if (poll.baseline !== null && poll.lastNewCount < targetNew) {
+      const missing = poll.baselineFromFallback
+        ? Math.max(1, poll.needed - poll.lastNewCount)
+        : Math.max(1, targetNew - poll.lastNewCount);
+      unresolvedTestRef.current = { baseline: poll.baseline, missing: missing };
+    } else if (poll.baseline !== null) {
+      unresolvedTestRef.current = null;
+    }
+    if (testCycleRef.current === cycle) cycle.exhausted = true;
+    cancelHistoryPoll();
+    settleCycleIfIdle(cycle.id);
+  }
+
+  function armHistoryPollDeadline(
+    cycle: NonNullable<typeof testCycleRef.current>,
+    poll: NonNullable<typeof historyPollRef.current>,
+  ) {
+    if (poll.deadlineTimer !== null) clearTimeout(poll.deadlineTimer);
+    const pollId = poll.id;
+    poll.deadlineTimer = setTimeout(
+      function () {
+        poll.deadlineTimer = null;
+        if (
+          mountedRef.current &&
+          historyPollRef.current === poll &&
+          historyPollIdRef.current === pollId
+        ) {
+          finishExhaustedPoll(cycle, poll);
+        }
+      },
+      Math.max(0, poll.deadline - Date.now()),
+    );
+  }
+
+  function extendHistoryPoll(
+    cycle: NonNullable<typeof testCycleRef.current>,
+    poll: NonNullable<typeof historyPollRef.current>,
+    needed: number,
+  ) {
+    poll.needed = needed;
+    poll.deadline = Date.now() + HISTORY_POLL_BUDGET_MS;
+    poll.attempt = 0;
+    armHistoryPollDeadline(cycle, poll);
+  }
+
+  function startGlobalTestHistoryPoll(
+    cycle: NonNullable<typeof testCycleRef.current>,
+    needed: number,
+  ) {
+    const baseline = cycle.baselineReady && cycle.baseline !== null ? cycle.baseline.slice() : null;
+    const prior = unresolvedTestRef.current;
+    let ambiguous = false;
+    if (prior !== null) {
+      const recovered =
+        baseline !== null && countNewTestEntries(prior.baseline, baseline) >= prior.missing;
+      if (recovered) unresolvedTestRef.current = null;
+      else ambiguous = true;
+    }
+    cancelHistoryPoll();
+    const pollId = historyPollIdRef.current;
+    const poll = {
+      id: pollId,
+      cycleId: cycle.id,
+      baseline: baseline,
+      needed: needed,
+      deadline: Date.now() + HISTORY_POLL_BUDGET_MS,
+      attempt: 0,
+      ambiguous: ambiguous,
+      baselineFromFallback: false,
+      lastNewCount: 0,
+      timer: null as ReturnType<typeof setTimeout> | null,
+      ctrl: null as AbortController | null,
+      timeoutTimer: null as ReturnType<typeof setTimeout> | null,
+      deadlineTimer: null as ReturnType<typeof setTimeout> | null,
+    };
+    historyPollRef.current = poll;
+
+    const isActive = () =>
+      mountedRef.current && historyPollRef.current === poll && historyPollIdRef.current === pollId;
+
+    // Enforce the overall archive-wait budget independently of fetch/AbortSignal
+    // behavior. Some fetch adapters can ignore abort and leave the step promise pending.
+    armHistoryPollDeadline(cycle, poll);
+
+    const step = () => {
+      if (!isActive()) return;
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      poll.ctrl = ctrl;
+      if (ctrl !== null) {
+        const remaining = Math.max(0, poll.deadline - Date.now());
+        poll.timeoutTimer = setTimeout(
+          function () {
+            poll.timeoutTimer = null;
+            if (poll.ctrl === ctrl) ctrl.abort();
+          },
+          Math.max(1, Math.min(HISTORY_FETCH_TIMEOUT_MS, remaining)),
+        );
+      }
+      void readHistoryOnce({ value: true }, ctrl ? ctrl.signal : undefined).then(
+        function (converged) {
+          if (poll.timeoutTimer !== null) {
+            clearTimeout(poll.timeoutTimer);
+            poll.timeoutTimer = null;
+          }
+          if (poll.ctrl === ctrl) poll.ctrl = null;
+          if (converged || !isActive()) return;
+          const delayIndex = poll.attempt;
+          const remaining = poll.deadline - Date.now();
+          if (delayIndex >= HISTORY_POLL_DELAYS_MS.length || remaining <= 0) {
+            finishExhaustedPoll(cycle, poll);
+            return;
+          }
+          poll.attempt = delayIndex + 1;
+          const delay = Math.min(HISTORY_POLL_DELAYS_MS[delayIndex]!, remaining);
+          poll.timer = setTimeout(function () {
+            poll.timer = null;
+            step();
+          }, delay);
+        },
+      );
+    };
+
+    step();
+  }
+
   function loadStatus(alive: { value: boolean }) {
+    const seq = ++statusReqSeqRef.current;
     fetchStatus()
       .then(function (map) {
-        if (alive.value) {
-          statusRef.current = map;
-          setStatusMap(map);
-        }
+        if (!alive.value || !mountedRef.current || seq < statusAppliedSeqRef.current) return;
+        statusAppliedSeqRef.current = seq;
+        statusRef.current = map;
+        setStatusMap(map);
       })
       .catch(function () {
         // 拉取失败保留已加载状态行（不清空——旧实现 catch → {} 会把
@@ -939,6 +1365,7 @@ function SettingsCard() {
   }
 
   useEffect(function () {
+    mountedRef.current = true;
     const alive = { value: true };
     loadCard(alive);
     loadHistory(alive);
@@ -948,6 +1375,10 @@ function SettingsCard() {
     loadHealth(alive);
     return function () {
       alive.value = false;
+      mountedRef.current = false;
+      resetTestCycle();
+      historyAppliedSeqRef.current = ++historyReqSeqRef.current;
+      statusAppliedSeqRef.current = ++statusReqSeqRef.current;
     };
   }, []);
 
@@ -1237,18 +1668,11 @@ function SettingsCard() {
   }
 
   /**
-   * 发送测试通知（channelId 可选——per-channel 测试；完成后等终态再刷新状态行）。
-   *
-   * POST /test 只承诺已受理（#912 症状2次因）：per-channel 测试走有限轮询等该频道的新终态
-   * （判定与预算见 settings/status-poll.ts），收敛或耗尽后应用最后所见并刷新历史——skipped
-   * 的原因只在历史里，状态行经它直达（statusText 的 history 形参）。全频道广播不定项等待某
-   * 一条，沿用单次刷新。轮询全程只读 GET（不重发 POST，不撞 1 秒节流窗）；读失败保留旧态
-   * （轮询内吞，null 不应用——瞬时抖动不丢已展示的终态）。
-   */
-  /**
-   * 发送测试通知：channelId 给出即 dry-run（测眼前草稿，独立结果态，不触发 poll / loadStatus，
-   * 通过不自动保存）；省略即老路广播（已保存配置，单次刷新）。并发重复点击会重复外发——
-   * 服务端并发帽为 2，超限回 429 提示手动重试（见面板声明与服务端 B5）。
+   * 发送测试通知：
+   * - channelId 给出即 dry-run（测眼前草稿，独立结果态，不自动保存、不写历史、不进全局轮询）；
+   * - 省略即全局广播（已保存配置）：先取得发送前历史基线（可信预取，失败或超时仍正常发送
+   *   唯一一笔 POST 且不误认旧记录），受理后做有界、串行、可取消的只读 GET /history 轮询，
+   *   收敛后刷新频道状态；不重发 POST，不把 HTTP 200 等同最终投递。
    */
   function sendTest(channelId?: string) {
     if (channelId !== undefined) {
@@ -1280,32 +1704,37 @@ function SettingsCard() {
         });
       return;
     }
-    sendTestReq(channelId)
-      .then(function (data) {
-        toast(
-          t(
-            channelId ? "testChannelOk" : "testSent",
-            channelId ? undefined : { n: data && data.sseConnections },
-          ),
-        );
-        if (channelId === undefined) {
-          loadStatus({ value: true });
-          return;
-        }
-        const prev = statusRef.current[channelId];
-        const prevTs = prev && typeof prev.lastTs === "number" ? prev.lastTs : undefined;
-        void pollChannelStatus(fetchStatus, channelId, prevTs).then(function (result) {
-          if (result.map !== null) {
-            statusRef.current = result.map;
-            setStatusMap(result.map);
+    const cycle = acquireTestCycle();
+    cycle.inFlightPosts += 1;
+    const waitBaseline = cycle.baselineReady
+      ? Promise.resolve(cycle.baseline)
+      : cycle.baselinePromise || Promise.resolve(null);
+    void waitBaseline.then(function () {
+      if (!mountedRef.current || cycle.id !== testCycleIdRef.current) {
+        cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
+        return;
+      }
+      sendTestReq(undefined)
+        .then(function (data) {
+          cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
+          if (!mountedRef.current || cycle.id !== testCycleIdRef.current) return;
+          toast(t("testSent", { n: data && data.sseConnections }));
+          cycle.accepted += 1;
+          const activePoll = historyPollRef.current;
+          if (activePoll !== null && activePoll.cycleId === cycle.id) {
+            extendHistoryPoll(cycle, activePoll, cycle.accepted);
+            return;
           }
-          loadHistory({ value: true });
+          startGlobalTestHistoryPoll(cycle, cycle.accepted);
+        })
+        .catch(function (error: unknown) {
+          cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
+          if (!mountedRef.current || cycle.id !== testCycleIdRef.current) return;
+          settleCycleIfIdle(cycle.id);
+          const failure = apiFailureOf(error, t);
+          toast(t("testFail", { msg: failure.message, hint: failure.hint }));
         });
-      })
-      .catch(function (error: unknown) {
-        const failure = apiFailureOf(error, t);
-        toast(t("testFail", { msg: failure.message, hint: failure.hint }));
-      });
+    });
   }
 
   /** 权限行的授权动作：手势内请求权限，完成后刷新状态行。
@@ -1519,8 +1948,13 @@ function SettingsCard() {
         return r.json();
       })
       .then(function (data: ClearHistoryResult) {
+        resetTestCycle();
+        // 推进已应用序号，防止清空前发出的任何在飞 GET 晚到后回写旧记录。
+        historyAppliedSeqRef.current = ++historyReqSeqRef.current;
+        rawHistoryRef.current = [];
+        setHistory([]);
         toast(t("cleared", { n: data.removed || 0 }));
-        loadHistory({ value: true });
+        loadHistory({ value: mountedRef.current });
       })
       .catch(function (error: unknown) {
         const failure = apiFailureOf(error, t);
