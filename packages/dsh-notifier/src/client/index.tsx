@@ -406,27 +406,58 @@ function countTestsFrom(records: readonly HistoryRecordView[], start: number): n
   return added;
 }
 
-function countMultisetNewTests(
+function testIndicesFrom(records: readonly HistoryRecordView[], start: number): number[] {
+  const indices: number[] = [];
+  for (let i = start; i < records.length; i += 1) {
+    if (records[i]!.kind === "test") indices.push(i);
+  }
+  return indices;
+}
+
+function multisetNewTestIndices(
   before: readonly HistoryRecordView[],
   after: readonly HistoryRecordView[],
   beforeKeys: readonly string[],
   afterKeys: readonly string[],
-): number {
+): number[] {
   const beforeCounts = new Map<string, number>();
   for (let i = 0; i < beforeKeys.length; i += 1) {
     if (before[i]!.kind !== "test") continue;
     const key = beforeKeys[i]!;
     beforeCounts.set(key, (beforeCounts.get(key) ?? 0) + 1);
   }
-  let added = 0;
+  const indices: number[] = [];
   for (let i = 0; i < afterKeys.length; i += 1) {
     if (after[i]!.kind !== "test") continue;
     const key = afterKeys[i]!;
     const prev = beforeCounts.get(key) ?? 0;
     if (prev > 0) beforeCounts.set(key, prev - 1);
-    else added += 1;
+    else indices.push(i);
   }
-  return added;
+  return indices;
+}
+
+/** 找出相对于发送前快照新增的 kind==="test" 记录下标（用于单次抵扣记账）。 */
+function findNewTestIndices(
+  before: readonly HistoryRecordView[],
+  after: readonly HistoryRecordView[],
+  afterKeys?: readonly string[],
+): number[] {
+  const beforeKeys = before.map(historyEntryKey);
+  const resolvedAfterKeys = afterKeys ?? after.map(historyEntryKey);
+  if (
+    resolvedAfterKeys.length >= beforeKeys.length &&
+    keysMatchAt(beforeKeys, resolvedAfterKeys, 0, beforeKeys.length)
+  ) {
+    return testIndicesFrom(after, beforeKeys.length);
+  }
+  const maxOverlap = Math.min(beforeKeys.length, resolvedAfterKeys.length);
+  for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
+    if (keysMatchAt(beforeKeys, resolvedAfterKeys, beforeKeys.length - overlap, overlap)) {
+      return testIndicesFrom(after, overlap);
+    }
+  }
+  return multisetNewTestIndices(before, after, beforeKeys, resolvedAfterKeys);
 }
 
 /** 统计相对于发送前快照新增的 kind==="test" 记录条数。 */
@@ -434,21 +465,7 @@ function countNewTestEntries(
   before: readonly HistoryRecordView[],
   after: readonly HistoryRecordView[],
 ): number {
-  const beforeKeys = before.map(historyEntryKey);
-  const afterKeys = after.map(historyEntryKey);
-  if (
-    afterKeys.length >= beforeKeys.length &&
-    keysMatchAt(beforeKeys, afterKeys, 0, beforeKeys.length)
-  ) {
-    return countTestsFrom(after, beforeKeys.length);
-  }
-  const maxOverlap = Math.min(beforeKeys.length, afterKeys.length);
-  for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
-    if (keysMatchAt(beforeKeys, afterKeys, beforeKeys.length - overlap, overlap)) {
-      return countTestsFrom(after, overlap);
-    }
-  }
-  return countMultisetNewTests(before, after, beforeKeys, afterKeys);
+  return findNewTestIndices(before, after).length;
 }
 
 /** 拉取原始历史记录（按服务端写入顺序，旧 → 新），支持取消信号。 */
@@ -971,34 +988,37 @@ function SettingsCard() {
   const testCycleIdRef = ReactHooks.useRef(0);
   const invalidatedCycleIdRef = ReactHooks.useRef(0);
   const latestAcceptedCycleIdRef = ReactHooks.useRef(0);
+  const pendingSendIdRef = ReactHooks.useRef(0);
   type TestCycleState = {
     id: number;
     baselinePromise: Promise<HistoryRecordView[] | null> | null;
     baseline: HistoryRecordView[] | null;
     baselineReady: boolean;
-    accepted: number;
     inFlightPosts: number;
     exhausted: boolean;
     prefetchCtrl: AbortController | null;
     prefetchTimer: ReturnType<typeof setTimeout> | null;
     settlePrefetch: (() => void) | null;
   };
+  type PendingTestSend = {
+    id: number;
+    cycleId: number;
+    baseline: HistoryRecordView[] | null;
+    baselineFromFallback: boolean;
+    deadline: number;
+    ambiguous: boolean;
+    lastNewCount: number;
+  };
   const testCycleRef = ReactHooks.useRef(null as null | TestCycleState);
   const activeCyclesRef = ReactHooks.useRef(new Set<TestCycleState>());
+  const pendingSendsRef = ReactHooks.useRef([] as PendingTestSend[]);
   const unresolvedTestRef = ReactHooks.useRef(
     null as null | { cycleId: number; baseline: HistoryRecordView[]; missing: number },
   );
   const historyPollRef = ReactHooks.useRef(
     null as null | {
       id: number;
-      cycleId: number;
-      baseline: HistoryRecordView[] | null;
-      needed: number;
-      deadline: number;
       attempt: number;
-      ambiguous: boolean;
-      baselineFromFallback: boolean;
-      lastNewCount: number;
       timer: ReturnType<typeof setTimeout> | null;
       ctrl: AbortController | null;
       timeoutTimer: ReturnType<typeof setTimeout> | null;
@@ -1077,22 +1097,35 @@ function SettingsCard() {
     return blocked;
   }
 
-  function syncPollForCycleBoundary(maxCycleId: number) {
-    const poll = historyPollRef.current;
-    if (poll === null) return;
-    if (poll.cycleId <= maxCycleId) {
-      cancelHistoryPoll();
-      return;
+  function hasPendingForCycle(cycleId: number): boolean {
+    return pendingSendsRef.current.some(function (entry) {
+      return entry.cycleId === cycleId;
+    });
+  }
+
+  function pendingDeadlineBounds(): { earliest: number; latest: number } | null {
+    const list = pendingSendsRef.current;
+    if (list.length === 0) return null;
+    let earliest = list[0]!.deadline;
+    let latest = earliest;
+    for (let i = 1; i < list.length; i += 1) {
+      const d = list[i]!.deadline;
+      if (d < earliest) earliest = d;
+      if (d > latest) latest = d;
     }
-    const current = testCycleRef.current;
-    if (current !== null && current.id === poll.cycleId && poll.needed > current.accepted) {
-      poll.needed = Math.max(1, current.accepted);
-    }
+    return { earliest: earliest, latest: latest };
   }
 
   function resetTestCyclesUpTo(maxCycleId: number) {
     invalidatedCycleIdRef.current = Math.max(invalidatedCycleIdRef.current, maxCycleId);
-    syncPollForCycleBoundary(maxCycleId);
+    pendingSendsRef.current = pendingSendsRef.current.filter(function (entry) {
+      return entry.cycleId > maxCycleId;
+    });
+    if (pendingSendsRef.current.length === 0) {
+      cancelHistoryPoll();
+    } else if (historyPollRef.current !== null) {
+      armHistoryPollDeadline(historyPollRef.current);
+    }
     activeCyclesRef.current.forEach(function (activeCycle) {
       if (activeCycle.id <= maxCycleId) {
         clearPrefetch(activeCycle);
@@ -1115,21 +1148,99 @@ function SettingsCard() {
   }
 
   function settleCycleIfIdle(cycleId: number) {
-    const activePoll = historyPollRef.current;
+    const stillPending = hasPendingForCycle(cycleId);
     activeCyclesRef.current.forEach(function (activeCycle) {
       if (
         activeCycle.id === cycleId &&
         activeCycle.inFlightPosts === 0 &&
         activeCycle.prefetchCtrl === null &&
-        (activePoll === null || activePoll.cycleId !== cycleId)
+        !stillPending
       ) {
         activeCyclesRef.current.delete(activeCycle);
       }
     });
     const cycle = testCycleRef.current;
-    if (cycle !== null && cycle.id === cycleId && cycle.inFlightPosts === 0) {
-      if (activePoll === null || activePoll.cycleId !== cycleId) testCycleRef.current = null;
+    if (cycle !== null && cycle.id === cycleId && cycle.inFlightPosts === 0 && !stillPending) {
+      testCycleRef.current = null;
     }
+  }
+
+  function reconcilePendingEntry(
+    entry: PendingTestSend,
+    records: HistoryRecordView[],
+    recordKeys: readonly string[],
+    claimed: Set<number>,
+  ): { settled: boolean; shouldSyncStatus: boolean } {
+    if (entry.baseline === null) {
+      // 基线不明时首次读到的快照只用作基准，绝不把既有旧记录误判为本次测试结果；
+      // 但该快照可能已包含本次归档的测试记录，故仍从状态接口同步一次真实终态。
+      entry.baseline = records.slice();
+      entry.baselineFromFallback = true;
+      return { settled: false, shouldSyncStatus: countTestsFrom(records, 0) > 0 };
+    }
+    const candidates = findNewTestIndices(entry.baseline, records, recordKeys);
+    if (entry.ambiguous) {
+      const unclaimed = candidates.filter(function (idx) {
+        return !claimed.has(idx);
+      }).length;
+      if (unclaimed > entry.lastNewCount) {
+        entry.lastNewCount = unclaimed;
+        return { settled: false, shouldSyncStatus: true };
+      }
+      return { settled: false, shouldSyncStatus: false };
+    }
+    const hit = candidates.find(function (idx) {
+      return !claimed.has(idx);
+    });
+    if (hit !== undefined) {
+      claimed.add(hit);
+      return { settled: true, shouldSyncStatus: true };
+    }
+    if (
+      candidates.some(function (idx) {
+        return claimed.has(idx);
+      })
+    ) {
+      entry.baseline = records.slice();
+    }
+    return { settled: false, shouldSyncStatus: false };
+  }
+
+  function clearRecoveredUnresolved(records: HistoryRecordView[], settledCount: number) {
+    const prior = unresolvedTestRef.current;
+    if (prior === null) return;
+    if (countNewTestEntries(prior.baseline, records) >= prior.missing + settledCount) {
+      unresolvedTestRef.current = null;
+    }
+  }
+
+  function reconcilePendingSends(records: HistoryRecordView[]): boolean {
+    const current = pendingSendsRef.current;
+    if (current.length === 0) return false;
+    const recordKeys = records.map(historyEntryKey);
+    const claimed = new Set<number>();
+    const remaining: PendingTestSend[] = [];
+    const settledCycles = new Set<number>();
+    let shouldSyncStatus = false;
+
+    for (let i = 0; i < current.length; i += 1) {
+      const entry = current[i]!;
+      const outcome = reconcilePendingEntry(entry, records, recordKeys, claimed);
+      if (outcome.shouldSyncStatus) shouldSyncStatus = true;
+      if (outcome.settled) settledCycles.add(entry.cycleId);
+      else remaining.push(entry);
+    }
+
+    pendingSendsRef.current = remaining;
+    if (remaining.length === 0) {
+      clearRecoveredUnresolved(records, claimed.size);
+      cancelHistoryPoll();
+    } else if (settledCycles.size > 0 && historyPollRef.current !== null) {
+      armHistoryPollDeadline(historyPollRef.current);
+    }
+    settledCycles.forEach(settleCycleIfIdle);
+    if (shouldSyncStatus) syncStatusWithRetry();
+    return remaining.length === 0;
   }
 
   function applyHistoryRecords(seq: number, records: HistoryRecordView[]): boolean {
@@ -1137,30 +1248,8 @@ function SettingsCard() {
     historyAppliedSeqRef.current = seq;
     rawHistoryRef.current = records;
     setHistory(records.slice(-10).reverse());
-    const poll = historyPollRef.current;
-    if (poll === null) return false;
-    if (poll.baseline === null) {
-      // 基线不明时首次读到的快照只用作基准，绝不把既有旧记录误判为本次测试结果；
-      // 但该快照可能已包含本次归档的测试记录，故仍从状态接口同步一次真实终态。
-      poll.baseline = records.slice();
-      poll.baselineFromFallback = true;
-      if (countTestsFrom(records, 0) > 0) syncStatusWithRetry();
-      return false;
-    }
-    const added = countNewTestEntries(poll.baseline, records);
-    if (added > poll.lastNewCount) {
-      poll.lastNewCount = added;
-      if (poll.ambiguous) syncStatusWithRetry();
-    }
-    if (!poll.ambiguous && added >= poll.needed) {
-      const cycleId = poll.cycleId;
-      unresolvedTestRef.current = null;
-      cancelHistoryPoll();
-      settleCycleIfIdle(cycleId);
-      syncStatusWithRetry();
-      return true;
-    }
-    return false;
+    if (pendingSendsRef.current.length === 0) return false;
+    return reconcilePendingSends(records);
   }
 
   function readHistoryOnce(alive: { value: boolean }, signal?: AbortSignal): Promise<boolean> {
@@ -1283,7 +1372,7 @@ function SettingsCard() {
       existing !== null &&
       !existing.exhausted &&
       !blockedByInFlightClear &&
-      (historyPollRef.current !== null ||
+      (hasPendingForCycle(existing.id) ||
         existing.inFlightPosts > 0 ||
         existing.prefetchCtrl !== null);
     if (reusable) return existing;
@@ -1293,7 +1382,6 @@ function SettingsCard() {
       baselinePromise: null,
       baseline: null,
       baselineReady: false,
-      accepted: 0,
       inFlightPosts: 0,
       exhausted: false,
       prefetchCtrl: null,
@@ -1306,35 +1394,74 @@ function SettingsCard() {
     return cycle;
   }
 
-  function finishExhaustedPoll(
-    cycle: NonNullable<typeof testCycleRef.current>,
-    poll: NonNullable<typeof historyPollRef.current>,
-  ) {
+  function recordSingleExpiredUnresolved(entry: PendingTestSend) {
+    if (entry.baseline === null) return;
     const prior = unresolvedTestRef.current;
-    const targetNew = poll.needed + (prior !== null && poll.ambiguous ? prior.missing : 0);
-    if (poll.baseline !== null && poll.lastNewCount < targetNew) {
-      const missing = poll.baselineFromFallback
-        ? Math.max(1, poll.needed - poll.lastNewCount)
-        : Math.max(1, targetNew - poll.lastNewCount);
-      unresolvedTestRef.current = {
-        cycleId: cycle.id,
-        baseline: poll.baseline,
-        missing: missing,
-      };
-    } else if (poll.baseline !== null) {
+    const priorMissing = prior !== null && entry.ambiguous ? prior.missing : 0;
+    const targetNew = 1 + priorMissing;
+    if (entry.lastNewCount >= targetNew) {
       unresolvedTestRef.current = null;
+      return;
     }
-    if (testCycleRef.current === cycle) cycle.exhausted = true;
-    cancelHistoryPoll();
-    settleCycleIfIdle(cycle.id);
+    const baseMissing = entry.baselineFromFallback
+      ? Math.max(1, 1 - entry.lastNewCount)
+      : Math.max(1, targetNew - entry.lastNewCount);
+    const sameCycleExtra =
+      !entry.ambiguous && prior !== null && prior.cycleId === entry.cycleId ? prior.missing : 0;
+    unresolvedTestRef.current = {
+      cycleId: entry.cycleId,
+      baseline: entry.baseline,
+      missing: baseMissing + sameCycleExtra,
+    };
+  }
+
+  function recordExpiredUnresolved(expired: PendingTestSend[]) {
+    for (let i = 0; i < expired.length; i += 1) {
+      recordSingleExpiredUnresolved(expired[i]!);
+    }
+  }
+
+  function expirePendingSends(cutoffMs: number | null) {
+    const current = pendingSendsRef.current;
+    const expired: PendingTestSend[] = [];
+    const remaining: PendingTestSend[] = [];
+    for (let i = 0; i < current.length; i += 1) {
+      const entry = current[i]!;
+      if (cutoffMs === null || entry.deadline <= cutoffMs) expired.push(entry);
+      else remaining.push(entry);
+    }
+    if (expired.length === 0) return;
+    pendingSendsRef.current = remaining;
+    recordExpiredUnresolved(expired);
+    const expiredCycles = new Set<number>();
+    for (let i = 0; i < expired.length; i += 1) {
+      expiredCycles.add(expired[i]!.cycleId);
+    }
+    expiredCycles.forEach(function (cycleId) {
+      if (
+        testCycleRef.current !== null &&
+        testCycleRef.current.id === cycleId &&
+        !hasPendingForCycle(cycleId)
+      ) {
+        testCycleRef.current.exhausted = true;
+      }
+      settleCycleIfIdle(cycleId);
+    });
+    if (remaining.length === 0) {
+      cancelHistoryPoll();
+    } else if (historyPollRef.current !== null) {
+      armHistoryPollDeadline(historyPollRef.current);
+    }
     syncStatusWithRetry();
   }
 
-  function armHistoryPollDeadline(
-    cycle: NonNullable<typeof testCycleRef.current>,
-    poll: NonNullable<typeof historyPollRef.current>,
-  ) {
-    if (poll.deadlineTimer !== null) clearTimeout(poll.deadlineTimer);
+  function armHistoryPollDeadline(poll: NonNullable<typeof historyPollRef.current>) {
+    if (poll.deadlineTimer !== null) {
+      clearTimeout(poll.deadlineTimer);
+      poll.deadlineTimer = null;
+    }
+    const bounds = pendingDeadlineBounds();
+    if (bounds === null) return;
     const pollId = poll.id;
     poll.deadlineTimer = setTimeout(
       function () {
@@ -1344,29 +1471,14 @@ function SettingsCard() {
           historyPollRef.current === poll &&
           historyPollIdRef.current === pollId
         ) {
-          finishExhaustedPoll(cycle, poll);
+          expirePendingSends(Date.now());
         }
       },
-      Math.max(0, poll.deadline - Date.now()),
+      Math.max(0, bounds.earliest - Date.now()),
     );
   }
 
-  function extendHistoryPoll(
-    cycle: NonNullable<typeof testCycleRef.current>,
-    poll: NonNullable<typeof historyPollRef.current>,
-    needed: number,
-  ) {
-    poll.needed = needed;
-    poll.deadline = Date.now() + HISTORY_POLL_BUDGET_MS;
-    poll.attempt = 0;
-    armHistoryPollDeadline(cycle, poll);
-    scheduleEarlyStatusSync();
-  }
-
-  function startGlobalTestHistoryPoll(
-    cycle: NonNullable<typeof testCycleRef.current>,
-    needed: number,
-  ) {
+  function enqueuePendingSend(cycle: TestCycleState) {
     const baseline = cycle.baselineReady && cycle.baseline !== null ? cycle.baseline.slice() : null;
     const prior = unresolvedTestRef.current;
     let ambiguous = false;
@@ -1376,18 +1488,31 @@ function SettingsCard() {
       if (recovered) unresolvedTestRef.current = null;
       else ambiguous = true;
     }
+    pendingSendsRef.current.push({
+      id: ++pendingSendIdRef.current,
+      cycleId: cycle.id,
+      baseline: baseline,
+      baselineFromFallback: false,
+      deadline: Date.now() + HISTORY_POLL_BUDGET_MS,
+      ambiguous: ambiguous,
+      lastNewCount: 0,
+    });
+    const activePoll = historyPollRef.current;
+    if (activePoll !== null) {
+      activePoll.attempt = 0;
+      armHistoryPollDeadline(activePoll);
+      scheduleEarlyStatusSync();
+      return;
+    }
+    startGlobalTestHistoryPoll();
+  }
+
+  function startGlobalTestHistoryPoll() {
     cancelHistoryPoll();
     const pollId = historyPollIdRef.current;
     const poll = {
       id: pollId,
-      cycleId: cycle.id,
-      baseline: baseline,
-      needed: needed,
-      deadline: Date.now() + HISTORY_POLL_BUDGET_MS,
       attempt: 0,
-      ambiguous: ambiguous,
-      baselineFromFallback: false,
-      lastNewCount: 0,
       timer: null as ReturnType<typeof setTimeout> | null,
       ctrl: null as AbortController | null,
       timeoutTimer: null as ReturnType<typeof setTimeout> | null,
@@ -1398,17 +1523,22 @@ function SettingsCard() {
     const isActive = () =>
       mountedRef.current && historyPollRef.current === poll && historyPollIdRef.current === pollId;
 
-    // Enforce the overall archive-wait budget independently of fetch/AbortSignal
+    // Enforce each pending send's 14.5s archive-wait budget independently of fetch/AbortSignal
     // behavior. Some fetch adapters can ignore abort and leave the step promise pending.
-    armHistoryPollDeadline(cycle, poll);
+    armHistoryPollDeadline(poll);
     scheduleEarlyStatusSync();
 
     const step = () => {
       if (!isActive()) return;
+      const bounds = pendingDeadlineBounds();
+      if (bounds === null) {
+        cancelHistoryPoll();
+        return;
+      }
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       poll.ctrl = ctrl;
       if (ctrl !== null) {
-        const remaining = Math.max(0, poll.deadline - Date.now());
+        const remaining = Math.max(0, bounds.latest - Date.now());
         poll.timeoutTimer = setTimeout(
           function () {
             poll.timeoutTimer = null;
@@ -1425,14 +1555,21 @@ function SettingsCard() {
           }
           if (poll.ctrl === ctrl) poll.ctrl = null;
           if (converged || !isActive()) return;
+          const nextBounds = pendingDeadlineBounds();
           const delayIndex = poll.attempt;
-          const remaining = poll.deadline - Date.now();
-          if (delayIndex >= HISTORY_POLL_DELAYS_MS.length || remaining <= 0) {
-            finishExhaustedPoll(cycle, poll);
+          if (
+            nextBounds === null ||
+            delayIndex >= HISTORY_POLL_DELAYS_MS.length ||
+            nextBounds.latest - Date.now() <= 0
+          ) {
+            expirePendingSends(null);
             return;
           }
           poll.attempt = delayIndex + 1;
-          const delay = Math.min(HISTORY_POLL_DELAYS_MS[delayIndex]!, remaining);
+          const delay = Math.min(
+            HISTORY_POLL_DELAYS_MS[delayIndex]!,
+            nextBounds.latest - Date.now(),
+          );
           poll.timer = setTimeout(function () {
             poll.timer = null;
             step();
@@ -1981,21 +2118,10 @@ function SettingsCard() {
             return;
           }
           toast(t("testSent", { n: data && data.sseConnections }));
-          cycle.accepted += 1;
           if (cycle.id > latestAcceptedCycleIdRef.current) {
             latestAcceptedCycleIdRef.current = cycle.id;
           }
-          const activePoll = historyPollRef.current;
-          if (activePoll !== null && activePoll.cycleId === cycle.id) {
-            extendHistoryPoll(cycle, activePoll, cycle.accepted);
-            return;
-          }
-          if (activePoll !== null && activePoll.cycleId > cycle.id) {
-            extendHistoryPoll(testCycleRef.current ?? cycle, activePoll, activePoll.needed + 1);
-            settleCycleIfIdle(cycle.id);
-            return;
-          }
-          startGlobalTestHistoryPoll(cycle, cycle.accepted);
+          enqueuePendingSend(cycle);
         })
         .catch(function (error: unknown) {
           cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
