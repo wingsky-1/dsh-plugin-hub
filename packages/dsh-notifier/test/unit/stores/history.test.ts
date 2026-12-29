@@ -80,13 +80,14 @@ async function withReadFault(
   code: string,
   failures: number,
   task: () => Promise<void>,
+  rawMessage?: string,
 ): Promise<number> {
   const original = fs.readFile;
   let calls = 0;
   fs.readFile = new Proxy(original, {
     apply(target, receiver, args) {
       if (args[0] === historyFile && ++calls <= failures) {
-        const error = new Error(`注入读错误：${code}`);
+        const error = new Error(rawMessage ?? `注入读错误：${code}`);
         return Promise.reject(code === "Error" ? error : Object.assign(error, { code }));
       }
       return Reflect.apply(target, receiver, args);
@@ -578,11 +579,36 @@ describe.each(["win32", "linux"] as const)("%s 历史读取锁", (platform) => {
   });
 
   it("ENOENT 只读一次即返回空历史", async () => {
-    assemble();
+    const logger = assemble();
     const reads = await withReadFault("ENOENT", 1, async () =>
       expect(await readHistory()).toEqual([]),
     );
     expect(reads).toBe(1);
+    expect(logger.warns).toEqual([]);
+  });
+
+  it("read() 读失败时 warn 保留底层 EIO 根因，抛出 Error.message 仍为固定安全文案", async () => {
+    const logger = assemble();
+    const rawMessage = `EIO: i/o error, open '${historyFile}'`;
+    let thrown: unknown;
+    await withReadFault(
+      "EIO",
+      9,
+      async () => {
+        thrown = await readHistory().catch((cause: unknown) => cause);
+      },
+      rawMessage,
+    );
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe("历史记录读取失败");
+    expect((thrown as Error).message).not.toContain("EIO");
+    expect((thrown as Error).message).not.toContain(historyFile);
+    expect((thrown as Error).cause).toBeInstanceOf(Error);
+    expect(((thrown as Error).cause as Error).message).toBe(rawMessage);
+    const readWarns = logger.warns.filter((text) => text.includes("历史记录读取失败"));
+    expect(readWarns).toHaveLength(1);
+    expect(readWarns[0]).toContain("EIO");
+    expect(readWarns[0]).toContain(rawMessage);
   });
 
   it.each(["EIO", "EXDEV", "Error", "EPERM", "EBUSY", "EACCES"])(
@@ -595,19 +621,28 @@ describe.each(["win32", "linux"] as const)("%s 历史读取锁", (platform) => {
       const retry =
         platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
 
+      const readWarns = () => logger.warns.filter((text) => text.includes("历史记录读取失败"));
+      const writeWarns = () => logger.warns.filter((text) => text.includes("历史记录写入失败"));
+
+      let readError: unknown;
       const readCalls = await withReadFault(code, 9, async () => {
-        await expect(readHistory()).rejects.toThrow(/^历史记录读取失败$/);
+        readError = await readHistory().catch((cause: unknown) => cause);
       });
       expect(readCalls).toBe(retry ? 9 : 1);
+      expect(readError).toBeInstanceOf(Error);
+      expect((readError as Error).message).toBe("历史记录读取失败");
+      expect(readWarns()).toHaveLength(1);
+      expect(readWarns()[0]).toContain(`注入读错误：${code}`);
 
       const appendCalls = await withReadFault(code, 9, async () => {
         appendHistory(entry({ title: "读取故障期间不得追加" }));
-        await pollUntil(() => logger.warns.length > 0, "历史追加读错告警");
+        await pollUntil(() => writeWarns().length > 0, "历史追加读错告警");
       });
       expect(appendCalls).toBe(retry ? 9 : 1);
       expect(readFileSync(historyFile, "utf8")).toBe(stored);
-      expect(logger.warns).toHaveLength(1);
-      expect(logger.warns[0]).toContain("历史记录写入失败");
+      expect(writeWarns()).toHaveLength(1);
+      expect(writeWarns()[0]).toContain(`注入读错误：${code}`);
+      expect(readWarns()).toHaveLength(1);
       expect(await readHistory()).toEqual(old);
 
       if (retry) {
@@ -623,7 +658,8 @@ describe.each(["win32", "linux"] as const)("%s 历史读取锁", (platform) => {
           });
           expect(recoveredAppendReads).toBe(failures + 1);
           expect(await readHistory()).toEqual([...old, added]);
-          expect(logger.warns).toHaveLength(1);
+          expect(writeWarns()).toHaveLength(1);
+          expect(readWarns()).toHaveLength(1);
           old.push(added);
         }
       }

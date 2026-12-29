@@ -941,6 +941,9 @@ function SettingsCard() {
   const historyDraft = useState(null as HistoryRecordView[] | null);
   const history = historyDraft[0];
   const setHistory = historyDraft[1];
+  const historyErrorDraft = useState(null as string | null);
+  const historyError = historyErrorDraft[0];
+  const setHistoryError = historyErrorDraft[1];
   const clearArmed = useState(false);
   const clearArmedValue = clearArmed[0];
   const setClearArmed = clearArmed[1];
@@ -1480,22 +1483,29 @@ function SettingsCard() {
     return reconcilePendingSends(records);
   }
 
-  function readHistoryOnce(alive: { value: boolean }, signal?: AbortSignal): Promise<boolean> {
+  function readHistoryOnce(
+    alive: { value: boolean },
+    signal?: AbortSignal,
+    reportError = false,
+  ): Promise<boolean> {
     const seq = ++historyReqSeqRef.current;
     return fetchHistoryRecords(signal)
       .then(function (records) {
         if (!alive.value || !mountedRef.current) return false;
+        if (seq >= historyAppliedSeqRef.current) setHistoryError(null);
         return applyHistoryRecords(seq, records);
       })
-      .catch(function () {
-        // 短暂读失败保留已显示列表；仅当从未成功加载过时落回空数组以退出加载态。
-        if (
-          alive.value &&
-          mountedRef.current &&
-          seq >= historyAppliedSeqRef.current &&
-          rawHistoryRef.current === null
-        ) {
-          setHistory([]);
+      .catch(function (error: unknown) {
+        if (!alive.value || !mountedRef.current || seq < historyAppliedSeqRef.current) {
+          return false;
+        }
+        // 短暂读失败保留已显示列表；从未成功加载过时落回空数组退出加载态，
+        // 但 historyError 非空时历史片不渲染空态文案，避免把读故障伪装成「无记录」。
+        if (rawHistoryRef.current === null) setHistory([]);
+        // 后台轮询（reportError=false）靠退避自动重试，不刷行内错误横幅；首载与手动刷新才报错。
+        if (reportError) {
+          const failure = apiFailureOf(error, t);
+          setHistoryError(t("historyLoadFail", { msg: failure.message, hint: failure.hint }));
         }
         return false;
       });
@@ -1503,7 +1513,7 @@ function SettingsCard() {
 
   function loadHistory(alive: { value: boolean }) {
     if (!alive.value || !mountedRef.current) return;
-    void readHistoryOnce(alive);
+    void readHistoryOnce(alive, undefined, true);
   }
 
   function startClearReconcile(clearDoneSeq: number, mountEpoch: number) {
@@ -2632,6 +2642,7 @@ function SettingsCard() {
             })
           : [];
         rawHistoryRef.current = retained;
+        setHistoryError(null);
         setHistory(retained.slice(-10).reverse());
         toast(t("cleared", { n: data.removed || 0 }));
         startClearReconcile(clearDoneSeq, clearMountEpoch);
@@ -2835,6 +2846,7 @@ function SettingsCard() {
               loadHistory,
               severityOf,
               t,
+              historyError,
             );
           },
         })}

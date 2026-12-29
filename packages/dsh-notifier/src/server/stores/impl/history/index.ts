@@ -99,12 +99,17 @@ class HistoryStore {
 
   /** 最近记录（尾部最多 `HISTORY_LIMIT` 条；保留期 > 0 时先按天过滤）。 */
   async read(): Promise<HistoryEntry[]> {
+    // 与 append/clear 同纪律：装配入参在调用点取一次，读失败告警落到本次读的 logger。
+    const deps = this.deps;
     const lines = await this.currentLines().catch((cause: unknown) => {
-      // 路由只得到安全摘要，避免把底层文件系统错误里的绝对路径返回客户端。
+      // 底层 errno/路径只进服务端日志；路由只得到固定安全摘要，不把绝对路径返回客户端。
+      deps.logger.warn(
+        `dsh-notifier: 历史记录读取失败: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
       throw new Error("历史记录读取失败", { cause });
     });
     if (lines.length === 0) return [];
-    const keepDays = this.deps.config.readConfig().historyMaxAgeDays;
+    const keepDays = deps.config.readConfig().historyMaxAgeDays;
     // 截止点用「现在」：调小保留天数后应立刻看不到旧记录，不必等下一次写入顺手清理。
     const cutoff = keepDays > 0 ? Date.now() - keepDays * DAY_MS : 0;
     const records: HistoryEntry[] = [];

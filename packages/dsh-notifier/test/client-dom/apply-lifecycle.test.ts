@@ -157,6 +157,15 @@ function dispatchVisibilityChange(): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
+/** 容错清空 localStorage：Node 26 未指定 --localstorage-file 时全局属性访问即抛错，本文件不依赖其内容。 */
+function clearStorageSafely(): void {
+  try {
+    globalThis.localStorage?.clear?.();
+  } catch {
+    // 同上：属性读取本身放进 try，避免 Node Web Storage getter 抛错拖垮整套用例。
+  }
+}
+
 beforeEach(() => {
   globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
   FakeEventSource.reset();
@@ -167,14 +176,14 @@ beforeEach(() => {
     get: () => visibility,
   });
   document.title = BASE_TITLE;
-  localStorage.clear();
+  clearStorageSafely();
 });
 
 afterEach(() => {
   // 兜底释放：用例中途失败时也不把监听 / 连接 / 样式漏给下一个用例。
   for (const dispose of disposers.splice(0)) dispose();
   styleNode()?.remove();
-  localStorage.clear();
+  clearStorageSafely();
   // titleFlasher 是模块级单例：固定令牌接盘后 restore 只认当前归属者，故这一步能清掉残留闪烁。
   titleFlasher.flash("__reset__", RESET_OWNER);
   titleFlasher.restore(RESET_OWNER);
@@ -2209,7 +2218,84 @@ describe("SettingsCard：全局发送测试通知后的历史自动刷新（NTF-
   registerClearF3RegressionCases();
   registerR01TestIdExactCases();
   registerR01CompatAndMixedCases();
+  registerHistoryReadErrorCases();
 });
+
+/** M2 判据：GET /history 500 不得伪装成「暂无通知记录」，恢复后刷新可清除错误并显示记录。 */
+function registerHistoryReadErrorCases(): void {
+  const alertTexts = (container: HTMLElement): string[] =>
+    Array.from(container.querySelectorAll('.dn-set-error[role="alert"]')).map(
+      (el) => el.textContent ?? "",
+    );
+  const respond500 = (ctrl: ControlledFetch): void => {
+    ctrl.onHistory = (req) =>
+      req.resolve(jsonResp({ ok: false, error: { error: "历史记录读取失败" } }, 500));
+  };
+
+  it("M2-a：首载 GET /history 全回 500 时出现读失败与重试提示，且不显示「暂无通知记录」空态", async () => {
+    const ctrl = new ControlledFetch();
+    respond500(ctrl);
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await act(async () => {
+      await flush();
+    });
+
+    expect(ctrl.count("GET", "/api/dsh-notifier/history")).toBeGreaterThanOrEqual(1);
+    const alerts = alertTexts(view.container);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toContain("历史记录读取失败");
+    expect(alerts[0]).toContain("重试");
+    expect(items(view.container)).toEqual([]);
+    expect(view.container.textContent ?? "").not.toContain("暂无通知记录");
+  });
+
+  it("M2-b：首载 500 后服务端恢复 200，点「刷新」后记录出现且错误提示消失", async () => {
+    const ctrl = new ControlledFetch();
+    respond500(ctrl);
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    await act(async () => {
+      await flush();
+    });
+    expect(alertTexts(view.container)).toHaveLength(1);
+    expect(view.container.textContent ?? "").not.toContain("暂无通知记录");
+
+    ctrl.historyAuto = [mkTest(1_700_000_401_000, "M2-RECOVERED-RECORD", "ok", "browser")];
+    ctrl.onHistory = null;
+    await clickAct(view.container, "刷新");
+
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("M2-RECOVERED-RECORD");
+    expect(alertTexts(view.container)).toEqual([]);
+    expect(view.container.textContent ?? "").not.toContain("历史记录读取失败");
+    expect(view.container.textContent ?? "").not.toContain("暂无通知记录");
+  });
+
+  it("M2-c：已有记录后刷新遇 500 保留旧记录并给非阻断提示，恢复后再刷新提示清除", async () => {
+    const ctrl = new ControlledFetch();
+    ctrl.historyAuto = [mkTest(1_700_000_402_000, "M2-EXISTING-RECORD", "ok", "browser")];
+    globalThis.fetch = ctrl.impl;
+    const view = await mountHistoryTab();
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("M2-EXISTING-RECORD");
+    expect(alertTexts(view.container)).toEqual([]);
+
+    respond500(ctrl);
+    await clickAct(view.container, "刷新");
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("M2-EXISTING-RECORD");
+    expect(alertTexts(view.container)).toHaveLength(1);
+    expect(alertTexts(view.container)[0]).toContain("历史记录读取失败");
+    expect(view.container.textContent ?? "").not.toContain("暂无通知记录");
+
+    ctrl.onHistory = null;
+    await clickAct(view.container, "刷新");
+    expect(alertTexts(view.container)).toEqual([]);
+    expect(items(view.container)).toHaveLength(1);
+    expect(items(view.container)[0]).toContain("M2-EXISTING-RECORD");
+  });
+}
 
 function registerR01TestIdExactCases(): void {
   it("R01-T01：精确 testId 模式 LOCAL 先到、FOREIGN 后到，归档即停且零多余历史 GET", async () => {

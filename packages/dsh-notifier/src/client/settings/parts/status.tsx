@@ -33,7 +33,8 @@ export function padTime(ts: number) {
  * 该频道在历史中的最新 skipped 明细（#912 症状2“历史直达”的读面）。
  * history 是倒序（最近在前，见 index.tsx fetchHistory），从头找第一条命中即最新。
  * 只认 status 全等于 "skipped" 且 channelId 全等的明细——skipped 不进 statusMap
- * （值域 ok/failed 锁死，见 status-poll.ts 模块头的决策），这里是它在状态行唯一的可见出口。
+ * （值域 ok/failed 锁死，见服务端 `stores/impl/status/type.ts` 的 ChannelStatusEntry），
+ * 这里是它在状态行唯一的可见出口。
  */
 function latestSkippedDelivery(
   channelKey: string,

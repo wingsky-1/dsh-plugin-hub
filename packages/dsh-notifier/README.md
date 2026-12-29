@@ -207,8 +207,8 @@ curl -s http://127.0.0.1:3080/api/dsh-notifier/health
 | 音色 | 浏览器（Web Audio 合成） | macOS | Linux（事件音，缺失时合成） | Windows |
 |---|---|---|---|---|
 | `ding` | 双短高音 | Glass（NSSound） | `message-new-instant.oga` | `C:\Windows\Media\Windows Ding.wav` |
-| `bell` | 单中高音 | Tink | `bell.oga` | `chimes.wav` |
-| `chime` | 三音上行 | Sosumi | `complete.oga` | `chord.wav`（回退 `Windows Notify System Generic.wav`） |
+| `bell` | 单中高音 | Tink | `bell.oga` | `chimes.wav`（单候选） |
+| `chime` | 三音上行 | Sosumi | `complete.oga` | `chord.wav`（文件缺失时回退 `Windows Notify System Generic.wav`） |
 | `pop` | 短促低音 | Pop | `message.oga` | `Windows Balloon.wav` |
 | `true`（跟随系统） | OS 默认（不 silent） | Glass（现状保留） | 默认事件音自播（缺失时合成） | toast 默认系统音；只响不弹时近似默认音 wav |
 
@@ -494,7 +494,7 @@ SSE 通知帧（浏览器 EventSource 订阅）。每次连接顺序为注释锚
 
 #### `/history`
 
-GET 最近通知记录（最多 200 条，`historyMaxAgeDays` 过滤 / 被免打扰拦截的标记 `suppressed`；全局 `/test` 归档可选附带服务端生成的 `testId` 供客户端精确关联，旧记录缺省兼容；每条含逐出口投递明细 `channels[]`，其 `reason` 为结构化理由）；**DELETE 清空**
+GET 最近通知记录（最多 200 条，`historyMaxAgeDays` 过滤 / 被免打扰拦截的标记 `suppressed`；全局 `/test` 归档可选附带服务端生成的 `testId` 供客户端精确关联，旧记录缺省兼容；每条含逐出口投递明细 `channels[]`，其 `reason` 为结构化理由）；**DELETE 清空**。文件不存在（`ENOENT`）仍返回 `200` 与空 `records`（`{"ok":true,"records":[]}`）；其他底层读错误返回 HTTP `500`，错误体固定为 `{"ok":false,"error":{"error":"历史记录读取失败"}}`（不含底层绝对路径或 errno，底层原因只写服务端 warn 日志）
 
 #### `/status`
 

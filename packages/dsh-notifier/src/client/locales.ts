@@ -131,6 +131,7 @@ export const zh = {
   // 历史区
   historyTitle: "通知记录（最近 10 条）",
   historyEmpty: "暂无通知记录（点「发送测试通知」可生成一条）",
+  historyLoadFail: "历史记录读取失败：{msg}{hint}，可点「刷新」重试",
   historySuppressed: "免打扰拦截未发出",
   // 逐出口投递明细（通知记录里展开到「这一条投递到了哪些出口、各自结论」）
   chStatusOk: "已投递",
@@ -455,6 +456,7 @@ export const en: Record<NotifierLocaleKey, string> = {
   refresh: "Refresh",
   historyTitle: "History (last 10)",
   historyEmpty: 'No history yet (click "Send test notification" to create one)',
+  historyLoadFail: "Failed to load history: {msg}{hint} — click Refresh to retry",
   historySuppressed: "Suppressed by do-not-disturb",
   chStatusOk: "Delivered",
   chStatusFailed: "Failed",

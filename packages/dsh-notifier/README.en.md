@@ -209,8 +209,8 @@ and sound**; with it on, popup × sound decide the shape):
 | Tone | Browser (Web Audio) | macOS | Linux (event sound, synthesized when missing) | Windows |
 |---|---|---|---|---|
 | `ding` | double short high | Glass (NSSound) | `message-new-instant.oga` | `C:\Windows\Media\Windows Ding.wav` |
-| `bell` | single mid-high | Tink | `bell.oga` | `chimes.wav` |
-| `chime` | three-note ascent | Sosumi | `complete.oga` | `chord.wav` (fallback `Windows Notify System Generic.wav`) |
+| `bell` | single mid-high | Tink | `bell.oga` | `chimes.wav` (single candidate) |
+| `chime` | three-note ascent | Sosumi | `complete.oga` | `chord.wav` (fallback to `Windows Notify System Generic.wav` when the file is missing) |
 | `pop` | short low | Pop | `message.oga` | `Windows Balloon.wav` |
 | `true` (system) | OS default (not silent) | Glass (kept) | default event self-play (synthesized when missing) | toast default system sound; near-default wav for sound-only |
 
@@ -585,11 +585,11 @@ SSE notification frames (browser EventSource subscription). Every connection run
 
 #### `/test`
 
-Test notification (funnels through the service pipeline, bypasses Do-Not-Disturb; optional body `{channelId}` to test a single channel). Global test acceptance returns `{ok, sseConnections, testId}` where `testId` is an opaque server-generated correlation ID used only to match the test request with its archived history entry (client-supplied values are ignored; never sent in SSE frames or outbound channel payloads; omitted for single-channel and dry-run tests).
+Test notification (funnels through the service pipeline, bypasses Do-Not-Disturb; optional body `{channelId}` to test a single channel). Global test acceptance returns `{ok, sseConnections, testId}` where `testId` is an opaque server-generated correlation ID used only to match the test request with its archived history entry (client-supplied values are ignored; never sent in SSE frames or outbound channel payloads; omitted for single-channel and dry-run tests). Request body limit is 16K (aligned with the settings endpoint).
 
 #### `/history`
 
-GET recent notification records (up to 200, filtered by `historyMaxAgeDays`; entries suppressed by DND are flagged `suppressed`; global `/test` archives optionally carry the server-generated `testId` for precise client correlation while legacy records without it remain readable; every record carries per-channel delivery detail `channels[]` whose `reason` is a structured reason); **DELETE clears**
+GET recent notification records (up to 200, filtered by `historyMaxAgeDays`; entries suppressed by DND are flagged `suppressed`; global `/test` archives optionally carry the server-generated `testId` for precise client correlation while legacy records without it remain readable; every record carries per-channel delivery detail `channels[]` whose `reason` is a structured reason); **DELETE clears**. When the file does not exist (`ENOENT`) it still returns `200` with empty `records` (`{"ok":true,"records":[]}`); any other underlying read error returns HTTP `500` with the fixed error body `{"ok":false,"error":{"error":"历史记录读取失败"}}` (no underlying absolute path or errno leaked; the underlying cause is only written to the server warn log)
 
 #### `/status`
 

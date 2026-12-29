@@ -19,7 +19,13 @@ export class JournalEndpoints {
     _req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> => {
-    sendJson(res, 200, { ok: true, records: await this.stores.readHistory() });
+    // route 的 reportFailure 会把抛出的 Error.message 写进 500 响应体：这里收口成固定摘要，
+    // 即使底层 store 实现漏出带 errno/路径的原始错误也不会外送（真实根因由 store 层记 warn）。
+    try {
+      sendJson(res, 200, { ok: true, records: await this.stores.readHistory() });
+    } catch (cause) {
+      throw new Error("历史记录读取失败", { cause });
+    }
   };
 
   /**
