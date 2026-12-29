@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { matchesGlob } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   buildReport,
   buildStrykerConfig,
@@ -53,9 +54,22 @@ function shardWeight(shard, root = ROOT) {
 
 test("source-path resolves Stryker sandbox files back to the workspace", async () => {
   const { originalDir, originalFilePath } = await import("../../test/source-path.ts");
-  const sandboxFile =
-    "file:///repo/.stryker-tmp/sandbox-abc/packages/dsh-notifier/test/client-unit/demo.test.ts";
-  const workspaceFile = "file:///repo/packages/dsh-notifier/test/client-unit/demo.test.ts";
+  // 用平台原生路径经 pathToFileURL 构造，避免 Windows 对无盘符 file:///repo/... 抛 ERR_INVALID_FILE_URL_PATH。
+  const sandboxFile = pathToFileURL(
+    path.join(
+      ROOT,
+      ".stryker-tmp",
+      "sandbox-abc",
+      "packages",
+      "dsh-notifier",
+      "test",
+      "client-unit",
+      "demo.test.ts",
+    ),
+  ).href;
+  const workspaceFile = pathToFileURL(
+    path.join(ROOT, "packages", "dsh-notifier", "test", "client-unit", "demo.test.ts"),
+  ).href;
   assert.equal(originalFilePath(sandboxFile), originalFilePath(workspaceFile));
   assert.equal(originalDir(sandboxFile), originalDir(workspaceFile));
   assert.ok(
@@ -108,9 +122,9 @@ function expectedSourceFiles(units, excludes) {
     ...globSync("shared/*.ts", { cwd: ROOT }),
     ...globSync("shared/client/**/*.{ts,tsx,mjs}", { cwd: ROOT }),
   ];
-  return [...packageFiles, ...sharedFiles].filter(
-    (file) => isSourceExtension(file) && !isExcluded(file, excludes),
-  );
+  return [...packageFiles, ...sharedFiles]
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => isSourceExtension(file) && !isExcluded(file, excludes));
 }
 
 function shardOwners(shards, file) {
@@ -185,7 +199,9 @@ test("every derived shard testInclude matches at least one existing test file", 
   assert.ok(isolated, "expected a dsh-verify-isolated shard");
   const isolatedMatches = isolated.testInclude.flatMap((glob) => globSync(glob, { cwd: ROOT }));
   assert.ok(
-    isolatedMatches.some((file) => file.startsWith("packages/dsh-verify-isolated/test/e2e/")),
+    isolatedMatches.some((file) =>
+      file.replaceAll("\\", "/").startsWith("packages/dsh-verify-isolated/test/e2e/"),
+    ),
     "verify-isolated shard must match its e2e tests",
   );
 });

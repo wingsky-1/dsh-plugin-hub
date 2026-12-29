@@ -59,9 +59,12 @@ function mutationExcludePatterns(policy) {
 function sourceFiles(root, relDir, excludePatterns) {
   const absDir = path.join(root, relDir);
   if (!existsSync(absDir)) return [];
-  return globSync("**/*", { cwd: absDir })
-    .map((rel) => `${relDir}/${rel}`)
-    .filter((rel) => SOURCE_EXTENSIONS.test(rel) && !isExcluded(rel, excludePatterns));
+  return (
+    globSync("**/*", { cwd: absDir })
+      // fs.globSync 在 win32 返回反斜杠路径；exclude、bucket 与 Stryker mutate 均按正斜杠归一。
+      .map((rel) => `${relDir}/${rel}`.replaceAll("\\", "/"))
+      .filter((rel) => SOURCE_EXTENSIONS.test(rel) && !isExcluded(rel, excludePatterns))
+  );
 }
 
 function packageBucketForFile(unit, rel) {
