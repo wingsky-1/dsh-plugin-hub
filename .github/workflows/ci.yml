@@ -50,7 +50,7 @@ jobs:
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: node ci/runner.mjs plan --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ steps.base.outputs.base }}" --github-output
   package:
-    name: Package (${{ matrix.unit }})
+    name: Package (${{ matrix.unit }}, Node ${{ matrix.node }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -58,6 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         unit: ${{ fromJSON(needs.plan.outputs.units) }}
+        node: ["24", "26"]
     steps:
       - name: Checkout
         if: matrix.unit != '__noop__'
@@ -71,7 +72,7 @@ jobs:
         if: matrix.unit != '__noop__'
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         if: matrix.unit != '__noop__'
@@ -80,10 +81,14 @@ jobs:
         if: matrix.unit != '__noop__'
         run: node ci/runner.mjs run --job package --unit "${{ matrix.unit }}" --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
   static:
-    name: Static
+    name: Static (Node ${{ matrix.node }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -94,7 +99,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -103,7 +108,7 @@ jobs:
 
   # Windows 必过门禁：纳入 gate.needs 与 gate 结果断言（分支保护只认 CI Gate，无需改设置）。
   win-package:
-    name: Win Package (${{ matrix.unit }})
+    name: Win Package (${{ matrix.unit }}, Node ${{ matrix.node }})
     runs-on: windows-latest
     timeout-minutes: 15
     needs: plan
@@ -114,6 +119,7 @@ jobs:
       fail-fast: false
       matrix:
         unit: ${{ fromJSON(needs.plan.outputs.units) }}
+        node: ["24", "26"]
     steps:
       - name: Checkout
         if: matrix.unit != '__noop__'
@@ -127,7 +133,7 @@ jobs:
         if: matrix.unit != '__noop__'
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         if: matrix.unit != '__noop__'
@@ -137,13 +143,17 @@ jobs:
         run: node ci/runner.mjs run --job package --unit "${{ matrix.unit }}" --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
   win-static:
-    name: Win Static
+    name: Win Static (Node ${{ matrix.node }})
     runs-on: windows-latest
     timeout-minutes: 15
     needs: plan
     defaults:
       run:
         shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -154,7 +164,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

@@ -54,16 +54,32 @@ test("ci.yml checkouts fetch full history for diff base resolution", () => {
   }
 });
 
+function setupNodeVersion(job) {
+  const step = jobSteps(job).find((item) =>
+    String(item.uses ?? "").startsWith("actions/setup-node@"),
+  );
+  return stepWith(step)["node-version"];
+}
+
+test("ci.yml package and static jobs run Node 24 and 26 matrix", () => {
+  const workflow = loadWorkflow("ci.yml");
+  for (const jobName of ["package", "static", "win-package", "win-static"]) {
+    const job = workflow.jobs[jobName];
+    assert.deepEqual(job.strategy.matrix.node, ["24", "26"], `${jobName} node matrix`);
+    assert.equal(setupNodeVersion(job), "${{ matrix.node }}", jobName);
+  }
+});
+
 test("ci.yml Windows jobs are required in CI Gate without continue-on-error", () => {
   const workflow = loadWorkflow("ci.yml");
   for (const jobName of ["win-package", "win-static"]) {
-    assert.notEqual(workflow.jobs[jobName]?.["continue-on-error"], true, jobName);
+    assert.notEqual(workflow.jobs[jobName]["continue-on-error"], true, jobName);
   }
-  const needs = normalizeNeeds(workflow.jobs.gate?.needs);
+  const needs = normalizeNeeds(workflow.jobs.gate.needs);
   for (const jobName of ["plan", "package", "static", "win-package", "win-static"]) {
     assert.ok(needs.includes(jobName), `CI Gate must need ${jobName}`);
   }
-  const gateRun = String(jobSteps(workflow.jobs.gate)[0]?.run ?? "");
+  const gateRun = String(jobSteps(workflow.jobs.gate)[0].run ?? "");
   for (const key of ["WIN_PACKAGE_RESULT", "WIN_STATIC_RESULT"]) {
     assert.ok(gateRun.includes(key), `CI Gate must assert ${key}`);
   }
