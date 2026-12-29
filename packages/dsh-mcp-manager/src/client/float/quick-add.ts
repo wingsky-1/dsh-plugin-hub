@@ -330,9 +330,9 @@ export async function saveForm(state: McpState, actions: UiActions): Promise<voi
   setSaving(state, true);
   try {
     const snapshot = formSnapshot(state);
-    if (!(await performSaveRequest(snapshot))) return;
-    if (state.sessionGeneration !== snapshot.sessionGeneration) return;
-    if (state.draftGeneration === snapshot.draftGeneration) resetForm(state);
+    const result = await performSaveRequest(snapshot);
+    if (result === false || state.sessionGeneration !== snapshot.sessionGeneration) return;
+    if (result === true && state.draftGeneration === snapshot.draftGeneration) resetForm(state);
     await actions.refresh(true);
   } catch (error) {
     window.alert(t("saveFail", { msg: error instanceof Error ? error.message : String(error) }));
@@ -359,7 +359,8 @@ function sourceUrl(endpoint: string, source: NonNullable<SaveSnapshot["source"]>
   return endpoint + "?name=" + encodeURIComponent(source.name) + "&scope=" + source.scope + cwd;
 }
 
-export async function performSaveRequest(snapshot: SaveSnapshot): Promise<boolean> {
+/** false 表示写入前中止，partial 表示目标已创建、删除源失败。 */
+export async function performSaveRequest(snapshot: SaveSnapshot): Promise<boolean | "partial"> {
   const { mode, source, endpoint, body } = snapshot;
   if (mode === "patch") {
     await api(sourceUrl(endpoint, source!), { ...jsonWriteInit(body), method: "PATCH" });
@@ -380,7 +381,7 @@ export async function performSaveRequest(snapshot: SaveSnapshot): Promise<boolea
       await api(sourceUrl(endpoint, source!), { method: "DELETE" });
     } catch {
       window.alert(t("migrationPartial"));
-      return false;
+      return "partial";
     }
   }
   return true;

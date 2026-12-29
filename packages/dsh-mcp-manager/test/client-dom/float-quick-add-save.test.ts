@@ -642,10 +642,17 @@ describe("编辑迁移快照", () => {
   });
 
   it("POST 失败保留旧服务并解锁；DELETE 失败说明部分成功与清理方式", async () => {
-    const { s, actions } = editing();
+    const { s, actions, calls } = editing();
+    const refreshes: Array<boolean | undefined> = [];
+    actions.refresh = async (fresh) => {
+      refreshes.push(fresh);
+      return true;
+    };
+    s.formName!.value = "draft";
     fetchFake.failOnce();
     await saveForm(s, actions);
     expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST"]);
+    expect(refreshes).toEqual([]);
     const pending = saveForm(s, actions);
     fetchFake.failOnce();
     await pending;
@@ -655,9 +662,50 @@ describe("编辑迁移快照", () => {
       "新配置已创建，但旧配置删除失败，请检查目标与原位置并手动清理重复项",
     ]);
     expect(s.editingName).toBe("same");
+    expect(s.formName!.value).toBe("draft");
+    expect(s.formCwd!.value).toBe("/C");
+    expect(calls).toEqual(["switchTab:quick"]);
+    expect(refreshes).toEqual([true]);
+    expect(s.saving).toBe(false);
     expect(document.querySelector<HTMLButtonElement>(".dm-form-actions button")!.disabled).toBe(
       false,
     );
+  });
+
+  it("迁移期间切换会话后 DELETE 失败仍提示部分成功，保留草稿且不刷新", async () => {
+    const { s, actions, calls } = editing();
+    const pending = saveForm(s, actions);
+    fetchFake.failOnce();
+    s.sessionGeneration++;
+    s.currentCwd = s.projectRoot = "/B";
+    s.formName!.value = "new draft";
+    await pending;
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(alerts).toEqual(["新配置已创建，但旧配置删除失败，请检查目标与原位置并手动清理重复项"]);
+    expect(s.editingName).toBe("same");
+    expect(s.formName!.value).toBe("new draft");
+    expect(calls).toEqual(["switchTab:quick"]);
+    expect(s.saving).toBe(false);
+    expect(s.saveButton!.disabled).toBe(false);
+  });
+
+  it("M7 有凭据迁移只提示手工路径，不请求、不重置、不刷新", async () => {
+    const s = builtState();
+    const { actions, calls } = makeActions();
+    beginEdit(
+      s,
+      actions,
+      entry({ name: "same", scope: "global", hasSecrets: true, command: "node" }),
+    );
+    s.formName!.value = "draft";
+    await saveForm(s, actions);
+    expect(fetchFake.calls).toEqual([]);
+    expect(alerts).toEqual([expect.stringContaining("新建同名条目")]);
+    expect(s.editingName).toBe("same");
+    expect(s.formName!.value).toBe("draft");
+    expect(calls).toEqual(["switchTab:quick"]);
+    expect(s.saving).toBe(false);
+    expect(s.saveButton!.disabled).toBe(false);
   });
 });
 
