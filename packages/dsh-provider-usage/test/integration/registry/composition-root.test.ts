@@ -282,6 +282,20 @@ describe("D7二 候选 + 唯一启用 + 错误登记", () => {
     expect(dups[0].kind).toBe("exec");
   });
 
+  it("provider 保留键在两条旧状态读路径均被忽略，prototype 仍保留", async () => {
+    const dir = isolatedDir("dou-legacy-");
+    const raw = '{"__proto__":"legacy","constructor":null,"toString":"old","prototype":"local"}';
+    writeFileSync(adapterStateFile(dir), raw);
+    const checked = await readAdapterStateResult(dir);
+    expect(checked.status).toBe("ok");
+    for (const state of [await readAdapterState(dir), checked.state]) {
+      expect(Object.getPrototypeOf(state)).toBe(null);
+      expect(state).toEqual({ prototype: "local" });
+      expect(Object.hasOwn(state, "constructor")).toBe(false);
+      expect(Object.hasOwn(state, "__proto__")).toBe(false);
+    }
+  });
+
   it("持久化往返经隔离目录（落仓库即红）", async () => {
     const dir = isolatedDir("dou-regD7-state-");
     expect(await readUserAdapters(dir)).toEqual([]);

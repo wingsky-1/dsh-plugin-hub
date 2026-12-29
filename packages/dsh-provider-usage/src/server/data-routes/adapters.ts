@@ -14,7 +14,11 @@ import {
   writeJson,
   type RemoteAdmissionSource,
 } from "../../../../../shared/host-utils.js";
-import { ADAPTER_CONTRACT_VERSION, type UsageStatsAdapter } from "../../shared/interface.ts";
+import {
+  ADAPTER_CONTRACT_VERSION,
+  isReservedProvider,
+  type UsageStatsAdapter,
+} from "../../shared/interface.ts";
 import type { StatsService } from "../pipeline/interface.ts";
 import type { UserAdapterRecord } from "../registry/interface.ts";
 
@@ -54,7 +58,9 @@ export function handleAdapters(
       if (Array.isArray(listed)) {
         modelProviders = listed
           .map((i) => (i as { id?: unknown } | null)?.id)
-          .filter((id): id is string => typeof id === "string" && id !== "");
+          .filter(
+            (id): id is string => typeof id === "string" && id !== "" && !isReservedProvider(id),
+          );
       }
     }
   } catch {
@@ -93,6 +99,7 @@ const NAME_MAX = 128;
  */
 export function parseSelectRequest(body: Record<string, unknown>): SelectRequest | null {
   const provider = typeof body.provider === "string" ? body.provider : "";
+  if (isReservedProvider(provider)) return null;
   const clearing = body.adapterName === null;
   const adapterName = typeof body.adapterName === "string" ? body.adapterName : "";
   if (clearing) return { provider, adapterName: null, clearing };

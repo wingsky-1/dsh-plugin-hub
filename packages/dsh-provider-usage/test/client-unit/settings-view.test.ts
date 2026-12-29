@@ -98,6 +98,21 @@ describe("settings-view：candidatesByProviderOf", () => {
     });
     expect(Object.keys(m.get("x")![0]).sort()).toEqual(["label", "name", "source"]);
   });
+
+  it("异常旧响应按原名安全分组，保留名由列表层统一过滤", () => {
+    const m = candidatesByProviderOf({
+      host: [
+        {
+          name: "legacy",
+          label: "Legacy",
+          providers: ["__proto__", "constructor", "ordinary"],
+          source: "user-file",
+        },
+      ],
+    });
+    expect([...m.keys()]).toEqual(["__proto__", "constructor", "ordinary"]);
+    expect(m.get("ordinary")?.[0]?.name).toBe("legacy");
+  });
 });
 
 describe("settings-view：errorIndexOf", () => {

@@ -154,7 +154,7 @@ plugins:
 ```js
 export const version = 2;                          // 固定 2
 export const name = "my-stats";                    // ^[A-Za-z0-9_-]{2,64}$
-export const providers = ["my-provider"];           // 非空字符串数组
+export const providers = ["my-provider"];           // 非空字符串数组，固定禁用 12 个 Object.prototype 保留名，允许 prototype
 export async function fetchData({ apiEndpoint, staticPath, apiKey, signal, timeoutMs }) {
   // 取原始数据，返回对象
 }
@@ -209,6 +209,14 @@ export const label = "我的统计";                      // 展示名
 | **超时意识** | fetchData 被强制 **固定 5s** 超时（插件级常量，不可配置）。**禁止串行多请求**（总耗时叠加必超时）；**并行请求（`Promise.all`）允许**，但总耗时 = 最慢请求。**关键请求（决定胶囊主数值的）不做短超时降级；可选增强数据（订阅窗口/明细）单独设短超时并降级**——`.catch(() => null)` 只防抛错不防挂起，须用 `Promise.race` 真超时：<br>`const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);`<br>`const subs = await withTimeout(fetchSubs(), 800).catch(() => null); // 可选请求：短超时+降级` |
 | **超时控制位置** | **不要在客户端做超时控制，宿主端控制即可**——客户端 fetch 不得设 `AbortSignal.timeout` 等硬超时（会先于宿主端 5s abort 请求导致取数被误杀）；适配器内可用 `ctx.timeoutMs`/`ctx.signal`（宿主注入），或对可选请求自行 `Promise.race` 降级 |
 | **历史兼容** | 修改展示或数据存储时，要考虑历史数据兼容：旧 JSONL 字段结构变化会让新 `formatPanel` 读不到数据（静默无图/无数据），`formatPanel` 对旧结构字段做防御（`?? "--"` 或兼容读取） |
+
+Provider 名称校验固定拒绝 `constructor`、`__defineGetter__`、`__defineSetter__`、
+`hasOwnProperty`、`__lookupGetter__`、`__lookupSetter__`、`isPrototypeOf`、
+`propertyIsEnumerable`、`toString`、`valueOf`、`__proto__`、`toLocaleString` 这 12 个名称。
+混合声明会导致整个适配器被拒收，`prototype` 则可正常使用。启动时，宿主按 `user-adapters.json`
+定位文件并校验 `.mjs` 的实际导出。即使旧清单仍含保留名，修复文件后重启也能恢复加载。
+文件仍不合规时，可查看 `load` 诊断。宿主读取 `adapter-state.json` 时忽略保留键，不为它们
+恢复启用或采样。下次正常保存会清除保留键，保留合法 provider 的选择和显式停用状态。
 
 ---
 

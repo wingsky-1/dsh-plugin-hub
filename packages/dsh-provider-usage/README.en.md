@@ -399,6 +399,16 @@ are an optional overlay only.
 
 ## Security model
 
+- **Reserved provider names**. The host rejects an adapter if its `providers` list contains any
+  of these 12 fixed names from `Object.prototype` — `constructor`, `__defineGetter__`,
+  `__defineSetter__`, `hasOwnProperty`, `__lookupGetter__`, `__lookupSetter__`,
+  `isPrototypeOf`, `propertyIsEnumerable`, `toString`, `valueOf`, `__proto__`, and
+  `toLocaleString`. The name `prototype` remains valid. At startup the host uses the manifest
+  to locate each `.mjs` file and checks its current exports. Restarting after a fix loads the
+  adapter automatically. If the file is still invalid, the host records a `load` error.
+- **Saved selections**. The host ignores reserved keys when reading `adapter-state.json` and
+  never enables or samples those providers. The next normal save removes the reserved keys
+  and preserves selections and explicit opt-outs for `prototype` and other valid names.
 - **Adapter code = full Node permissions on the host** (network/fs/env), equivalent to
   writing your own in-process plugin; only load local files you trust — the plugin never
   pulls code from the network for execution

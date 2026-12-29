@@ -9,7 +9,7 @@
  * - cacheSize()：只读观测口（响应字段名 cacheSize 不变，smoke:498-502 依赖）
  * 行为等价：不改变 /stats /history 响应形状（smoke 既有断言归位）
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -91,6 +91,39 @@ function makeService(overrides: { spy?: Partial<SpyState> } = {}) {
   });
   return { service, registry, history, spy, dir, config };
 }
+
+describe("provider 状态写入净化", () => {
+  it("混合覆盖只跳过保留键，合法覆盖仍落盘", async () => {
+    const { service, dir } = makeService();
+    const file = join(dir, "adapter-state.json");
+    const raw = '{"pv":"spy","__proto__":"legacy"}';
+    writeFileSync(file, raw);
+    service.scheduleWriteAdapterState({ pv: null, ["__proto__"]: null });
+    await service["stateChain"];
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ pv: null });
+  });
+
+  it("旧脏键在新增、热替换和删除保存后自愈清除", async () => {
+    const { service, registry, dir } = makeService();
+    const file = join(dir, "adapter-state.json");
+    const saved = { offline: "other", disabled: null };
+    const legacy = { ["__proto__"]: "old", constructor: null, valueOf: "old" };
+    async function checkWrite(prototype: string | null) {
+      writeFileSync(file, JSON.stringify({ ...saved, ...legacy, prototype: "old" }));
+      service.scheduleWriteAdapterState(prototype === null ? { prototype: null } : undefined);
+      await service["stateChain"];
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...saved, pv: "spy", prototype });
+    }
+    const adapter = { ...registry.get("pv")!, name: "local", providers: ["prototype"] };
+    expect(registry.register(adapter, "user-file", "local.mjs")).toBe(true);
+    await checkWrite("local");
+    expect(registry.replaceByFile("local.mjs", { ...adapter, name: "updated" }).ok).toBe(true);
+    await checkWrite("updated");
+    expect(registry.removeByFile("local.mjs")).toBe(1);
+    expect(registry.getEntry("prototype")).toBeUndefined();
+    await checkWrite(null);
+  });
+});
 
 const range = { start: 0, end: Date.now() };
 const entryOf = (registry: TestRegistry): RegistryEntry => registry.getEntry("pv")!;

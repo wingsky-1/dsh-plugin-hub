@@ -12,7 +12,11 @@
  */
 import { basename } from "node:path";
 import type { UsageStatsAdapter } from "../../shared/interface.ts";
-import { isUsageStatsAdapter, describeUsageStatsAdapterShape } from "../../shared/interface.ts";
+import {
+  isReservedProvider,
+  isUsageStatsAdapter,
+  describeUsageStatsAdapterShape,
+} from "../../shared/interface.ts";
 import {
   resolveProviderConfig,
   type ProviderConfigInput,
@@ -239,9 +243,10 @@ export function makeAdapterRegistry(
 
   /**
    * 运行时切换某 provider 的启用适配器；name = null 清空该 provider 启用项（幂等）。
-   * @returns 是否成功（切换要求 provider 与 name 均存在；清空恒成功）。
+   * @returns 保留名一律拒绝；其他 provider 切换要求候选存在，清空幂等。
    */
   function select(provider: string, name: string | null): boolean {
+    if (isReservedProvider(provider)) return false;
     if (name === null) {
       enabledNames.delete(provider);
       return true;
@@ -291,8 +296,7 @@ export function makeAdapterRegistry(
         });
       }
     }
-    const enabled: Record<string, string> = {};
-    for (const [provider, name] of enabledNames) enabled[provider] = name;
+    const enabled = Object.fromEntries(enabledNames);
     const errors = [...lastErrors.entries()].map(([key, e]) => ({ key, ...e }));
     return { infos, enabled, enabledProviders: [...enabledNames.keys()], errors };
   }

@@ -354,6 +354,30 @@ afterEach(() => {
 });
 
 describe("SettingsPage：初始加载与数据路由", () => {
+  it("旧响应含 provider 保留键时，合法主分组和自定义项仍展示，只请求合法启用项", async () => {
+    const server = installServer({
+      adapters: async () => ({
+        body: {
+          host: [
+            { name: "legacy", providers: ["__proto__", "constructor"], source: "user-file" },
+            ...DEFAULT_ADAPTERS.host,
+            { name: "local", providers: ["prototype"], source: "user-file" },
+          ],
+          modelProviders: ["constructor", "provA", "toString"],
+          enabled: { ["__proto__"]: "legacy", constructor: "legacy", provA: "a-fresh" },
+        },
+      }),
+    });
+    const view = renderPage();
+    await settlePage();
+    expect(
+      Array.from(view.container.querySelectorAll(".dou-provName"), (el) => el.textContent),
+    ).toEqual(["provA", "prototype", "provCustom"]);
+    expect(callsOf(server, "/stats").map((c) => c.url.searchParams.get("provider"))).toEqual([
+      "provA",
+    ]);
+  });
+
   it("挂载渲染头/tab/六窗格并按 ADAPTERS→STATS(仅启用) 拉数，pill 显示启用状态", async () => {
     const server = installServer();
     const view = renderPage();

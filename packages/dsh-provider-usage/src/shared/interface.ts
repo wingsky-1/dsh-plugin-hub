@@ -60,7 +60,7 @@ export type { AdapterUtils } from "./charts.ts";
 
 // ------------------------------------------------------------------ 跨端 provider 名（provider.ts，#768 A波7）
 
-export { OPENCODE_GO_PROVIDER } from "./provider.ts";
+export { OPENCODE_GO_PROVIDER, isReservedProvider } from "./provider.ts";
 
 // ------------------------------------------------------------------ 配置归一化（config.ts）
 

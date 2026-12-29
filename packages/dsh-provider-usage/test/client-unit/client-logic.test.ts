@@ -115,6 +115,20 @@ describe("splitProviderList：主列表与额外分组", () => {
   it("空输入 candidatesByProvider={} → 两组皆空", () => {
     expect(splitProviderList({ candidatesByProvider: {} })).toEqual({ main: [], extra: [] });
   });
+
+  it("异常旧响应隐藏保留名，合法名也不从原型继承候选或启用状态", () => {
+    const legacy = [{ name: "legacy", label: "Legacy", source: "user-file" }];
+    const result = splitProviderList({
+      modelProviders: ["constructor", "safe", "inherited"],
+      candidatesByProvider: Object.setPrototypeOf({ constructor: legacy }, { inherited: legacy }),
+      enabled: Object.setPrototypeOf({ safe: "safe-adapter" }, { inherited: "legacy" }),
+    });
+    expect(result.main).toEqual([
+      { provider: "safe", hasCandidates: false, enabledId: "safe-adapter" },
+      { provider: "inherited", hasCandidates: false, enabledId: null },
+    ]);
+    expect(result.extra).toEqual([]);
+  });
 });
 
 describe("providerBadgeText：折叠态徽标文案", () => {
