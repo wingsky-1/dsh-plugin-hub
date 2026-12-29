@@ -1,4 +1,5 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -109,20 +110,30 @@ describe("dsh-entry resolveDsh 平台入口解析", () => {
     const exeCandidate = join(dir, "dsh.exe");
     writeFileSync(exeCandidate, "#!/bin/sh\n");
     writeFileSync(join(dir, "dsh.exe.cmd"), "@echo off\r\n");
-    // 不带扩展名的 dsh 无可执行位（POSIX chmod 0644；Windows 扩展名非可执行后缀），
-    // 同目录即使存在 dsh.cmd 在非 win32 下也不回落。
+    // 桩出精确 POSIX mode（Windows NTFS 的 chmod 不改执行位，stat.mode 恒为 0o666 会干扰模拟）：
+    // exeCandidate 可执行、bareDsh 0644 不可执行；同目录 dsh.cmd 在非 win32 下不得被回落采用。
     const bareDsh = join(dir, "dsh");
     writeFileSync(bareDsh, "#!/bin/sh\n");
     writeFileSync(join(dir, "dsh.cmd"), "@echo off\r\n");
 
-    chmodSync(exeCandidate, 0o755);
-    chmodSync(bareDsh, 0o644);
-    vi.stubEnv("PATH", dir);
-    withPlatform("linux", () => {
-      const hit = resolveDsh("dsh.exe");
-      expect(hit).toBe(resolve(exeCandidate));
-      expect(isWinScript(hit ?? "")).toBe(false);
-      expect(resolveDsh("dsh")).toBeNull();
-    });
+    const originalStatSync = fs.statSync;
+    fs.statSync = ((target: fs.PathLike, options?: unknown) => {
+      if (String(target) === exeCandidate) return { mode: 0o755, isFile: () => true };
+      if (String(target) === bareDsh) return { mode: 0o644, isFile: () => true };
+      return (originalStatSync as (p: fs.PathLike, o?: unknown) => fs.Stats)(target, options);
+    }) as unknown as typeof fs.statSync;
+    syncBuiltinESMExports();
+    try {
+      vi.stubEnv("PATH", dir);
+      withPlatform("linux", () => {
+        const hit = resolveDsh("dsh.exe");
+        expect(hit).toBe(resolve(exeCandidate));
+        expect(isWinScript(hit ?? "")).toBe(false);
+        expect(resolveDsh("dsh")).toBeNull();
+      });
+    } finally {
+      fs.statSync = originalStatSync;
+      syncBuiltinESMExports();
+    }
   });
 });
