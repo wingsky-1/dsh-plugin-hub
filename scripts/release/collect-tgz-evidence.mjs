@@ -27,6 +27,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolvePnpmInvocation } from "../../ci/pnpm.mjs";
 import { failClosed } from "../lib/gate-exit.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -154,14 +155,27 @@ export function main(argv) {
 }
 
 /** 逐个 pack 到临时目录；任一失败即 emit 判词并给出退出码，否则返回 null。 */
-function packAll(pkgs, tmp, emit, fail) {
+export function packAll(pkgs, tmp, emit, fail, options = {}) {
+  const cwd = options.cwd ?? ROOT;
+  const env = options.env ?? process.env;
+  let invocation;
+  try {
+    invocation = resolvePnpmInvocation({ env });
+  } catch (err) {
+    return fail("pnpm pack 失败：无法解析 pnpm 入口（" + (err.message || err) + "）");
+  }
   for (const pkg of pkgs) {
     emit("pack " + pkg);
     try {
-      execFileSync("pnpm", ["--filter", pkg, "pack", "--pack-destination", tmp], {
-        cwd: ROOT,
-        stdio: "pipe",
-      });
+      execFileSync(
+        invocation.command,
+        [...invocation.prefixArgs, "--filter", pkg, "pack", "--pack-destination", tmp],
+        {
+          cwd,
+          env,
+          stdio: "pipe",
+        },
+      );
     } catch (err) {
       return fail("pnpm pack 失败：" + pkg + "（" + (err.message || err) + "）");
     }
@@ -170,7 +184,7 @@ function packAll(pkgs, tmp, emit, fail) {
 }
 
 /** 证据落盘：复制 tgz、写 SHA256SUMS、写日志、按需删除 tgz 本体。 */
-function writeEvidence(opts, tmp, packed, log, emit, fail) {
+export function writeEvidence(opts, tmp, packed, log, emit, fail) {
   for (const f of packed) copyFileSync(join(tmp, f), join(opts.outDir, f));
   const lines = renderShaLines(
     packed.map(function (f) {
