@@ -9,7 +9,7 @@
 | 时刻 | 触发 / 入口 | 跑什么 | 挡住什么 |
 | --- | --- | --- | --- |
 | 本地 | 手动 `pnpm check`（当前工作树改动）、`pnpm check:pr`（以 `origin/main` 为基模拟 PR）、`pnpm check:all`（全仓，发布前/大改动） | 与 CI 同一份计划：受影响包 build/test/typecheck/导出面/产物检查 + 受影响静态检查 | 低级错误；免等 CI |
-| PR 必过 | `.github/workflows/ci.yml`（pull_request / push main） | `plan` → `package` 矩阵（受影响包）∥ `static` → `gate` 汇合断言 | 不能合入的改动 |
+| PR 必过 | `.github/workflows/ci.yml`（pull_request / push main） | `plan` → Linux `package` 与 Windows `win-package` 矩阵（受影响包 × Node 24/26）∥ `static` 与 `win-static`（Node 24/26）→ `gate` 汇合断言（双 OS 双 Node 版本全过才放行） | 不能合入的改动 |
 | 质量棘轮 | `.github/workflows/quality.yml`：夜间 `schedule`（UTC 20:00，cron `0 20 * * *`）、手动 `workflow_dispatch`、`release.yml` 的 `workflow_call` | `measure`（`pnpm quality`：`runner local --all` + `test:contract` + 覆盖率采集）∥ 变异分片（按源码目录自动派生、以源码行数为权重按总权重降序调度，不拆桶、不保存段配置）→ `report` 对照 policy 下限判分 | 质量下滑；发布前质量不达标 |
 | 发布 | 推 `v*` tag 触发的 `.github/workflows/release.yml` | 先调用 Quality 流程全量实测；通过后校验版本、构建、发布证据、`pnpm publish` | 带质量退化发布 |
 

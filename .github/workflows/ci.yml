@@ -50,7 +50,7 @@ jobs:
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: node ci/runner.mjs plan --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ steps.base.outputs.base }}" --github-output
   package:
-    name: Package (${{ matrix.unit }})
+    name: Package (${{ matrix.unit }}, Node ${{ matrix.node }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -58,6 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         unit: ${{ fromJSON(needs.plan.outputs.units) }}
+        node: ["24", "26"]
     steps:
       - name: Checkout
         if: matrix.unit != '__noop__'
@@ -71,7 +72,7 @@ jobs:
         if: matrix.unit != '__noop__'
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         if: matrix.unit != '__noop__'
@@ -80,10 +81,14 @@ jobs:
         if: matrix.unit != '__noop__'
         run: node ci/runner.mjs run --job package --unit "${{ matrix.unit }}" --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
   static:
-    name: Static
+    name: Static (Node ${{ matrix.node }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -94,21 +99,19 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Run static checks
         run: node ci/runner.mjs run --job static --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
-  # Windows 观察 job（非阻断）：不加入 gate.needs，且 continue-on-error: true，
-  # 稳定观察后再评估并入 CI Gate 必过矩阵。
+  # Windows 必过门禁：纳入 gate.needs 与 gate 结果断言（分支保护只认 CI Gate，无需改设置）。
   win-package:
-    name: Win Observe Package (${{ matrix.unit }})
+    name: Win Package (${{ matrix.unit }}, Node ${{ matrix.node }})
     runs-on: windows-latest
     timeout-minutes: 15
     needs: plan
-    continue-on-error: true
     defaults:
       run:
         shell: bash
@@ -116,6 +119,7 @@ jobs:
       fail-fast: false
       matrix:
         unit: ${{ fromJSON(needs.plan.outputs.units) }}
+        node: ["24", "26"]
     steps:
       - name: Checkout
         if: matrix.unit != '__noop__'
@@ -129,24 +133,27 @@ jobs:
         if: matrix.unit != '__noop__'
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         if: matrix.unit != '__noop__'
         run: pnpm install --frozen-lockfile
-      - name: Run Windows observation package checks
+      - name: Run package checks
         if: matrix.unit != '__noop__'
         run: node ci/runner.mjs run --job package --unit "${{ matrix.unit }}" --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
   win-static:
-    name: Win Observe Static
+    name: Win Static (Node ${{ matrix.node }})
     runs-on: windows-latest
     timeout-minutes: 15
     needs: plan
-    continue-on-error: true
     defaults:
       run:
         shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -157,16 +164,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run Windows observation static checks
+      - name: Run static checks
         run: node ci/runner.mjs run --job static --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
   gate:
     name: CI Gate
-    needs: [plan, package, static]
+    needs: [plan, package, static, win-package, win-static]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -176,9 +183,11 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           STATIC_RESULT: ${{ needs.static.result }}
+          WIN_PACKAGE_RESULT: ${{ needs.win-package.result }}
+          WIN_STATIC_RESULT: ${{ needs.win-static.result }}
         run: |
           set -e
-          if [ "$PLAN_RESULT" != "success" ] || [ "$PACKAGE_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ]; then
-            echo "::error::CI Gate failed: plan=$PLAN_RESULT package=$PACKAGE_RESULT static=$STATIC_RESULT"
+          if [ "$PLAN_RESULT" != "success" ] || [ "$PACKAGE_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ] || [ "$WIN_PACKAGE_RESULT" != "success" ] || [ "$WIN_STATIC_RESULT" != "success" ]; then
+            echo "::error::CI Gate failed: plan=$PLAN_RESULT package=$PACKAGE_RESULT static=$STATIC_RESULT win_package=$WIN_PACKAGE_RESULT win_static=$WIN_STATIC_RESULT"
             exit 1
           fi
