@@ -1,3 +1,5 @@
+import nodeOs, { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -49,9 +51,25 @@ describe("shared/dsh-home：userHome env 接缝", () => {
       expect(userHome()).toBe("/tmp/posix-home");
 
       vi.stubEnv("USERPROFILE", "   ");
-      const blankProfile = userHome();
-      expect(blankProfile).not.toBe("   ");
-      expect(blankProfile).not.toBe("/tmp/win-profile");
+      // 空白 USERPROFILE 不被直接采用而是回落 os.homedir()；替换内置默认对象属性并同步 ESM 导出，
+      // 避开 libuv 原生 env 差异与仓库 no-direct-home 规则，精确断言回落路径来自 os.homedir()。
+      const originalHomedir = nodeOs.homedir;
+      let fallbackCalls = 0;
+      nodeOs.homedir = () => {
+        fallbackCalls += 1;
+        return "/tmp/win-fallback-homedir";
+      };
+      syncBuiltinESMExports();
+      let blankProfile: string;
+      try {
+        blankProfile = userHome();
+      } finally {
+        nodeOs.homedir = originalHomedir;
+        syncBuiltinESMExports();
+      }
+      expect(blankProfile!).toBe("/tmp/win-fallback-homedir");
+      expect(fallbackCalls).toBe(1);
+      expect(blankProfile!).not.toBe("/tmp/win-profile");
     });
   });
 });
@@ -63,12 +81,14 @@ describe("shared/dsh-home：dshHome 解析", () => {
   });
 
   it("DSH_HOME 未设置/空串/纯空白回落 userHome()/.dsh", () => {
-    vi.stubEnv("HOME", "/tmp/fake-user-home");
+    const fakeHome = join(tmpdir(), "fake-user-home");
+    vi.stubEnv("HOME", fakeHome);
+    vi.stubEnv("USERPROFILE", fakeHome);
     vi.stubEnv("DSH_HOME", undefined);
-    expect(dshHome()).toBe(join("/tmp/fake-user-home", ".dsh"));
+    expect(dshHome()).toBe(join(fakeHome, ".dsh"));
     vi.stubEnv("DSH_HOME", "");
-    expect(dshHome()).toBe(join("/tmp/fake-user-home", ".dsh"));
+    expect(dshHome()).toBe(join(fakeHome, ".dsh"));
     vi.stubEnv("DSH_HOME", " \n\t ");
-    expect(dshHome()).toBe(join("/tmp/fake-user-home", ".dsh"));
+    expect(dshHome()).toBe(join(fakeHome, ".dsh"));
   });
 });

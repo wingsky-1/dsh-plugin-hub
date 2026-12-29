@@ -99,7 +99,10 @@ describe("存储归位：纯字节搬移四态", () => {
     expect(readFileSync(targetConfigFile(root), "utf8")).toBe('{"from":"legacy"}\n');
     expect(existsSync(legacy)).toBe(false);
     expect(readFileSync(legacy + MIGRATED_SUFFIX, "utf8")).toBe('{"from":"legacy"}\n');
-    expect(permissionBits(targetConfigFile(root))).toBe(0o600);
+    // win32 的 NTFS 不存 POSIX mode 位，libuv 对可写文件恒报 0o666；POSIX 仍精确断言 0600。
+    expect(permissionBits(targetConfigFile(root))).toBe(
+      process.platform === "win32" ? 0o666 : 0o600,
+    );
   });
 
   it("无旧有新：一个字节都不动（判据：重跑常态，归档标记也不凭空出现）", async () => {

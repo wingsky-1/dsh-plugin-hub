@@ -44,6 +44,11 @@ import { makeLogger, tempDshHome } from "../../helpers.ts";
 /** 归档后缀：与实现同名的固定标记（判据要的是「重跑不累积」，故名字必须与实现一致地固定）。 */
 const MIGRATED_SUFFIX = ".migrated.bak";
 
+/** Windows libuv stat 对可写文件与目录均报 0o666（只映射只读位），POSIX 才落 mode 表精确权限。 */
+function expectedWritableMode(posixMode: number): number {
+  return process.platform === "win32" ? 0o666 : posixMode;
+}
+
 /** 单文件布局项：labels 数组的每一项都是「旧文件名 → 目标路径」的一行。 */
 interface FileEntry {
   readonly label: string;
@@ -75,14 +80,14 @@ function fileEntries(): FileEntry[] {
       legacy: legacyFile(LEGACY_LAYOUT.config),
       target: configFile(),
       initial: { version: 1, servers: [] },
-      mode: 0o600,
+      mode: expectedWritableMode(0o600),
     },
     {
       label: "用户状态",
       legacy: legacyFile(LEGACY_LAYOUT.userState),
       target: userStatePath(),
       initial: { version: 1, disabled: {} },
-      mode: 0o644,
+      mode: expectedWritableMode(0o644),
     },
   ];
 }
@@ -180,7 +185,9 @@ describe("单文件四态", () => {
       expect([entry.label, permissionBits(entry.target)]).toEqual([entry.label, entry.mode]);
     }
     // 插件自有目录与本包最敏感的一档权限：同机其它用户不得列举。
-    expect(permissionBits(join(home, "@wingsky-1", "dsh-mcp-manager"))).toBe(0o700);
+    expect(permissionBits(join(home, "@wingsky-1", "dsh-mcp-manager"))).toBe(
+      expectedWritableMode(0o700),
+    );
   });
 });
 

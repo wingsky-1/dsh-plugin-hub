@@ -22,10 +22,10 @@ function winPathHit(dir, candidate) {
 }
 
 function pathHit(dir, candidate) {
-  const hit = checkExecutable(join(dir, candidate));
-  if (hit) return hit;
-  if (process.platform !== "win32") return null;
-  return winPathHit(dir, candidate);
+  // win32 裸命令只查可执行扩展名：npm 的无扩展名 sh 桩不能无 shell 直接 execFileSync，
+  // 若先命中它会遮蔽同目录可执行的 dsh.cmd。
+  if (process.platform === "win32") return winPathHit(dir, candidate);
+  return checkExecutable(join(dir, candidate));
 }
 
 export function resolveDsh(candidate) {

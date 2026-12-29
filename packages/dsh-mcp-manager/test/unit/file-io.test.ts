@@ -50,6 +50,14 @@ function permissionBits(path: string): number {
   return statSync(path).mode & 0o777;
 }
 
+/** Windows 的 stat mode 只区分只读/可写（libuv 对可写文件与目录均报 0o666），不映射 POSIX mode 位。 */
+function expectedWritableMode(posixMode: number): number {
+  return process.platform === "win32" ? 0o666 : posixMode;
+}
+
+/** rename 覆盖已存在目录目标时的 errno：POSIX 为 EISDIR，Windows MoveFileEx 语义报 EPERM。 */
+const RENAME_ONTO_DIR_CODE = process.platform === "win32" ? "EPERM" : "EISDIR";
+
 /** 目录里残留的临时名（写失败必须清干净）。 */
 function temporaryNames(dir: string): string[] {
   return readdirSync(dir).filter((name) => name.includes(".tmp"));
@@ -96,7 +104,7 @@ describe("布局登记（新路径 / 旧路径）", () => {
 describe("mode 登记表经写函数生效", () => {
   it("mcp.json 是 0o600", async () => {
     await writeFileAtomic(configFile(), '{"version":1}\n');
-    expect(permissionBits(configFile())).toBe(0o600);
+    expect(permissionBits(configFile())).toBe(expectedWritableMode(0o600));
   });
 
   it("其余登记文件都是 0o644（含 catalog/<hash>.json 多个落点）", async () => {
@@ -110,14 +118,14 @@ describe("mode 登记表经写函数生效", () => {
     ]);
     for (const target of byName.values()) await writeFileAtomic(target, "x");
     for (const [name, target] of byName) {
-      expect([name, permissionBits(target)]).toEqual([name, 0o644]);
+      expect([name, permissionBits(target)]).toEqual([name, expectedWritableMode(0o644)]);
     }
   });
 
   it("写函数自建插件自有目录，目录 0o700", async () => {
     await writeFileAtomic(catalogFile("c".repeat(16)), "x");
-    expect(permissionBits(mcpManagerHome())).toBe(0o700);
-    expect(permissionBits(catalogDir())).toBe(0o700);
+    expect(permissionBits(mcpManagerHome())).toBe(expectedWritableMode(0o700));
+    expect(permissionBits(catalogDir())).toBe(expectedWritableMode(0o700));
   });
 
   // 逐行确认：经 helper 取目标（自动跟随包分区新形态）；mode 口径 null 不变——
@@ -149,7 +157,9 @@ describe("未登记路径不写（不静默降级）", () => {
 describe("写失败清理临时名并上抛原错误", () => {
   it("目标是目录（rename 必失败）时不残留 *.tmp", async () => {
     mkdirSync(configFile(), { recursive: true });
-    await expect(writeFileAtomic(configFile(), "x")).rejects.toMatchObject({ code: "EISDIR" });
+    await expect(writeFileAtomic(configFile(), "x")).rejects.toMatchObject({
+      code: RENAME_ONTO_DIR_CODE,
+    });
     expect(temporaryNames(mcpManagerHome())).toEqual([]);
     expect(statSync(configFile()).isDirectory()).toBe(true);
   });
@@ -158,7 +168,9 @@ describe("写失败清理临时名并上抛原错误", () => {
 describe("同路径写链", () => {
   it("前一次写失败不毒化链：恢复目标后同路径写仍成功", async () => {
     mkdirSync(configFile(), { recursive: true });
-    await expect(writeFileAtomic(configFile(), "first")).rejects.toMatchObject({ code: "EISDIR" });
+    await expect(writeFileAtomic(configFile(), "first")).rejects.toMatchObject({
+      code: RENAME_ONTO_DIR_CODE,
+    });
     rmSync(configFile(), { recursive: true, force: true });
     await writeFileAtomic(configFile(), "second");
     expect(await readTextFile(configFile())).toBe("second");

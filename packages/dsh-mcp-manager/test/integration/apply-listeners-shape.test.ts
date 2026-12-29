@@ -16,6 +16,14 @@ import { fakeRes } from "../helpers.ts";
 import { baseCtx, makeTempDir, releaseTempDirs, trackEffect } from "./remaining-apply-support.ts";
 
 let apply!: typeof import("../../src/index.ts").apply;
+let previousDshHome: string | undefined;
+
+// apply 无条件跑升级链，userState 落点不看 storePath：必须先于 src/index.ts 求值隔离 DSH_HOME，
+// 防止未显式打桩的用例把 user-state/version 写进真实 ~/.dsh（#218 产物零污染）。
+beforeEach(() => {
+  previousDshHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = makeTempDir("dsh-mcp-listeners-home-");
+});
 
 beforeEach(async () => {
   ({ apply } = await import("../../src/index.ts"));
@@ -23,6 +31,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await releaseTempDirs();
+  if (previousDshHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousDshHome;
 });
 
 describe("apply 的 agent/pre-step 监听（announceCatalog=true）", () => {

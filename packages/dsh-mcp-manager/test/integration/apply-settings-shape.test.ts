@@ -18,6 +18,14 @@ import { baseCtx, makeTempDir, releaseTempDirs, trackEffect } from "./remaining-
 // apply 是组合根内就地定义、单元层无合法导入面的符号——本层经包入口取它
 // （§8 矩阵：包产物入口是集成层的许可导入面）。
 let apply!: typeof import("../../src/index.ts").apply;
+let previousDshHome: string | undefined;
+
+// apply 无条件跑升级链，userState 落点不看 storePath：必须先于 src/index.ts 求值隔离 DSH_HOME，
+// 防止未显式打桩的用例把 user-state/version 写进真实 ~/.dsh（#218 产物零污染）。
+beforeEach(() => {
+  previousDshHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = makeTempDir("dsh-mcp-settings-home-");
+});
 
 beforeEach(async () => {
   ({ apply } = await import("../../src/index.ts"));
@@ -27,6 +35,8 @@ const { MCP_MANAGER_IDENTITY } = await import("../../src/shared/interface.ts");
 
 afterEach(async () => {
   await releaseTempDirs();
+  if (previousDshHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousDshHome;
 });
 
 describe("apply 的 settings 注入（uiUpdate 写入路径）", () => {

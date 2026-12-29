@@ -11,7 +11,7 @@
  * 其余域函数（findProjectRoot/normalizedProjectRoot/full-name）由
  * unit-manager2 / unit-middleware 既有断言面覆盖（T1：经域门面 re-export 面）。
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ import * as runtimeApi from "../../src/server/connection/runtime/interface.ts";
 import * as lifecycleApi from "../../src/server/servers/lifecycle/interface.ts";
 import * as pipelineApi from "../../src/server/pipeline/interface.ts";
 import * as upgradeApi from "../../src/server/upgrade/interface.ts";
-import { drainPendingAsync, fakeManagerCtx } from "../helpers.ts";
+import { drainPendingAsync, fakeManagerCtx, markerFreeTempParent } from "../helpers.ts";
 
 // I8①：单元层不得值引组合根 src/index.ts——本文件只取 workspace 域门面与 McpManager 门面，
 // 编排子层端口表按组合根同实参在此手装（与 unit-call-timeout / unit-stats-a4 同一配方），
@@ -92,19 +92,28 @@ describe("normalizeScope（#767 S1-5c 自 unit-transport.test.ts 迁入）", () 
 
 describe("makeResolveRoot 基本路由（#1137 语义 A：活动目录优先）", () => {
   let dir: string;
+  let activeProject: string;
   let manager: InstanceType<typeof McpManager>;
   let session: { header: { cwd: string } };
   let resolveRoot: (agent: unknown) => Promise<string | undefined>;
   let resolveRootWithoutActiveDirectory: (agent: unknown) => Promise<string | undefined>;
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "dsh-mcp-ws-"));
+    // 平台原生绝对路径 + realpath：生产 makeResolveRoot 经 normalizedProjectRoot 做
+    // resolve + realpathSync（POSIX 的 /active-project 在 win32 会被解析成 <盘符>:\active-project）。
+    // 放在 markerFreeTempParent 下保证祖先无项目标记，findProjectRoot 回落 cwd 自身。
+    dir = mkdtempSync(join(markerFreeTempParent(), "dsh-mcp-ws-"));
+    const headerProject = join(dir, "header-project");
+    activeProject = join(dir, "active-project");
+    mkdirSync(headerProject, { recursive: true });
+    mkdirSync(activeProject, { recursive: true });
+    activeProject = realpathSync(activeProject);
     const store = new McpStore(join(dir, "global.json"));
     store.data = { version: 1, servers: [] };
     manager = new McpManager(fakeManagerCtx(), store);
-    session = { header: { cwd: "/header-project" } };
+    session = { header: { cwd: realpathSync(headerProject) } };
     resolveRoot = makeResolveRoot(manager, (candidate) =>
-      candidate === session ? "/active-project" : undefined,
+      candidate === session ? activeProject : undefined,
     );
     resolveRootWithoutActiveDirectory = makeResolveRoot(manager, () => undefined);
   });
@@ -119,7 +128,7 @@ describe("makeResolveRoot 基本路由（#1137 语义 A：活动目录优先）"
   });
 
   it("活动目录归一化项目根优先，忽略 header.cwd（不回落 @global）", async () => {
-    expect(await resolveRoot({ session })).toBe("/active-project");
+    expect(await resolveRoot({ session })).toBe(activeProject);
   });
 
   it("只有 header.cwd、无有效活动目录时 fail-closed 返回 undefined", async () => {

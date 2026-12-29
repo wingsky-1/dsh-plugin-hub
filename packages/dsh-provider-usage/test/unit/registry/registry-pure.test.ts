@@ -514,9 +514,9 @@ describe("user-adapters 取证备份轮转纯面", () => {
     const names = [10, 20, 30, 40, 50, 60].map((ts) => `adapter-state.json.bak-${ts}`);
     const entries = collectBackupEntries(names, "/d", "adapter-state.json.bak-");
     const keep = ADAPTER_STATE_BACKUP_LIMIT - 1;
-    const out = removableBackupFiles(entries, "/d/adapter-state.json.bak-60");
+    const out = removableBackupFiles(entries, join("/d", "adapter-state.json.bak-60"));
     expect(out).toHaveLength(entries.length - keep - 1);
-    expect(out[0]).toBe("/d/adapter-state.json.bak-10");
+    expect(out[0]).toBe(join("/d", "adapter-state.json.bak-10"));
   });
 });
 
@@ -531,7 +531,12 @@ describe("user-adapters add 入参判定纯面", () => {
   it("isUntraversedPath：a/../b 与 ./x 判为穿越（禁），规整路径放行", () => {
     expect(isUntraversedPath("/a/../b")).toBe(false);
     expect(isUntraversedPath("./x")).toBe(false);
-    expect(isUntraversedPath("/a/b/c.mjs")).toBe(true);
+    // 生产拿 resolve 结果与入参比对：win32 的 /a/... 是盘符相对路径，须给带盘符的正向绝对路径。
+    const okPath = process.platform === "win32" ? "C:\\a\\b\\c.mjs" : "/a/b/c.mjs";
+    expect(isUntraversedPath(okPath)).toBe(true);
+    if (process.platform === "win32") {
+      expect(isUntraversedPath("C:\\a\\..\\b")).toBe(false);
+    }
   });
 
   it("containedInHomes：DSH_HOME 之内放行，之外拒", () => {

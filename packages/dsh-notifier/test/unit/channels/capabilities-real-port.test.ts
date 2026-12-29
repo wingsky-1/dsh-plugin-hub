@@ -100,7 +100,9 @@ function expectNoActivation(calls: readonly string[][]): void {
   expect(forbidden).toEqual([]);
 }
 
-describe("真端口：D-Bus 查询的解析与副作用纪律", () => {
+// Windows 生产在能力自检里直接判 absent、不进 D-Bus 分支；且本组桩是无扩展名 POSIX sh 脚本，
+// Windows execFile 无法执行。故整组仅在非 Windows 平台运行（POSIX 行为断言一条未减）。
+describe.skipIf(process.platform === "win32")("真端口：D-Bus 查询的解析与副作用纪律", () => {
   it("无会话总线时一次子进程都不起（起了必然失败，白等一次超时）", async () => {
     const { calls, result } = await realProbe({
       env: { DBUS_SESSION_BUS_ADDRESS: "" },

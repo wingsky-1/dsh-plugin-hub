@@ -1,5 +1,4 @@
-import { writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -48,11 +47,4 @@ export function parseFrontmatter(content) {
     out[key] = rest.startsWith("|") ? block.join("\n") : block.join(" ");
   }
   return out;
-}
-
-export function winCmdShimFor(scriptAbs) {
-  if (process.platform !== "win32") return scriptAbs;
-  const cmdShim = join(dirname(scriptAbs), `${basename(scriptAbs, ".mjs")}.cmd`);
-  writeFileSync(cmdShim, `@echo off\r\n"${process.execPath}" "%~dp0${basename(scriptAbs)}" %*\r\n`);
-  return cmdShim;
 }

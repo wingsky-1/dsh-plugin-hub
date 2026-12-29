@@ -190,8 +190,11 @@ export function registerRetryLedgerObservationCases(): void {
         },
       },
     });
-    expect(statSync(join(root, "reports")).mode & 0o777).toBe(0o700);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // win32 的 NTFS 不存 POSIX mode 位，libuv 对可写目录与文件恒报 0o666；POSIX 仍精确断言 0700/0600。
+    expect(statSync(join(root, "reports")).mode & 0o777).toBe(
+      process.platform === "win32" ? 0o666 : 0o700,
+    );
+    expect(statSync(file).mode & 0o777).toBe(process.platform === "win32" ? 0o666 : 0o600);
     expect(readdirSync(join(root, "reports")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 }
@@ -358,7 +361,9 @@ export function registerRetryLedgerStorageCases(): void {
     );
     expect(backups).toHaveLength(1);
     expect(readFileSync(join(reports, backups[0]!), "utf8")).toBe("{ definitely-not-json");
-    expect(statSync(join(reports, backups[0]!)).mode & 0o777).toBe(0o600);
+    expect(statSync(join(reports, backups[0]!)).mode & 0o777).toBe(
+      process.platform === "win32" ? 0o666 : 0o600,
+    );
     expect(existsSync(join(reports, "retry-ledger.json.corrupt"))).toBe(true);
 
     await expect(newLedger().list()).rejects.toMatchObject({ code: "retry-ledger-corrupt" });

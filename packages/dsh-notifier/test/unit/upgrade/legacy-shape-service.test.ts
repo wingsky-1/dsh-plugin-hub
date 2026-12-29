@@ -3,7 +3,8 @@
  *
  * 判据面：装配期同步读存量并直接读写配置文件；割接落盘失败不回写刻度；空步只推进刻度。
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -115,7 +116,22 @@ function registerLegacyConfigMigrations() {
       writeFileSync(notifierFile(STATUS_FILE_NAME), "{}\n", "utf8");
       writeFileSync(notifierFile(SEQ_FILE_NAME), "0\n", "utf8");
 
-      chmodSync(storageDir, 0o555);
+      // 不用 chmod 只读目录造写失败：Windows NTFS 下目录 chmod 不阻止创建文件与 rename。
+      // 改为可撤销的同步 rename 故障注入，只拦 config.json 那次原子写的改名（与只读目录同样
+      // 落在 writeTextAtomicSync 的 catch，返回 ok:false 且不替换原 config.json），恢复后重试真实走通。
+      const originalRenameSync = fs.renameSync;
+      let injectConfigFailure = true;
+      let faultedRenames = 0;
+      fs.renameSync = new Proxy(originalRenameSync, {
+        apply(target, receiver, args) {
+          if (injectConfigFailure && args[1] === configFile) {
+            faultedRenames += 1;
+            throw Object.assign(new Error("注入：config 改名失败"), { code: "EACCES" });
+          }
+          return Reflect.apply(target, receiver, args);
+        },
+      });
+      syncBuiltinESMExports();
       let caught: unknown;
       try {
         await assemble({
@@ -124,9 +140,12 @@ function registerLegacyConfigMigrations() {
       } catch (cause) {
         caught = cause;
       } finally {
-        chmodSync(storageDir, 0o755);
+        injectConfigFailure = false;
+        fs.renameSync = originalRenameSync;
+        syncBuiltinESMExports();
       }
 
+      expect(faultedRenames).toBe(1);
       expect(caught).toBeInstanceOf(Error);
       expect((caught as Error).message).toContain("配置形态割接落盘失败");
       expect(storedVersionOnDisk()).toBe("0.2.3");

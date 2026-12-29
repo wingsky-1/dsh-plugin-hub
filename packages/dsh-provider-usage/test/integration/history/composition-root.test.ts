@@ -118,7 +118,10 @@ describe("D5二 落盘时序 + 0600 + basename + 超龄清理", () => {
     await store.append("p", "n", { time: ts, data: { v: 1 } });
     const dayFile = readdirSync(join(root, "p", "n")).filter((f) => f.endsWith(".jsonl"))[0];
     expect(dayFile !== undefined).toBe(true);
-    expect(statSync(join(root, "p", "n", dayFile)).mode & 0o777).toBe(0o600);
+    // win32 的 NTFS 不存 POSIX mode 位，libuv 对可写文件恒报 0o666；POSIX 仍精确断言 0600。
+    expect(statSync(join(root, "p", "n", dayFile)).mode & 0o777).toBe(
+      process.platform === "win32" ? 0o666 : 0o600,
+    );
     const back = await store.query("p", "n", { start: ts - 1000, end: ts + 1000 });
     expect(back.entries.length).toBe(1);
   });

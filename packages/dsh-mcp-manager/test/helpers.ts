@@ -17,17 +17,61 @@ import type {
 } from "@deepseek-ai/dsh-tools";
 import type { ScheduledToolDispatch, ToolExecutionSource } from "@deepseek-ai/dsh-tools/pipeline";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { dshHome, userHome } from "../../../shared/dsh-home.js";
 
-/** findProjectRoot 用例的父根必须真实且整条祖先链无项目标记。 */
+/** 路径比较归一：realpath 消解符号链接与 Windows 8.3 短名（如 RUNNER~1），win32 再折叠大小写。 */
+function canonicalPathForCompare(target: string): string {
+  let real = resolve(target);
+  try {
+    real = realpathSync(real);
+  } catch {
+    // 目标尚未落盘时退回 resolve 形式参与比较。
+  }
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+/** 非全局 `.dsh` 标记判定：排除当前 `DSH_HOME` 与默认 `~/.dsh`（与生产 findProjectRoot 同口径）。 */
+function hasNonGlobalDsh(dir: string, globalDshHomes: ReadonlySet<string>): boolean {
+  const dotDsh = join(dir, ".dsh");
+  return existsSync(dotDsh) && !globalDshHomes.has(canonicalPathForCompare(dotDsh));
+}
+
+/** 单级祖先标记检查：用户 home 自身按生产口径豁免；其余层严格查 .git/.mcp.json 与非全局 .dsh。 */
+function assertMarkerFreeDir(
+  dir: string,
+  userHomePath: string,
+  globalDshHomes: ReadonlySet<string>,
+): void {
+  if (canonicalPathForCompare(dir) === userHomePath) return;
+  for (const marker of [".git", ".mcp.json"]) {
+    if (existsSync(join(dir, marker))) {
+      throw new Error(`test temp ancestor has ${marker}: ${dir}`);
+    }
+  }
+  if (hasNonGlobalDsh(dir, globalDshHomes)) {
+    throw new Error(`test temp ancestor has .dsh: ${dir}`);
+  }
+}
+
+/**
+ * findProjectRoot 用例的父根必须真实且整条祖先链无项目标记。
+ *
+ * 全局 `.dsh` 排除口径与生产 `findProjectRoot`（workspace/impl/root-resolution）对齐：
+ * 当前 `DSH_HOME` 与默认 `~/.dsh` 不算项目标记；用户 home 自身不参与标记判定（`~/.git`
+ * dotfiles 仓库同理）。Windows 的 `TEMP` 在 `%USERPROFILE%` 下，祖先链必经用户 home，
+ * 若把 home 的全局 `~/.dsh` 当项目标记，全部走本 helper 的用例都会误判失败。
+ */
 export function markerFreeTempParent() {
   const explicitTemp = ["TMPDIR", "TMP", "TEMP"].some((key) => process.env[key] !== undefined);
   const parent = realpathSync(explicitTemp ? tmpdir() : "/var/tmp");
+  const userHomePath = canonicalPathForCompare(userHome());
+  const globalDshHomes = new Set([
+    canonicalPathForCompare(dshHome()),
+    canonicalPathForCompare(join(userHome(), ".dsh")),
+  ]);
   for (let dir = parent; ; dir = dirname(dir)) {
-    for (const marker of [".git", ".dsh", ".mcp.json"]) {
-      if (existsSync(join(dir, marker)))
-        throw new Error(`test temp ancestor has ${marker}: ${dir}`);
-    }
+    assertMarkerFreeDir(dir, userHomePath, globalDshHomes);
     if (dirname(dir) === dir) return parent;
   }
 }

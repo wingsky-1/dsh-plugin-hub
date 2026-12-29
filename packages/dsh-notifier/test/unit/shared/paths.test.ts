@@ -75,6 +75,7 @@ describe("系统通知脚本位置", () => {
     const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "src");
     const scripts = globSync("**/*.ps1", { cwd: srcRoot });
     expect(scripts).toHaveLength(1);
-    expect(toastScriptPath().replaceAll("\\", "/").endsWith(`/${scripts[0]!}`)).toBe(true);
+    const script = scripts[0]!.replaceAll("\\", "/");
+    expect(toastScriptPath().replaceAll("\\", "/").endsWith(`/${script}`)).toBe(true);
   });
 });

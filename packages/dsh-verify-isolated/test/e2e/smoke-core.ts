@@ -10,7 +10,6 @@ import {
   TARGET_DSH_VERSION,
   scriptFile,
   scriptSupportFiles,
-  winCmdShimFor,
 } from "./smoke-support";
 
 export function verifyCoreContract() {
@@ -496,17 +495,16 @@ process.exit(Number(process.env.FAKE_DH_EXIT ?? "0"));
 `,
       );
       chmodSync(fakeDshScript, 0o755);
-      const fakeDsh = winCmdShimFor(fakeDshScript);
       // PATH 驱动：目录内置名 `dsh` 指向假 dsh，前置到 PATH 首位（node 取自当前进程目录）。
-      // win32 按 pathEntryFor 同口径提供 dsh.cmd 转发（裸 symlink 无扩展名会绕过 shell 回退）。
+      // win32 提供 dsh.cmd 直接转发原始 .mjs（裸 symlink 无扩展名会绕过 shell 回退）。
       const fakePathDir = mkdtempSync(join(tmpDir, "path-bin-"));
       if (process.platform === "win32") {
         writeFileSync(
           join(fakePathDir, "dsh.cmd"),
-          `@echo off\r\n"${process.execPath}" "${fakeDsh}" %*\r\n`,
+          `@echo off\r\n"${process.execPath}" "${fakeDshScript}" %*\r\n`,
         );
       } else {
-        symlinkSync(fakeDsh, join(fakePathDir, "dsh"));
+        symlinkSync(fakeDshScript, join(fakePathDir, "dsh"));
       }
       const fakePathEnv = {
         PATH: [fakePathDir, dirname(process.execPath), process.env.PATH]
