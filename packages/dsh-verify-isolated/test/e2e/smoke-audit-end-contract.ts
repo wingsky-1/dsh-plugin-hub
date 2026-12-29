@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { SCRIPTS_DIR, TARGET_DSH_VERSION, scriptFile, winCmdShimFor } from "./smoke-support";
+import { SCRIPTS_DIR, TARGET_DSH_VERSION, scriptFile } from "./smoke-support";
 
 type AuditRun = { code: number; out: string; home: string | null };
 type AuditEndState = {
@@ -76,16 +76,15 @@ process.exit(1);
 `,
   );
   chmodSync(fakeDsh, 0o755);
-  const fakeDshEntry = winCmdShimFor(fakeDsh);
-  // PATH 驱动：目录内置名 `dsh` 指向假 dsh。
+  // PATH 驱动：目录内置名 `dsh` 指向假 dsh（win32 的 dsh.cmd 直接转发原始 .mjs）。
   const auditPathDir = mkdtempSync(join(state.tmp2, "path-bin-"));
   if (process.platform === "win32") {
     writeFileSync(
       join(auditPathDir, "dsh.cmd"),
-      `@echo off\r\n"${process.execPath}" "${fakeDshEntry}" %*\r\n`,
+      `@echo off\r\n"${process.execPath}" "${fakeDsh}" %*\r\n`,
     );
   } else {
-    symlinkSync(fakeDshEntry, join(auditPathDir, "dsh"));
+    symlinkSync(fakeDsh, join(auditPathDir, "dsh"));
   }
   const auditPathEnv = {
     PATH: [auditPathDir, dirname(process.execPath), process.env.PATH]

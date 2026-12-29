@@ -1,3 +1,4 @@
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -50,7 +51,9 @@ describe("shared/dsh-home：userHome env 接缝", () => {
 
       vi.stubEnv("USERPROFILE", "   ");
       const blankProfile = userHome();
-      expect(blankProfile).not.toBe("   ");
+      // 空白 USERPROFILE 不被直接采用，回落 os.homedir()；withPlatform 只改 process.platform，
+      // native homedir() 仍按宿主读取（win32 libuv 原样返回 USERPROFILE，POSIX 读 HOME）。
+      expect(blankProfile).toBe(homedir());
       expect(blankProfile).not.toBe("/tmp/win-profile");
     });
   });
@@ -63,12 +66,14 @@ describe("shared/dsh-home：dshHome 解析", () => {
   });
 
   it("DSH_HOME 未设置/空串/纯空白回落 userHome()/.dsh", () => {
-    vi.stubEnv("HOME", "/tmp/fake-user-home");
+    const fakeHome = join(tmpdir(), "fake-user-home");
+    vi.stubEnv("HOME", fakeHome);
+    vi.stubEnv("USERPROFILE", fakeHome);
     vi.stubEnv("DSH_HOME", undefined);
-    expect(dshHome()).toBe(join("/tmp/fake-user-home", ".dsh"));
+    expect(dshHome()).toBe(join(fakeHome, ".dsh"));
     vi.stubEnv("DSH_HOME", "");
-    expect(dshHome()).toBe(join("/tmp/fake-user-home", ".dsh"));
+    expect(dshHome()).toBe(join(fakeHome, ".dsh"));
     vi.stubEnv("DSH_HOME", " \n\t ");
-    expect(dshHome()).toBe(join("/tmp/fake-user-home", ".dsh"));
+    expect(dshHome()).toBe(join(fakeHome, ".dsh"));
   });
 });

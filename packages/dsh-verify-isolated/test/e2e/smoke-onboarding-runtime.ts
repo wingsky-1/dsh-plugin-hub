@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { TARGET_DSH_VERSION, scriptFile, winCmdShimFor } from "./smoke-support";
+import { TARGET_DSH_VERSION, scriptFile } from "./smoke-support";
 
 type PresetCase = {
   status: number | null;
@@ -103,7 +103,7 @@ process.exit(0);
 `,
   );
   chmodSync(bin, 0o755);
-  return { fixture, entry: winCmdShimFor(bin) };
+  return { fixture, entry: bin };
 }
 
 function pathEntryFor(entry: string) {
