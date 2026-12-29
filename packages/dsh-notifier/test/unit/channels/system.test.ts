@@ -197,12 +197,12 @@ describe("音色与文件候选", () => {
       ],
     ],
     ["win32", "ding", [String.raw`C:\Windows\Media\Windows Ding.wav`]],
-    ["win32", "bell", [String.raw`C:\Windows\Media\Windows Chimes.wav`]],
+    ["win32", "bell", [String.raw`C:\Windows\Media\chimes.wav`]],
     [
       "win32",
       "chime",
       [
-        String.raw`C:\Windows\Media\Windows Chord.wav`,
+        String.raw`C:\Windows\Media\chord.wav`,
         String.raw`C:\Windows\Media\Windows Notify System Generic.wav`,
       ],
     ],

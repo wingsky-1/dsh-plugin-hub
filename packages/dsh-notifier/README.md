@@ -207,8 +207,8 @@ curl -s http://127.0.0.1:3080/api/dsh-notifier/health
 | 音色 | 浏览器（Web Audio 合成） | macOS | Linux（事件音，缺失时合成） | Windows |
 |---|---|---|---|---|
 | `ding` | 双短高音 | Glass（NSSound） | `message-new-instant.oga` | `C:\Windows\Media\Windows Ding.wav` |
-| `bell` | 单中高音 | Tink | `bell.oga` | `Windows Chimes.wav` |
-| `chime` | 三音上行 | Sosumi | `complete.oga` | `Windows Chord.wav` |
+| `bell` | 单中高音 | Tink | `bell.oga` | `chimes.wav`（单候选） |
+| `chime` | 三音上行 | Sosumi | `complete.oga` | `chord.wav`（文件缺失时回退 `Windows Notify System Generic.wav`） |
 | `pop` | 短促低音 | Pop | `message.oga` | `Windows Balloon.wav` |
 | `true`（跟随系统） | OS 默认（不 silent） | Glass（现状保留） | 默认事件音自播（缺失时合成） | toast 默认系统音；只响不弹时近似默认音 wav |
 
@@ -488,13 +488,13 @@ SSE 通知帧（浏览器 EventSource 订阅）。每次连接顺序为注释锚
 
 #### `/test`
 
-测试通知（收敛到 service 管线，绕过免打扰；body 可选 `{channelId}` 指定单频道测试）。请求体上限 16K（与 settings 端对齐）。
+测试通知（收敛到 service 管线，绕过免打扰；body 可选 `{channelId}` 指定单频道测试）。全频道测试受理时返回 `{ok, sseConnections, testId}`，其中 `testId` 为服务端生成的唯一不透明关联标识（仅用于关联本次测试与历史归档，忽略客户端传入值，不进入 SSE 帧及外部渠道载荷；单频道测试与草稿测试不生成 `testId`）。请求体上限 16K（与 settings 端对齐）。
 
 **草稿测试（dry-run）**：body 带 `draft` 即测眼前草稿——`{channelId, draft: {channels: [...]}}`（`draft` 只认 `channels`，须含目标频道的完整条目；顶层其它键与 `revision` 忽略；此时 `channelId` 必填）。逐项校验（跳过「内置必须在场」），掩码按 id 还原（新频道无源 / 改名带掩码 / 跨类型残留掩码一律 400）；直构单目标实测（跳过 enabled 门，不走裁决 / 路由 / 节奏 / 重试，单次尝试），同步返回 `{ok, channelId, status, reason?}`（`status` 为 `ok` / `failed` / `skipped`，`reason` 为截断后的结构化理由）。**全程零落盘**：不写历史与状态、不推进 `revision`、不记日志、不推浏览器真通知（browser 返回 ok 但不 emit，以面板结果为准）。出站安全：bark / webhook 走 SSRF 安全 fetch（仅 http(s)、拒 userinfo、全量 DNS 分类、重定向逐跳复检、建连钉死核验 IP、上限 5 跳、响应体至多读 16K、单跳超时复用出口 clamp 再压 15s 上限）——**这一整套只属于 dry-run 路径**：保存后的真实投递走的是出口默认的全局 fetch，只过出站前的三判据硬闸（见上文「SSRF 姿态」），**不做** DNS 分类、逐跳复检与建连 IP 钉死；system 沿用出口原函数（平台能力读共享缓存，子进程靠 KILL 8s 回收）。服务端总预算 15s（超时 408，结果丢弃，在飞的投递无法撤回）；并发帽 2（超限 429 `dry-run-busy`，不排队，请手动重试）。
 
 #### `/history`
 
-GET 最近通知记录（最多 200 条，`historyMaxAgeDays` 过滤 / 被免打扰拦截的标记 `suppressed`；每条含逐出口投递明细 `channels[]`，其 `reason` 为结构化理由）；**DELETE 清空**
+GET 最近通知记录（最多 200 条，`historyMaxAgeDays` 过滤 / 被免打扰拦截的标记 `suppressed`；全局 `/test` 归档可选附带服务端生成的 `testId` 供客户端精确关联，旧记录缺省兼容；每条含逐出口投递明细 `channels[]`，其 `reason` 为结构化理由）；**DELETE 清空**。文件不存在（`ENOENT`）仍返回 `200` 与空 `records`（`{"ok":true,"records":[]}`）；其他底层读错误返回 HTTP `500`，错误体固定为 `{"ok":false,"error":{"error":"历史记录读取失败"}}`（不含底层绝对路径或 errno，底层原因只写服务端 warn 日志）
 
 #### `/status`
 

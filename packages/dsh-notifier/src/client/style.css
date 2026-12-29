@@ -1231,7 +1231,7 @@
 .dn-set-card .dn-set-foot .dn-set-saved {
   color: var(--dsw-alias-state-success-primary, #3d7a4e);
 }
-.dn-set-card .dn-set-foot .dn-set-error {
+.dn-set-card .dn-set-error {
   color: var(--dsw-alias-state-error-primary, #8a4f45);
 }
 .dn-set-card .dn-set-save {

@@ -29,4 +29,6 @@ export interface NotifyRequest {
   body: string;
   /** 只把裁决结果收窄到这一个频道实例；省略 = 按路由裁决（只有单频道测试会填）。 */
   onlyChannel?: string;
+  /** 全局测试通知的内部归属关联标识（仅 `/api/dsh-notifier/test` 全局测试生成，不进入出站消息）。 */
+  testId?: string;
 }

@@ -10,7 +10,15 @@ import { describe, expect, it } from "vitest";
 
 import type { StorePort } from "../../../src/server/api/deps.ts";
 import { JournalEndpoints } from "../../../src/server/api/impl/journal/index.ts";
-import { jsonReq, makeRes } from "../../helpers.ts";
+import { registerEndpoints } from "../../../src/server/api/impl/route/index.ts";
+import {
+  jsonReq,
+  makeLogger,
+  makeRegister,
+  makeRemoteAccess,
+  makeRes,
+  pollUntil,
+} from "../../helpers.ts";
 
 const HISTORY = [
   { ts: 1, kind: "done", title: "第一条", message: "正文", channels: [] },
@@ -84,6 +92,42 @@ describe("历史端点", () => {
       error: { error: "历史记录服务不可用", code: "history-unavailable" },
     });
     expect(stores.calls).toEqual(["clearHistory"]);
+  });
+
+  it("GET /history 读底层存储抛错（含路径与 EIO）：经注册路由回 500 固定摘要且不泄露路径/errno", async () => {
+    const port: StorePort = {
+      ...fakeStores().port,
+      readHistory: async () => {
+        throw new Error("EIO: i/o error, read '/tmp/secret-dsh-home/history.jsonl'");
+      },
+    };
+    const journal = new JournalEndpoints(port);
+    const hub = makeRegister();
+    const logger = makeLogger();
+    const disposers = registerEndpoints(
+      hub.register,
+      [{ path: "/api/dsh-notifier/history", methods: { GET: journal.read } }],
+      logger,
+      makeRemoteAccess(),
+    );
+    try {
+      const route = hub.routes.find((r) => r.path === "/api/dsh-notifier/history");
+      if (route === undefined) throw new Error("GET /history 路由未注册");
+      const { res, rec, json } = makeRes();
+      route.handler(makeReq("GET"), res);
+      expect(rec.status).toBe(0);
+      await pollUntil(() => rec.status === 500, "GET /history 读错经路由收口为 500");
+
+      expect(rec.status).toBe(500);
+      expect(json()).toEqual({ ok: false, error: { error: "历史记录读取失败" } });
+      expect(rec.text).not.toContain("secret-dsh-home");
+      expect(rec.text).not.toContain("history.jsonl");
+      expect(rec.text).not.toContain("EIO");
+      expect(logger.warns).toHaveLength(1);
+      expect(logger.warns[0]).toContain("历史记录读取失败");
+    } finally {
+      for (const dispose of disposers) dispose();
+    }
   });
 });
 

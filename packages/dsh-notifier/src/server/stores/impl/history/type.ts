@@ -23,6 +23,8 @@ export interface HistoryEntry {
   kind: string;
   title: string;
   message: string;
+  /** 全局测试通知的归属关联标识（可选；仅全局 `/test` 写入，旧记录缺省）。 */
+  testId?: string;
   /** 被压制的原因；真正投递出去时缺省。 */
   suppressed?: string;
   channels?: ChannelDelivery[];

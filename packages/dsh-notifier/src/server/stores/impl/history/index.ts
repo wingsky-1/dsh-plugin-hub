@@ -21,6 +21,8 @@ import type {
 
 /** 通知历史滚动上限（行数；超出后从尾部截断重写）。 */
 const HISTORY_LIMIT = 200;
+const WINDOWS_LOCK_CODES: readonly unknown[] = ["EPERM", "EBUSY", "EACCES"];
+const READ_RETRY_MS = [5, 10, 20, 40, 60, 75, 85, 85] as const;
 
 /** 一天的毫秒数：按天清理与按天过滤是同一个刻度。 */
 const DAY_MS = 86_400_000;
@@ -97,21 +99,21 @@ class HistoryStore {
 
   /** 最近记录（尾部最多 `HISTORY_LIMIT` 条；保留期 > 0 时先按天过滤）。 */
   async read(): Promise<HistoryEntry[]> {
-    let text: string;
-    try {
-      text = await readFile(this.file, "utf8");
-    } catch {
-      // 没有历史文件与历史为空是同一件事：都回答「没有记录」，不是错误。
-      return [];
-    }
-    const keepDays = this.deps.config.readConfig().historyMaxAgeDays;
+    // 与 append/clear 同纪律：装配入参在调用点取一次，读失败告警落到本次读的 logger。
+    const deps = this.deps;
+    const lines = await this.currentLines().catch((cause: unknown) => {
+      // 底层 errno/路径只进服务端日志；路由只得到固定安全摘要，不把绝对路径返回客户端。
+      deps.logger.warn(
+        `dsh-notifier: 历史记录读取失败: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+      throw new Error("历史记录读取失败", { cause });
+    });
+    if (lines.length === 0) return [];
+    const keepDays = deps.config.readConfig().historyMaxAgeDays;
     // 截止点用「现在」：调小保留天数后应立刻看不到旧记录，不必等下一次写入顺手清理。
     const cutoff = keepDays > 0 ? Date.now() - keepDays * DAY_MS : 0;
     const records: HistoryEntry[] = [];
-    for (const line of text
-      .split("\n")
-      .filter(Boolean)
-      .slice(-HISTORY_LIMIT * 2)) {
+    for (const line of lines.slice(-HISTORY_LIMIT * 2)) {
       const parsed = parseLine(line);
       if (!parsed.ok) continue;
       if (cutoff > 0 && typeof parsed.entry.ts === "number" && parsed.entry.ts < cutoff) continue;
@@ -180,12 +182,24 @@ class HistoryStore {
     return result;
   }
 
-  /** 现有行：读不到文件即空列表（首次写入从零开始，与读语义一致）。 */
+  /** 只有文件不存在时从空历史开始；其他读错误必须中止追加，避免覆盖旧历史。 */
   private async currentLines(): Promise<string[]> {
-    try {
-      return (await readFile(this.file, "utf8")).split("\n").filter(Boolean);
-    } catch {
-      return [];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return (await readFile(this.file, "utf8")).split("\n").filter(Boolean);
+      } catch (cause) {
+        const code =
+          typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+        if (code === "ENOENT") return [];
+        if (
+          process.platform !== "win32" ||
+          attempt >= READ_RETRY_MS.length ||
+          !WINDOWS_LOCK_CODES.includes(code)
+        ) {
+          throw cause;
+        }
+        await new Promise((resolve) => setTimeout(resolve, READ_RETRY_MS[attempt]));
+      }
     }
   }
 }
@@ -215,13 +229,21 @@ function parseLine(line: string): ParsedHistoryLine {
  * 早已退役的种类，本域不认识不等于该丢。
  */
 function normalizeEntry(entry: HistoryEntry): HistoryEntry {
-  if (!Array.isArray(entry.channels)) return entry;
-  const channels: ChannelDelivery[] = [];
-  for (const delivery of entry.channels) {
-    const normalized = normalizeDelivery(delivery);
-    if (normalized !== undefined) channels.push(normalized);
+  const hasInvalidTestId =
+    "testId" in entry && (typeof entry.testId !== "string" || entry.testId.trim().length === 0);
+  const hasChannels = Array.isArray(entry.channels);
+  if (!hasInvalidTestId && !hasChannels) return entry;
+  const next: HistoryEntry = { ...entry };
+  if (hasInvalidTestId) delete next.testId;
+  if (hasChannels) {
+    const channels: ChannelDelivery[] = [];
+    for (const delivery of entry.channels!) {
+      const normalized = normalizeDelivery(delivery);
+      if (normalized !== undefined) channels.push(normalized);
+    }
+    next.channels = channels;
   }
-  return { ...entry, channels };
+  return next;
 }
 
 /** 逐出口明细的值域校验：陌生状态与读不出的理由都不该透传到设置页（那里直接渲染它们）。 */

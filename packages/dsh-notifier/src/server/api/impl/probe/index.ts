@@ -1,5 +1,6 @@
 /** api 域自检端点：发测试通知、报宿主平台。测试通知走的是**同一条**裁决管线（能力面的 `submit`），不另开旁路——
  * 否则「测试能响、真实事件不响」这类问题会被测试本身掩盖掉。 */
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type JsonBodyInvalidReason,
@@ -133,9 +134,13 @@ export class ProbeEndpoints {
       return;
     }
     const notification = testNotification(this.readLocale());
-    this.pipeline.submit(
-      channelId === undefined ? notification : { ...notification, onlyChannel: channelId },
-    );
+    if (channelId === undefined) {
+      const testId = randomUUID();
+      this.pipeline.submit({ ...notification, testId });
+      sendJson(res, 200, { ok: true, sseConnections: streamHub.size(), testId });
+      return;
+    }
+    this.pipeline.submit({ ...notification, onlyChannel: channelId });
     sendJson(res, 200, { ok: true, sseConnections: streamHub.size() });
   };
 

@@ -3,8 +3,8 @@
  * （severity 色点 + kind 文案 + 时间 + 免打扰标记 + 逐出口投递明细）。
  *
  * 普通函数返回 JSX（卡片对它做**条件调用**——非 active tab 根本不调用；改成组件会引入
- * 挂载/卸载语义）。history / clearArmed / confirmClear / sendTest / loadHistory / severityOf / t
- * 一律显式传参——本模块零 state、零 ref、零定时器、零模块级可变状态。
+ * 挂载/卸载语义）。history / clearArmed / confirmClear / sendTest / loadHistory / severityOf /
+ * t / historyError 一律显式传参——本模块零 state、零 ref、零定时器、零模块级可变状态。
  */
 import * as React from "react";
 import type { NotifySeverity } from "../../../shared/interface.ts";
@@ -26,6 +26,7 @@ export function historyPane(
   loadHistory: (alive: { value: boolean }) => void,
   severityOf: (kind: string) => NotifySeverity,
   t: Translate,
+  historyError: string | null = null,
 ) {
   return (
     <div key="history">
@@ -57,8 +58,15 @@ export function historyPane(
         </button>
         <span className="dn-set-historyCount">{t("historyTitle")}</span>
       </div>
+      {historyError !== null ? (
+        <div className="dn-set-error" role="alert">
+          {historyError}
+        </div>
+      ) : null}
       {!history || history.length === 0 ? (
-        <div className="dn-set-note">{t("historyEmpty")}</div>
+        historyError === null ? (
+          <div className="dn-set-note">{t("historyEmpty")}</div>
+        ) : null
       ) : (
         <ul className="dn-set-history">
           {history.map(function (r, i: number) {

@@ -61,8 +61,6 @@ import {
   snapshotBaseline,
 } from "./settings/diff.ts";
 import { createSaveGuard } from "./settings/save-guard.ts";
-// 测试投递的终态收敛轮询（#912 症状2）：纯逻辑模块，单测直测，卡片内只做薄接线。
-import { pollChannelStatus } from "./settings/status-poll.ts";
 // 一次失败请求的结构化结论（是否围栏拒答 / 引导文案 / 展示正文）与结构化字段挂载：
 // 判定顺序是两端契约（结构化优先、状态码与文案兜底），故收在纯函数模块里由单测直接打红。
 import { apiFailureOf, markHttpFailure } from "./api-error.ts";
@@ -365,25 +363,205 @@ function fetchConfig(): Promise<ConfigSnapshot> {
   });
 }
 
-/** 拉取最近历史记录（最近 10 条，倒序）。 */
-function fetchHistory(): Promise<HistoryRecordView[]> {
-  return fetch(ROUTES.history, { headers: { accept: "application/json" } }).then(function (
-    r: Response,
+/** 全局测试后历史轮询退避表（ms，首轮即时读，累计等待 14s，覆盖默认 10s 超时并留余量）。 */
+const HISTORY_POLL_DELAYS_MS: readonly number[] = [
+  150, 250, 400, 600, 900, 1200, 1500, 1500, 1500, 1500, 1500, 1500, 1500,
+];
+const HISTORY_POLL_BUDGET_MS = 14_500;
+const HISTORY_FETCH_TIMEOUT_MS = 3_000;
+const LEGACY_VERIFY_DELAYS_MS: readonly number[] = [250, 450, 600];
+const LEGACY_VERIFY_BUDGET_MS = 1_400;
+const CLEAR_RECONCILE_DELAYS_MS: readonly number[] = [250, 750, 1500];
+const STATUS_RETRY_DELAYS_MS: readonly number[] = [250, 750, 1500, 3000];
+const STATUS_FETCH_TIMEOUT_MS = 3_000;
+const STATUS_EARLY_SYNC_DELAY_MS = 200;
+
+/** 归一化可选 testId：非空字符串视为有效，其余一律视为缺失（回退无标识模式）。 */
+function normalizeTestId(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+/** 生成单条历史记录的稳定内容键（不依赖客户端时钟或首行 ts）。 */
+function historyEntryKey(entry: HistoryRecordView): string {
+  return JSON.stringify([
+    entry.ts,
+    entry.kind,
+    entry.title,
+    entry.message,
+    entry.suppressed ?? null,
+    entry.channels ?? null,
+    normalizeTestId(entry.testId),
+  ]);
+}
+
+function keysMatchAt(
+  beforeKeys: readonly string[],
+  afterKeys: readonly string[],
+  beforeStart: number,
+  length: number,
+): boolean {
+  for (let i = 0; i < length; i += 1) {
+    if (beforeKeys[beforeStart + i] !== afterKeys[i]) return false;
+  }
+  return true;
+}
+
+function countTestsFrom(records: readonly HistoryRecordView[], start: number): number {
+  let added = 0;
+  for (let i = start; i < records.length; i += 1) {
+    if (records[i]!.kind === "test") added += 1;
+  }
+  return added;
+}
+
+function testIndicesFrom(records: readonly HistoryRecordView[], start: number): number[] {
+  const indices: number[] = [];
+  for (let i = start; i < records.length; i += 1) {
+    if (records[i]!.kind === "test") indices.push(i);
+  }
+  return indices;
+}
+
+function multisetNewTestIndices(
+  before: readonly HistoryRecordView[],
+  after: readonly HistoryRecordView[],
+  beforeKeys: readonly string[],
+  afterKeys: readonly string[],
+): number[] {
+  const beforeCounts = new Map<string, number>();
+  for (let i = 0; i < beforeKeys.length; i += 1) {
+    if (before[i]!.kind !== "test") continue;
+    const key = beforeKeys[i]!;
+    beforeCounts.set(key, (beforeCounts.get(key) ?? 0) + 1);
+  }
+  const indices: number[] = [];
+  for (let i = 0; i < afterKeys.length; i += 1) {
+    if (after[i]!.kind !== "test") continue;
+    const key = afterKeys[i]!;
+    const prev = beforeCounts.get(key) ?? 0;
+    if (prev > 0) beforeCounts.set(key, prev - 1);
+    else indices.push(i);
+  }
+  return indices;
+}
+
+/** 找出相对于发送前快照新增的 kind==="test" 记录下标（用于单次抵扣记账）。 */
+function findNewTestIndices(
+  before: readonly HistoryRecordView[],
+  after: readonly HistoryRecordView[],
+  afterKeys?: readonly string[],
+): number[] {
+  const beforeKeys = before.map(historyEntryKey);
+  const resolvedAfterKeys = afterKeys ?? after.map(historyEntryKey);
+  if (
+    resolvedAfterKeys.length >= beforeKeys.length &&
+    keysMatchAt(beforeKeys, resolvedAfterKeys, 0, beforeKeys.length)
   ) {
+    return testIndicesFrom(after, beforeKeys.length);
+  }
+  const maxOverlap = Math.min(beforeKeys.length, resolvedAfterKeys.length);
+  for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
+    if (keysMatchAt(beforeKeys, resolvedAfterKeys, beforeKeys.length - overlap, overlap)) {
+      return testIndicesFrom(after, overlap);
+    }
+  }
+  return multisetNewTestIndices(before, after, beforeKeys, resolvedAfterKeys);
+}
+
+type ConsumedTestCredit = {
+  cycleId: number;
+  key: string;
+};
+
+/** 从候选新增 test 下标中扣除已被其他发送消费过的记录（按内容键 1 对 1 扣减）。 */
+function unconsumedTestIndices(
+  baseline: readonly HistoryRecordView[],
+  extraConsumed: readonly ConsumedTestCredit[],
+  records: readonly HistoryRecordView[],
+  recordKeys: readonly string[],
+): number[] {
+  const candidates = findNewTestIndices(baseline, records, recordKeys);
+  if (extraConsumed.length === 0 || candidates.length === 0) return candidates;
+  const consumedCounts = new Map<string, number>();
+  for (let i = 0; i < extraConsumed.length; i += 1) {
+    const key = extraConsumed[i]!.key;
+    consumedCounts.set(key, (consumedCounts.get(key) ?? 0) + 1);
+  }
+  const available: number[] = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const idx = candidates[i]!;
+    const key = recordKeys[idx]!;
+    const prev = consumedCounts.get(key) ?? 0;
+    if (prev > 0) consumedCounts.set(key, prev - 1);
+    else available.push(idx);
+  }
+  return available;
+}
+
+function pruneConsumedCredits(
+  credits: readonly ConsumedTestCredit[],
+  maxCycleId: number,
+): ConsumedTestCredit[] {
+  return credits.filter(function (credit) {
+    return credit.cycleId > maxCycleId;
+  });
+}
+
+function findExactTestIndex(
+  records: readonly HistoryRecordView[],
+  testId: string,
+  claimedIndices: ReadonlySet<number>,
+): number | null {
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    if (claimedIndices.has(i)) continue;
+    const record = records[i]!;
+    if (record.kind === "test" && normalizeTestId(record.testId) === testId) return i;
+  }
+  return null;
+}
+
+function unconsumedLegacyTestIndices(
+  baseline: readonly HistoryRecordView[],
+  extraConsumed: readonly ConsumedTestCredit[],
+  records: readonly HistoryRecordView[],
+  recordKeys: readonly string[],
+  claimedIndices: ReadonlySet<number>,
+): number[] {
+  const candidates = unconsumedTestIndices(baseline, extraConsumed, records, recordKeys);
+  return candidates.filter(function (idx) {
+    return !claimedIndices.has(idx) && normalizeTestId(records[idx]!.testId) === null;
+  });
+}
+
+/** 统计相对于发送前快照新增的 kind==="test" 记录条数。 */
+function countNewTestEntries(
+  before: readonly HistoryRecordView[],
+  after: readonly HistoryRecordView[],
+): number {
+  return findNewTestIndices(before, after).length;
+}
+
+/** 拉取原始历史记录（按服务端写入顺序，旧 → 新），支持取消信号。 */
+function fetchHistoryRecords(signal?: AbortSignal): Promise<HistoryRecordView[]> {
+  return fetch(ROUTES.history, {
+    headers: { accept: "application/json" },
+    signal: signal,
+  }).then(function (r: Response) {
     return r.json().then(function (body: { records?: unknown }) {
       assertOk(r, body);
       const records: unknown = body.records;
-      return (Array.isArray(records) ? records : []).slice(-10).reverse() as HistoryRecordView[];
+      return (Array.isArray(records) ? records : []) as HistoryRecordView[];
     });
   });
 }
 
-/** 拉取频道投递状态（per-channel 最近投递终态）。
+/** 拉取频道投递状态（per-channel 最近投递终态），支持取消信号。
  *  失败向上抛（调用方决定保留旧态而非清空状态行）。 */
-function fetchStatus(): Promise<ChannelStatusMap> {
-  return fetch(ROUTES.status, { headers: { accept: "application/json" } }).then(function (
-    r: Response,
-  ) {
+function fetchStatus(signal?: AbortSignal): Promise<ChannelStatusMap> {
+  return fetch(ROUTES.status, {
+    headers: { accept: "application/json" },
+    signal: signal,
+  }).then(function (r: Response) {
     return r.json().then(function (body: { channels?: unknown }) {
       assertOk(r, body);
       const channels: unknown = body.channels;
@@ -763,6 +941,9 @@ function SettingsCard() {
   const historyDraft = useState(null as HistoryRecordView[] | null);
   const history = historyDraft[0];
   const setHistory = historyDraft[1];
+  const historyErrorDraft = useState(null as string | null);
+  const historyError = historyErrorDraft[0];
+  const setHistoryError = historyErrorDraft[1];
   const clearArmed = useState(false);
   const clearArmedValue = clearArmed[0];
   const setClearArmed = clearArmed[1];
@@ -857,23 +1038,924 @@ function SettingsCard() {
   const dryRun = dryRunDraft[0];
   const setDryRun = dryRunDraft[1];
 
-  function loadHistory(alive: { value: boolean }) {
-    fetchHistory()
+  const mountedRef = ReactHooks.useRef(true);
+  const clearStateRef = ReactHooks.useRef({
+    mountEpoch: 0,
+    armedTimer: null as ReturnType<typeof setTimeout> | null,
+    reconcileTimer: null as ReturnType<typeof setTimeout> | null,
+    reconcileId: 0,
+    opSeq: 0,
+    latestSucceededOpId: 0,
+    inFlightCycles: new Map<number, number>(),
+  });
+  const rawHistoryRef = ReactHooks.useRef(null as HistoryRecordView[] | null);
+  const historyReqSeqRef = ReactHooks.useRef(0);
+  const historyAppliedSeqRef = ReactHooks.useRef(0);
+  const statusReqSeqRef = ReactHooks.useRef(0);
+  const statusAppliedSeqRef = ReactHooks.useRef(0);
+  const statusSyncRef = ReactHooks.useRef({
+    id: 0,
+    earlyTimer: null as ReturnType<typeof setTimeout> | null,
+    retryTimer: null as ReturnType<typeof setTimeout> | null,
+    timeoutTimer: null as ReturnType<typeof setTimeout> | null,
+    ctrl: null as AbortController | null,
+  });
+  const historyPollIdRef = ReactHooks.useRef(0);
+  const testCycleIdRef = ReactHooks.useRef(0);
+  const invalidatedCycleIdRef = ReactHooks.useRef(0);
+  const latestAcceptedCycleIdRef = ReactHooks.useRef(0);
+  const pendingSendIdRef = ReactHooks.useRef(0);
+  type TestCycleState = {
+    id: number;
+    baselinePromise: Promise<HistoryRecordView[] | null> | null;
+    baseline: HistoryRecordView[] | null;
+    baselineReady: boolean;
+    extraConsumed: ConsumedTestCredit[];
+    inFlightPosts: number;
+    exhausted: boolean;
+    prefetchCtrl: AbortController | null;
+    prefetchTimer: ReturnType<typeof setTimeout> | null;
+    settlePrefetch: (() => void) | null;
+  };
+  type PendingTestSend = {
+    id: number;
+    cycleId: number;
+    testId: string | null;
+    baseline: HistoryRecordView[] | null;
+    baselineFromFallback: boolean;
+    extraConsumed: ConsumedTestCredit[];
+    deadline: number;
+    ambiguous: boolean;
+    lastNewCount: number;
+    legacyClaimed: boolean;
+    legacyVerifyDone: number;
+    legacyVerifyDeadline: number;
+    lastSeenRecordCount: number;
+  };
+  const testCycleRef = ReactHooks.useRef(null as null | TestCycleState);
+  const activeCyclesRef = ReactHooks.useRef(new Set<TestCycleState>());
+  const pendingSendsRef = ReactHooks.useRef([] as PendingTestSend[]);
+  const unresolvedTestRef = ReactHooks.useRef(
+    null as null | { cycleId: number; baseline: HistoryRecordView[]; missing: number },
+  );
+  const historyPollRef = ReactHooks.useRef(
+    null as null | {
+      id: number;
+      attempt: number;
+      timer: ReturnType<typeof setTimeout> | null;
+      ctrl: AbortController | null;
+      timeoutTimer: ReturnType<typeof setTimeout> | null;
+      deadlineTimer: ReturnType<typeof setTimeout> | null;
+    },
+  );
+
+  function clearHistoryPollTimers(poll: NonNullable<typeof historyPollRef.current>) {
+    if (poll.timer !== null) {
+      clearTimeout(poll.timer);
+      poll.timer = null;
+    }
+    if (poll.timeoutTimer !== null) {
+      clearTimeout(poll.timeoutTimer);
+      poll.timeoutTimer = null;
+    }
+    if (poll.deadlineTimer !== null) {
+      clearTimeout(poll.deadlineTimer);
+      poll.deadlineTimer = null;
+    }
+  }
+
+  function clearPrefetch(cycle: NonNullable<typeof testCycleRef.current>) {
+    if (cycle.prefetchTimer !== null) {
+      clearTimeout(cycle.prefetchTimer);
+      cycle.prefetchTimer = null;
+    }
+    if (cycle.prefetchCtrl !== null) {
+      cycle.prefetchCtrl.abort();
+      cycle.prefetchCtrl = null;
+    }
+    if (cycle.settlePrefetch !== null) {
+      const settle = cycle.settlePrefetch;
+      cycle.settlePrefetch = null;
+      settle();
+    }
+  }
+
+  function cancelHistoryPoll() {
+    historyPollIdRef.current += 1;
+    const poll = historyPollRef.current;
+    historyPollRef.current = null;
+    if (poll !== null) {
+      clearHistoryPollTimers(poll);
+      if (poll.ctrl !== null) {
+        poll.ctrl.abort();
+        poll.ctrl = null;
+      }
+    }
+  }
+
+  function clearArmedTimer() {
+    if (clearStateRef.current.armedTimer !== null) {
+      clearTimeout(clearStateRef.current.armedTimer);
+      clearStateRef.current.armedTimer = null;
+    }
+  }
+
+  function cancelClearReconcile() {
+    clearStateRef.current.reconcileId += 1;
+    if (clearStateRef.current.reconcileTimer !== null) {
+      clearTimeout(clearStateRef.current.reconcileTimer);
+      clearStateRef.current.reconcileTimer = null;
+    }
+  }
+
+  function isCycleValid(cycle: TestCycleState): boolean {
+    return mountedRef.current && cycle.id > invalidatedCycleIdRef.current;
+  }
+
+  function isCycleBlockedByInFlightClear(cycleId: number): boolean {
+    let blocked = false;
+    clearStateRef.current.inFlightCycles.forEach(function (clearCycleId) {
+      if (cycleId <= clearCycleId) blocked = true;
+    });
+    return blocked;
+  }
+
+  function hasPendingForCycle(cycleId: number): boolean {
+    return pendingSendsRef.current.some(function (entry) {
+      return entry.cycleId === cycleId;
+    });
+  }
+
+  function effectiveDeadlineOf(entry: PendingTestSend): number {
+    return entry.legacyClaimed
+      ? Math.min(entry.deadline, entry.legacyVerifyDeadline)
+      : entry.deadline;
+  }
+
+  function pendingDeadlineBounds(): { earliest: number; latest: number } | null {
+    const list = pendingSendsRef.current;
+    if (list.length === 0) return null;
+    let earliest = effectiveDeadlineOf(list[0]!);
+    let latest = earliest;
+    for (let i = 1; i < list.length; i += 1) {
+      const d = effectiveDeadlineOf(list[i]!);
+      if (d < earliest) earliest = d;
+      if (d > latest) latest = d;
+    }
+    return { earliest: earliest, latest: latest };
+  }
+
+  function resetTestCyclesUpTo(maxCycleId: number) {
+    invalidatedCycleIdRef.current = Math.max(invalidatedCycleIdRef.current, maxCycleId);
+    pendingSendsRef.current = pendingSendsRef.current.filter(function (entry) {
+      if (entry.cycleId <= maxCycleId) return false;
+      entry.extraConsumed = pruneConsumedCredits(entry.extraConsumed, maxCycleId);
+      return true;
+    });
+    if (pendingSendsRef.current.length === 0) {
+      cancelHistoryPoll();
+    } else if (historyPollRef.current !== null) {
+      armHistoryPollDeadline(historyPollRef.current);
+    }
+    activeCyclesRef.current.forEach(function (activeCycle) {
+      if (activeCycle.id <= maxCycleId) {
+        clearPrefetch(activeCycle);
+        activeCyclesRef.current.delete(activeCycle);
+      } else {
+        activeCycle.extraConsumed = pruneConsumedCredits(activeCycle.extraConsumed, maxCycleId);
+      }
+    });
+    const cycle = testCycleRef.current;
+    if (cycle !== null && cycle.id <= maxCycleId) {
+      testCycleRef.current = null;
+      clearPrefetch(cycle);
+    }
+    const unresolved = unresolvedTestRef.current;
+    if (unresolved !== null && unresolved.cycleId <= maxCycleId) {
+      unresolvedTestRef.current = null;
+    }
+  }
+
+  function resetTestCycle() {
+    resetTestCyclesUpTo(++testCycleIdRef.current);
+  }
+
+  function settleCycleIfIdle(cycleId: number) {
+    const stillPending = hasPendingForCycle(cycleId);
+    activeCyclesRef.current.forEach(function (activeCycle) {
+      if (
+        activeCycle.id === cycleId &&
+        activeCycle.inFlightPosts === 0 &&
+        activeCycle.prefetchCtrl === null &&
+        !stillPending
+      ) {
+        activeCyclesRef.current.delete(activeCycle);
+      }
+    });
+    const cycle = testCycleRef.current;
+    if (cycle !== null && cycle.id === cycleId && cycle.inFlightPosts === 0 && !stillPending) {
+      testCycleRef.current = null;
+    }
+  }
+
+  function recordCreditIfVisible(
+    baseline: readonly HistoryRecordView[] | null,
+    extraConsumed: ConsumedTestCredit[],
+    hit: number,
+    credit: ConsumedTestCredit,
+    records: readonly HistoryRecordView[],
+    recordKeys: readonly string[],
+  ) {
+    if (baseline === null) return;
+    if (unconsumedTestIndices(baseline, extraConsumed, records, recordKeys).includes(hit)) {
+      extraConsumed.push(credit);
+    }
+  }
+
+  function propagateClaimedHit(
+    hit: number,
+    credit: ConsumedTestCredit,
+    records: readonly HistoryRecordView[],
+    recordKeys: readonly string[],
+    current: readonly PendingTestSend[],
+    excludeSendId: number,
+  ) {
+    for (let j = 0; j < current.length; j += 1) {
+      const other = current[j]!;
+      if (other.id === excludeSendId || other.testId !== null || other.legacyClaimed) continue;
+      recordCreditIfVisible(other.baseline, other.extraConsumed, hit, credit, records, recordKeys);
+    }
+    activeCyclesRef.current.forEach(function (activeCycle) {
+      if (!activeCycle.baselineReady) return;
+      recordCreditIfVisible(
+        activeCycle.baseline,
+        activeCycle.extraConsumed,
+        hit,
+        credit,
+        records,
+        recordKeys,
+      );
+    });
+  }
+
+  function stepLegacyVerifyEntry(
+    entry: PendingTestSend,
+    recordCount: number,
+  ): { retired: boolean; shouldSyncStatus: boolean } {
+    const grew = recordCount > entry.lastSeenRecordCount;
+    if (grew) entry.lastSeenRecordCount = recordCount;
+    entry.legacyVerifyDone += 1;
+    const retired =
+      entry.legacyVerifyDone >= LEGACY_VERIFY_DELAYS_MS.length ||
+      Date.now() >= entry.legacyVerifyDeadline;
+    return { retired: retired, shouldSyncStatus: grew };
+  }
+
+  function reconcileLegacyEntry(
+    entry: PendingTestSend,
+    records: HistoryRecordView[],
+    recordKeys: readonly string[],
+    claimedIndices: ReadonlySet<number>,
+  ): { claimedHit: number | null; retired: boolean; shouldSyncStatus: boolean } {
+    if (entry.legacyClaimed) {
+      const verify = stepLegacyVerifyEntry(entry, records.length);
+      return {
+        claimedHit: null,
+        retired: verify.retired,
+        shouldSyncStatus: verify.shouldSyncStatus,
+      };
+    }
+    if (entry.baseline === null) {
+      // 基线不明时首次读到的快照只用作基准，绝不把既有旧记录误判为本次测试结果；
+      // 但该快照可能已包含本次归档的测试记录，故仍从状态接口同步一次真实终态。
+      entry.baseline = records.slice();
+      entry.baselineFromFallback = true;
+      entry.extraConsumed = [];
+      return { claimedHit: null, retired: false, shouldSyncStatus: countTestsFrom(records, 0) > 0 };
+    }
+    const available = unconsumedLegacyTestIndices(
+      entry.baseline,
+      entry.extraConsumed,
+      records,
+      recordKeys,
+      claimedIndices,
+    );
+    if (entry.ambiguous) {
+      if (available.length > entry.lastNewCount) {
+        entry.lastNewCount = available.length;
+        return { claimedHit: null, retired: false, shouldSyncStatus: true };
+      }
+      return { claimedHit: null, retired: false, shouldSyncStatus: false };
+    }
+    const hit = available[0];
+    if (hit === undefined) return { claimedHit: null, retired: false, shouldSyncStatus: false };
+    entry.legacyClaimed = true;
+    entry.legacyVerifyDone = 0;
+    entry.legacyVerifyDeadline = Math.min(entry.deadline, Date.now() + LEGACY_VERIFY_BUDGET_MS);
+    entry.lastSeenRecordCount = records.length;
+    return {
+      claimedHit: hit,
+      retired: Date.now() >= entry.legacyVerifyDeadline,
+      shouldSyncStatus: true,
+    };
+  }
+
+  function clearRecoveredUnresolved(records: HistoryRecordView[], settledCount: number) {
+    const prior = unresolvedTestRef.current;
+    if (prior === null) return;
+    if (countNewTestEntries(prior.baseline, records) >= prior.missing + settledCount) {
+      unresolvedTestRef.current = null;
+    }
+  }
+
+  function matchExactPendingSends(
+    current: readonly PendingTestSend[],
+    records: readonly HistoryRecordView[],
+    recordKeys: readonly string[],
+    claimedIndices: Set<number>,
+    settledIds: Set<number>,
+    settledCycles: Set<number>,
+  ): number {
+    let matched = 0;
+    for (let i = 0; i < current.length; i += 1) {
+      const entry = current[i]!;
+      if (entry.testId === null) continue;
+      const hit = findExactTestIndex(records, entry.testId, claimedIndices);
+      if (hit === null) continue;
+      claimedIndices.add(hit);
+      settledIds.add(entry.id);
+      settledCycles.add(entry.cycleId);
+      matched += 1;
+      propagateClaimedHit(
+        hit,
+        { cycleId: entry.cycleId, key: recordKeys[hit]! },
+        records,
+        recordKeys,
+        current,
+        entry.id,
+      );
+    }
+    return matched;
+  }
+
+  function reconcileLegacyPendingList(
+    current: readonly PendingTestSend[],
+    records: HistoryRecordView[],
+    recordKeys: readonly string[],
+    claimedIndices: Set<number>,
+    settledIds: ReadonlySet<number>,
+    settledCycles: Set<number>,
+  ): { remaining: PendingTestSend[]; retiredCount: number; shouldSyncStatus: boolean } {
+    const remaining: PendingTestSend[] = [];
+    let retiredCount = 0;
+    let shouldSyncStatus = false;
+    for (let i = 0; i < current.length; i += 1) {
+      const entry = current[i]!;
+      if (settledIds.has(entry.id)) continue;
+      if (entry.testId !== null) {
+        remaining.push(entry);
+        continue;
+      }
+      const outcome = reconcileLegacyEntry(entry, records, recordKeys, claimedIndices);
+      if (outcome.shouldSyncStatus) shouldSyncStatus = true;
+      if (outcome.claimedHit !== null) {
+        claimedIndices.add(outcome.claimedHit);
+        propagateClaimedHit(
+          outcome.claimedHit,
+          { cycleId: entry.cycleId, key: recordKeys[outcome.claimedHit]! },
+          records,
+          recordKeys,
+          current,
+          entry.id,
+        );
+      }
+      if (outcome.retired) {
+        retiredCount += 1;
+        settledCycles.add(entry.cycleId);
+      } else {
+        remaining.push(entry);
+      }
+    }
+    return { remaining: remaining, retiredCount: retiredCount, shouldSyncStatus: shouldSyncStatus };
+  }
+
+  function reconcilePendingSends(records: HistoryRecordView[]): boolean {
+    const current = pendingSendsRef.current;
+    if (current.length === 0) return false;
+    const recordKeys = records.map(historyEntryKey);
+    const claimedIndices = new Set<number>();
+    const settledIds = new Set<number>();
+    const settledCycles = new Set<number>();
+    const exactMatched = matchExactPendingSends(
+      current,
+      records,
+      recordKeys,
+      claimedIndices,
+      settledIds,
+      settledCycles,
+    );
+    const legacy = reconcileLegacyPendingList(
+      current,
+      records,
+      recordKeys,
+      claimedIndices,
+      settledIds,
+      settledCycles,
+    );
+    pendingSendsRef.current = legacy.remaining;
+    if (legacy.remaining.length === 0) {
+      clearRecoveredUnresolved(records, exactMatched + legacy.retiredCount);
+      cancelHistoryPoll();
+    } else if (historyPollRef.current !== null) {
+      armHistoryPollDeadline(historyPollRef.current);
+    }
+    settledCycles.forEach(settleCycleIfIdle);
+    if (exactMatched > 0 || legacy.shouldSyncStatus) syncStatusWithRetry();
+    return legacy.remaining.length === 0;
+  }
+
+  function applyHistoryRecords(seq: number, records: HistoryRecordView[]): boolean {
+    if (!mountedRef.current || seq < historyAppliedSeqRef.current) return false;
+    historyAppliedSeqRef.current = seq;
+    rawHistoryRef.current = records;
+    setHistory(records.slice(-10).reverse());
+    if (pendingSendsRef.current.length === 0) return false;
+    return reconcilePendingSends(records);
+  }
+
+  function readHistoryOnce(
+    alive: { value: boolean },
+    signal?: AbortSignal,
+    reportError = false,
+  ): Promise<boolean> {
+    const seq = ++historyReqSeqRef.current;
+    return fetchHistoryRecords(signal)
       .then(function (records) {
-        if (alive.value) setHistory(records);
+        if (!alive.value || !mountedRef.current) return false;
+        if (seq >= historyAppliedSeqRef.current) setHistoryError(null);
+        return applyHistoryRecords(seq, records);
       })
-      .catch(function () {
-        if (alive.value) setHistory([]);
+      .catch(function (error: unknown) {
+        if (!alive.value || !mountedRef.current || seq < historyAppliedSeqRef.current) {
+          return false;
+        }
+        // 短暂读失败保留已显示列表；从未成功加载过时落回空数组退出加载态，
+        // 但 historyError 非空时历史片不渲染空态文案，避免把读故障伪装成「无记录」。
+        if (rawHistoryRef.current === null) setHistory([]);
+        // 后台轮询（reportError=false）靠退避自动重试，不刷行内错误横幅；首载与手动刷新才报错。
+        if (reportError) {
+          const failure = apiFailureOf(error, t);
+          setHistoryError(t("historyLoadFail", { msg: failure.message, hint: failure.hint }));
+        }
+        return false;
       });
   }
 
+  function loadHistory(alive: { value: boolean }) {
+    if (!alive.value || !mountedRef.current) return;
+    void readHistoryOnce(alive, undefined, true);
+  }
+
+  function startClearReconcile(clearDoneSeq: number, mountEpoch: number) {
+    cancelClearReconcile();
+    const state = clearStateRef.current;
+    const reconcileId = state.reconcileId;
+    let attempt = 0;
+
+    const isReconcileActive = () =>
+      mountedRef.current &&
+      state.mountEpoch === mountEpoch &&
+      state.reconcileId === reconcileId &&
+      historyAppliedSeqRef.current <= clearDoneSeq;
+
+    const step = () => {
+      if (!isReconcileActive()) return;
+      const seq = ++historyReqSeqRef.current;
+      void fetchHistoryRecords()
+        .then(function (records) {
+          if (!mountedRef.current || state.mountEpoch !== mountEpoch) return;
+          applyHistoryRecords(seq, records);
+          if (state.reconcileId === reconcileId) cancelClearReconcile();
+        })
+        .catch(function () {
+          if (!isReconcileActive()) return;
+          if (attempt >= CLEAR_RECONCILE_DELAYS_MS.length) {
+            cancelClearReconcile();
+            return;
+          }
+          const delay = CLEAR_RECONCILE_DELAYS_MS[attempt]!;
+          attempt += 1;
+          state.reconcileTimer = setTimeout(function () {
+            state.reconcileTimer = null;
+            step();
+          }, delay);
+        });
+    };
+
+    step();
+  }
+
+  function prefetchCycleBaseline(cycle: TestCycleState): Promise<HistoryRecordView[] | null> {
+    const seq = ++historyReqSeqRef.current;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    cycle.prefetchCtrl = ctrl;
+    return new Promise<HistoryRecordView[] | null>(function (resolve) {
+      let settled = false;
+      const finish = (baseline: HistoryRecordView[] | null) => {
+        if (settled) return;
+        settled = true;
+        if (cycle.prefetchTimer !== null) {
+          clearTimeout(cycle.prefetchTimer);
+          cycle.prefetchTimer = null;
+        }
+        if (cycle.prefetchCtrl === ctrl) cycle.prefetchCtrl = null;
+        cycle.settlePrefetch = null;
+        cycle.baseline = baseline;
+        cycle.baselineReady = true;
+        resolve(baseline);
+      };
+      cycle.settlePrefetch = () => finish(null);
+      cycle.prefetchTimer = setTimeout(function () {
+        cycle.prefetchTimer = null;
+        if (ctrl !== null && cycle.prefetchCtrl === ctrl) ctrl.abort();
+        finish(null);
+      }, HISTORY_FETCH_TIMEOUT_MS);
+      void fetchHistoryRecords(ctrl ? ctrl.signal : undefined)
+        .then(function (records) {
+          if (settled) return;
+          if (!isCycleValid(cycle)) {
+            finish(null);
+            return;
+          }
+          applyHistoryRecords(seq, records);
+          // A newer manual read may have completed while this prefetch was in flight.
+          // Use the newest accepted snapshot as the send-time baseline instead of
+          // letting a stale prefetch reintroduce history that the page already saw.
+          const nextBaseline =
+            seq >= historyAppliedSeqRef.current
+              ? records.slice()
+              : (rawHistoryRef.current?.slice() ?? null);
+          finish(nextBaseline);
+        })
+        .catch(function () {
+          finish(null);
+        });
+    });
+  }
+
+  function acquireTestCycle() {
+    const existing = testCycleRef.current;
+    const blockedByInFlightClear = existing !== null && isCycleBlockedByInFlightClear(existing.id);
+    const reusable =
+      existing !== null &&
+      !existing.exhausted &&
+      !blockedByInFlightClear &&
+      (hasPendingForCycle(existing.id) ||
+        existing.inFlightPosts > 0 ||
+        existing.prefetchCtrl !== null);
+    if (reusable) return existing;
+    const id = ++testCycleIdRef.current;
+    const cycle: TestCycleState = {
+      id: id,
+      baselinePromise: null,
+      baseline: null,
+      baselineReady: false,
+      extraConsumed: [],
+      inFlightPosts: 0,
+      exhausted: false,
+      prefetchCtrl: null,
+      prefetchTimer: null,
+      settlePrefetch: null,
+    };
+    activeCyclesRef.current.add(cycle);
+    testCycleRef.current = cycle;
+    cycle.baselinePromise = prefetchCycleBaseline(cycle);
+    return cycle;
+  }
+
+  function isUnresolvedCandidate(entry: PendingTestSend): boolean {
+    return entry.testId === null && !entry.legacyClaimed && entry.baseline !== null;
+  }
+
+  function recordSingleExpiredUnresolved(entry: PendingTestSend) {
+    if (!isUnresolvedCandidate(entry)) return;
+    const baseline = entry.baseline!;
+    const prior = unresolvedTestRef.current;
+    const priorMissing = prior !== null && entry.ambiguous ? prior.missing : 0;
+    const targetNew = 1 + priorMissing;
+    if (entry.lastNewCount >= targetNew) {
+      unresolvedTestRef.current = null;
+      return;
+    }
+    const baseMissing = entry.baselineFromFallback
+      ? Math.max(1, 1 - entry.lastNewCount)
+      : Math.max(1, targetNew - entry.lastNewCount);
+    const sameCycleExtra =
+      !entry.ambiguous && prior !== null && prior.cycleId === entry.cycleId ? prior.missing : 0;
+    unresolvedTestRef.current = {
+      cycleId: entry.cycleId,
+      baseline: baseline,
+      missing: baseMissing + sameCycleExtra,
+    };
+  }
+
+  function recordExpiredUnresolved(expired: PendingTestSend[]) {
+    for (let i = 0; i < expired.length; i += 1) {
+      recordSingleExpiredUnresolved(expired[i]!);
+    }
+  }
+
+  function expirePendingSends(cutoffMs: number | null) {
+    const current = pendingSendsRef.current;
+    const expired: PendingTestSend[] = [];
+    const remaining: PendingTestSend[] = [];
+    for (let i = 0; i < current.length; i += 1) {
+      const entry = current[i]!;
+      if (cutoffMs === null || effectiveDeadlineOf(entry) <= cutoffMs) expired.push(entry);
+      else remaining.push(entry);
+    }
+    if (expired.length === 0) return;
+    pendingSendsRef.current = remaining;
+    recordExpiredUnresolved(expired);
+    const expiredCycles = new Set<number>();
+    for (let i = 0; i < expired.length; i += 1) {
+      expiredCycles.add(expired[i]!.cycleId);
+    }
+    expiredCycles.forEach(function (cycleId) {
+      if (
+        testCycleRef.current !== null &&
+        testCycleRef.current.id === cycleId &&
+        !hasPendingForCycle(cycleId)
+      ) {
+        testCycleRef.current.exhausted = true;
+      }
+      settleCycleIfIdle(cycleId);
+    });
+    if (remaining.length === 0) {
+      cancelHistoryPoll();
+    } else if (historyPollRef.current !== null) {
+      armHistoryPollDeadline(historyPollRef.current);
+    }
+    syncStatusWithRetry();
+  }
+
+  function armHistoryPollDeadline(poll: NonNullable<typeof historyPollRef.current>) {
+    if (poll.deadlineTimer !== null) {
+      clearTimeout(poll.deadlineTimer);
+      poll.deadlineTimer = null;
+    }
+    const bounds = pendingDeadlineBounds();
+    if (bounds === null) return;
+    const pollId = poll.id;
+    poll.deadlineTimer = setTimeout(
+      function () {
+        poll.deadlineTimer = null;
+        if (
+          mountedRef.current &&
+          historyPollRef.current === poll &&
+          historyPollIdRef.current === pollId
+        ) {
+          expirePendingSends(Date.now());
+        }
+      },
+      Math.max(0, bounds.earliest - Date.now()),
+    );
+  }
+
+  function enqueuePendingSend(cycle: TestCycleState, testId: string | null) {
+    const baseline = cycle.baselineReady && cycle.baseline !== null ? cycle.baseline.slice() : null;
+    const prior = unresolvedTestRef.current;
+    let ambiguous = false;
+    if (testId === null && prior !== null) {
+      const recovered =
+        baseline !== null && countNewTestEntries(prior.baseline, baseline) >= prior.missing;
+      if (recovered) unresolvedTestRef.current = null;
+      else ambiguous = true;
+    }
+    pendingSendsRef.current.push({
+      id: ++pendingSendIdRef.current,
+      cycleId: cycle.id,
+      testId: testId,
+      baseline: baseline,
+      baselineFromFallback: false,
+      extraConsumed: cycle.extraConsumed.slice(),
+      deadline: Date.now() + HISTORY_POLL_BUDGET_MS,
+      ambiguous: ambiguous,
+      lastNewCount: 0,
+      legacyClaimed: false,
+      legacyVerifyDone: 0,
+      legacyVerifyDeadline: 0,
+      lastSeenRecordCount: 0,
+    });
+    const activePoll = historyPollRef.current;
+    if (activePoll !== null) {
+      activePoll.attempt = 0;
+      armHistoryPollDeadline(activePoll);
+      scheduleEarlyStatusSync();
+      return;
+    }
+    startGlobalTestHistoryPoll();
+  }
+
+  function nextPollDelayMs(poll: NonNullable<typeof historyPollRef.current>): number | null {
+    const bounds = pendingDeadlineBounds();
+    if (bounds === null) return null;
+    const remainingBudget = bounds.latest - Date.now();
+    if (remainingBudget <= 0) return null;
+    const list = pendingSendsRef.current;
+    let allLegacyVerify = true;
+    let minVerifyDone = LEGACY_VERIFY_DELAYS_MS.length;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]!;
+      if (!entry.legacyClaimed) {
+        allLegacyVerify = false;
+        break;
+      }
+      if (entry.legacyVerifyDone < minVerifyDone) minVerifyDone = entry.legacyVerifyDone;
+    }
+    if (allLegacyVerify) {
+      const delay = LEGACY_VERIFY_DELAYS_MS[minVerifyDone];
+      return delay === undefined ? null : Math.min(delay, remainingBudget);
+    }
+    if (poll.attempt >= HISTORY_POLL_DELAYS_MS.length) return null;
+    const delay = HISTORY_POLL_DELAYS_MS[poll.attempt]!;
+    poll.attempt += 1;
+    return Math.min(delay, remainingBudget);
+  }
+
+  function startGlobalTestHistoryPoll() {
+    cancelHistoryPoll();
+    const pollId = historyPollIdRef.current;
+    const poll = {
+      id: pollId,
+      attempt: 0,
+      timer: null as ReturnType<typeof setTimeout> | null,
+      ctrl: null as AbortController | null,
+      timeoutTimer: null as ReturnType<typeof setTimeout> | null,
+      deadlineTimer: null as ReturnType<typeof setTimeout> | null,
+    };
+    historyPollRef.current = poll;
+
+    const isActive = () =>
+      mountedRef.current && historyPollRef.current === poll && historyPollIdRef.current === pollId;
+
+    // Enforce each pending send's 14.5s archive-wait budget independently of fetch/AbortSignal
+    // behavior. Some fetch adapters can ignore abort and leave the step promise pending.
+    armHistoryPollDeadline(poll);
+    scheduleEarlyStatusSync();
+
+    const step = () => {
+      if (!isActive()) return;
+      const bounds = pendingDeadlineBounds();
+      if (bounds === null) {
+        cancelHistoryPoll();
+        return;
+      }
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      poll.ctrl = ctrl;
+      if (ctrl !== null) {
+        const remaining = Math.max(0, bounds.latest - Date.now());
+        poll.timeoutTimer = setTimeout(
+          function () {
+            poll.timeoutTimer = null;
+            if (poll.ctrl === ctrl) ctrl.abort();
+          },
+          Math.max(1, Math.min(HISTORY_FETCH_TIMEOUT_MS, remaining)),
+        );
+      }
+      void readHistoryOnce({ value: true }, ctrl ? ctrl.signal : undefined).then(
+        function (converged) {
+          if (poll.timeoutTimer !== null) {
+            clearTimeout(poll.timeoutTimer);
+            poll.timeoutTimer = null;
+          }
+          if (poll.ctrl === ctrl) poll.ctrl = null;
+          if (converged || !isActive()) return;
+          const delay = nextPollDelayMs(poll);
+          if (delay === null) {
+            expirePendingSends(null);
+            return;
+          }
+          poll.timer = setTimeout(function () {
+            poll.timer = null;
+            step();
+          }, delay);
+        },
+      );
+    };
+
+    step();
+  }
+
+  function clearStatusEarlyTimer() {
+    const sync = statusSyncRef.current;
+    if (sync.earlyTimer !== null) {
+      clearTimeout(sync.earlyTimer);
+      sync.earlyTimer = null;
+    }
+  }
+
+  function cancelStatusSync() {
+    const sync = statusSyncRef.current;
+    sync.id += 1;
+    clearStatusEarlyTimer();
+    if (sync.retryTimer !== null) {
+      clearTimeout(sync.retryTimer);
+      sync.retryTimer = null;
+    }
+    if (sync.timeoutTimer !== null) {
+      clearTimeout(sync.timeoutTimer);
+      sync.timeoutTimer = null;
+    }
+    if (sync.ctrl !== null) {
+      sync.ctrl.abort();
+      sync.ctrl = null;
+    }
+  }
+
+  function applyStatusMap(seq: number, map: ChannelStatusMap) {
+    if (!mountedRef.current || seq < statusAppliedSeqRef.current) return;
+    statusAppliedSeqRef.current = seq;
+    statusRef.current = map;
+    setStatusMap(map);
+  }
+
+  function runStatusFetchWithTimeout(syncId: number): Promise<boolean> {
+    const sync = statusSyncRef.current;
+    const seq = ++statusReqSeqRef.current;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    sync.ctrl = ctrl;
+    return new Promise<boolean>(function (resolve) {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (sync.timeoutTimer !== null) {
+          clearTimeout(sync.timeoutTimer);
+          sync.timeoutTimer = null;
+        }
+        if (sync.ctrl === ctrl) sync.ctrl = null;
+        resolve(ok);
+      };
+      sync.timeoutTimer = setTimeout(function () {
+        sync.timeoutTimer = null;
+        if (ctrl !== null && sync.ctrl === ctrl) ctrl.abort();
+        finish(false);
+      }, STATUS_FETCH_TIMEOUT_MS);
+      void fetchStatus(ctrl ? ctrl.signal : undefined)
+        .then(function (map) {
+          if (settled) return;
+          if (mountedRef.current && sync.id === syncId) applyStatusMap(seq, map);
+          finish(true);
+        })
+        .catch(function () {
+          finish(false);
+        });
+    });
+  }
+
+  function syncStatusWithRetry() {
+    if (!mountedRef.current) return;
+    cancelStatusSync();
+    const sync = statusSyncRef.current;
+    const syncId = sync.id;
+    let attempt = 0;
+
+    const isSyncActive = () => mountedRef.current && sync.id === syncId;
+
+    const step = () => {
+      if (!isSyncActive()) return;
+      void runStatusFetchWithTimeout(syncId).then(function (ok) {
+        if (ok || !isSyncActive()) return;
+        if (attempt >= STATUS_RETRY_DELAYS_MS.length) return;
+        const delay = STATUS_RETRY_DELAYS_MS[attempt]!;
+        attempt += 1;
+        sync.retryTimer = setTimeout(function () {
+          sync.retryTimer = null;
+          step();
+        }, delay);
+      });
+    };
+
+    step();
+  }
+
+  function scheduleEarlyStatusSync() {
+    if (!mountedRef.current) return;
+    clearStatusEarlyTimer();
+    const sync = statusSyncRef.current;
+    sync.earlyTimer = setTimeout(function () {
+      sync.earlyTimer = null;
+      syncStatusWithRetry();
+    }, STATUS_EARLY_SYNC_DELAY_MS);
+  }
+
   function loadStatus(alive: { value: boolean }) {
+    const seq = ++statusReqSeqRef.current;
     fetchStatus()
       .then(function (map) {
-        if (alive.value) {
-          statusRef.current = map;
-          setStatusMap(map);
-        }
+        if (!alive.value) return;
+        applyStatusMap(seq, map);
       })
       .catch(function () {
         // 拉取失败保留已加载状态行（不清空——旧实现 catch → {} 会把
@@ -939,6 +2021,7 @@ function SettingsCard() {
   }
 
   useEffect(function () {
+    mountedRef.current = true;
     const alive = { value: true };
     loadCard(alive);
     loadHistory(alive);
@@ -948,6 +2031,15 @@ function SettingsCard() {
     loadHealth(alive);
     return function () {
       alive.value = false;
+      mountedRef.current = false;
+      clearStateRef.current.mountEpoch += 1;
+      clearArmedTimer();
+      cancelClearReconcile();
+      cancelStatusSync();
+      clearStateRef.current.inFlightCycles.clear();
+      resetTestCycle();
+      historyAppliedSeqRef.current = ++historyReqSeqRef.current;
+      statusAppliedSeqRef.current = ++statusReqSeqRef.current;
     };
   }, []);
 
@@ -1237,18 +2329,11 @@ function SettingsCard() {
   }
 
   /**
-   * 发送测试通知（channelId 可选——per-channel 测试；完成后等终态再刷新状态行）。
-   *
-   * POST /test 只承诺已受理（#912 症状2次因）：per-channel 测试走有限轮询等该频道的新终态
-   * （判定与预算见 settings/status-poll.ts），收敛或耗尽后应用最后所见并刷新历史——skipped
-   * 的原因只在历史里，状态行经它直达（statusText 的 history 形参）。全频道广播不定项等待某
-   * 一条，沿用单次刷新。轮询全程只读 GET（不重发 POST，不撞 1 秒节流窗）；读失败保留旧态
-   * （轮询内吞，null 不应用——瞬时抖动不丢已展示的终态）。
-   */
-  /**
-   * 发送测试通知：channelId 给出即 dry-run（测眼前草稿，独立结果态，不触发 poll / loadStatus，
-   * 通过不自动保存）；省略即老路广播（已保存配置，单次刷新）。并发重复点击会重复外发——
-   * 服务端并发帽为 2，超限回 429 提示手动重试（见面板声明与服务端 B5）。
+   * 发送测试通知：
+   * - channelId 给出即 dry-run（测眼前草稿，独立结果态，不自动保存、不写历史、不进全局轮询）；
+   * - 省略即全局广播（已保存配置）：先取得发送前历史基线（可信预取，失败或超时仍正常发送
+   *   唯一一笔 POST 且不误认旧记录），受理后做有界、串行、可取消的只读 GET /history 轮询，
+   *   收敛后刷新频道状态；不重发 POST，不把 HTTP 200 等同最终投递。
    */
   function sendTest(channelId?: string) {
     if (channelId !== undefined) {
@@ -1280,32 +2365,41 @@ function SettingsCard() {
         });
       return;
     }
-    sendTestReq(channelId)
-      .then(function (data) {
-        toast(
-          t(
-            channelId ? "testChannelOk" : "testSent",
-            channelId ? undefined : { n: data && data.sseConnections },
-          ),
-        );
-        if (channelId === undefined) {
-          loadStatus({ value: true });
-          return;
-        }
-        const prev = statusRef.current[channelId];
-        const prevTs = prev && typeof prev.lastTs === "number" ? prev.lastTs : undefined;
-        void pollChannelStatus(fetchStatus, channelId, prevTs).then(function (result) {
-          if (result.map !== null) {
-            statusRef.current = result.map;
-            setStatusMap(result.map);
+    const cycle = acquireTestCycle();
+    cycle.inFlightPosts += 1;
+    const waitBaseline = cycle.baselineReady
+      ? Promise.resolve(cycle.baseline)
+      : cycle.baselinePromise || Promise.resolve(null);
+    void waitBaseline.then(function () {
+      if (!isCycleValid(cycle)) {
+        cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
+        settleCycleIfIdle(cycle.id);
+        return;
+      }
+      sendTestReq(undefined)
+        .then(function (data) {
+          cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
+          if (!isCycleValid(cycle)) {
+            settleCycleIfIdle(cycle.id);
+            return;
           }
-          loadHistory({ value: true });
+          toast(t("testSent", { n: data && data.sseConnections }));
+          if (cycle.id > latestAcceptedCycleIdRef.current) {
+            latestAcceptedCycleIdRef.current = cycle.id;
+          }
+          enqueuePendingSend(cycle, normalizeTestId(data && data.testId));
+        })
+        .catch(function (error: unknown) {
+          cycle.inFlightPosts = Math.max(0, cycle.inFlightPosts - 1);
+          if (!isCycleValid(cycle)) {
+            settleCycleIfIdle(cycle.id);
+            return;
+          }
+          settleCycleIfIdle(cycle.id);
+          const failure = apiFailureOf(error, t);
+          toast(t("testFail", { msg: failure.message, hint: failure.hint }));
         });
-      })
-      .catch(function (error: unknown) {
-        const failure = apiFailureOf(error, t);
-        toast(t("testFail", { msg: failure.message, hint: failure.hint }));
-      });
+    });
   }
 
   /** 权限行的授权动作：手势内请求权限，完成后刷新状态行。
@@ -1503,26 +2597,60 @@ function SettingsCard() {
   }
 
   function confirmClear() {
+    const state = clearStateRef.current;
     if (!clearArmedValue) {
+      clearArmedTimer();
       setClearArmed(true);
-      setTimeout(function () {
-        setClearArmed(false);
+      const armedEpoch = state.mountEpoch;
+      state.armedTimer = setTimeout(function () {
+        state.armedTimer = null;
+        if (mountedRef.current && state.mountEpoch === armedEpoch) {
+          setClearArmed(false);
+        }
       }, 3000);
       return;
     }
+    clearArmedTimer();
     setClearArmed(false);
+    const clearMountEpoch = state.mountEpoch;
+    const clearOpId = ++state.opSeq;
+    const clearStartCycleId = testCycleIdRef.current;
+    const preClearKeys = new Set((rawHistoryRef.current ?? []).map(historyEntryKey));
+    state.inFlightCycles.set(clearOpId, clearStartCycleId);
+    const isClearInstanceAlive = () => mountedRef.current && state.mountEpoch === clearMountEpoch;
     fetch(ROUTES.history, { method: "DELETE" })
       .then(function (r: Response) {
         // 只挂响应码、不读响应体：DELETE 的失败体未必是 JSON，解析它会把一条失败请求
         // 变成两条（读体再抛）。状态码足以让判定侧不再依赖「文案里含 403」这条兜底。
         if (!r.ok) throw markHttpFailure(new Error("HTTP " + r.status), r.status);
+        if (!isClearInstanceAlive()) return null;
         return r.json();
       })
-      .then(function (data: ClearHistoryResult) {
+      .then(function (data: ClearHistoryResult | null) {
+        state.inFlightCycles.delete(clearOpId);
+        if (!isClearInstanceAlive() || data === null) return;
+        if (clearOpId <= state.latestSucceededOpId) return;
+        state.latestSucceededOpId = clearOpId;
+        resetTestCyclesUpTo(clearStartCycleId);
+        // 仅在 DELETE 确认成功时刻推进序号门槛，拦截所有早于成功响应发起的在途 GET 回流。
+        const clearDoneSeq = ++historyReqSeqRef.current;
+        historyAppliedSeqRef.current = clearDoneSeq;
+        const hasPostClearAcceptedTest = latestAcceptedCycleIdRef.current > clearStartCycleId;
+        const retained = hasPostClearAcceptedTest
+          ? (rawHistoryRef.current ?? []).filter(function (entry) {
+              return !preClearKeys.has(historyEntryKey(entry));
+            })
+          : [];
+        rawHistoryRef.current = retained;
+        setHistoryError(null);
+        setHistory(retained.slice(-10).reverse());
         toast(t("cleared", { n: data.removed || 0 }));
-        loadHistory({ value: true });
+        startClearReconcile(clearDoneSeq, clearMountEpoch);
       })
       .catch(function (error: unknown) {
+        state.inFlightCycles.delete(clearOpId);
+        if (!isClearInstanceAlive()) return;
+        if (clearOpId <= state.latestSucceededOpId) return;
         const failure = apiFailureOf(error, t);
         toast(t("clearFail", { msg: failure.message, hint: failure.hint }));
       });
@@ -1718,6 +2846,7 @@ function SettingsCard() {
               loadHistory,
               severityOf,
               t,
+              historyError,
             );
           },
         })}
