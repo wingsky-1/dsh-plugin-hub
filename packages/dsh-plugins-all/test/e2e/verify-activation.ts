@@ -31,6 +31,11 @@ function expression(text: string, label: string) {
   const [row] = rows;
   assert.equal(row.get("id"), id, label + " Verify id 错误");
   assert.equal(row.get("name"), name, label + " Verify name 错误");
+  const disabled = row.get("disabled");
+  assert(
+    disabled === undefined || disabled === false,
+    label + " Verify 行不得被禁用（disabled=" + JSON.stringify(disabled) + "）",
+  );
   const config = row.get("config");
   assert(isMap(config), label + " Verify 缺少 config 映射");
   assert.equal(config.get("providerName"), provider, label + " providerName 错误");

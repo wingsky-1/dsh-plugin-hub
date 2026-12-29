@@ -50,6 +50,8 @@ const damage = [
   ["同 id", "Verify 行数应为 1，实际为 2"],
   ["id", "Verify id 错误"],
   ["name", "Verify name 错误"],
+  ["禁用行", "Verify 行不得被禁用（disabled=true）"],
+  ["字符串禁用", 'Verify 行不得被禁用（disabled="false"）'],
   ["整个 config", "Verify 缺少 config 映射"],
   ["providerName", "providerName 错误"],
   ["缺少 includeDefaultRoots", "必须是布尔 false，实际为 undefined"],
@@ -88,6 +90,8 @@ function corrupt(text: string, kind: (typeof damage)[number][0]) {
     "同 id": () => duplicate("name"),
     id: () => row.set("id", "other"),
     name: () => row.set("name", "other"),
+    禁用行: () => row.set("disabled", true),
+    字符串禁用: () => row.set("disabled", "false"),
     "整个 config": () => row.delete("config"),
     providerName: () => row.setIn(["config", "providerName"], "other"),
     "缺少 includeDefaultRoots": () => row.deleteIn(roots),
@@ -110,9 +114,58 @@ function corrupt(text: string, kind: (typeof damage)[number][0]) {
   return doc.toString({ lineWidth: 0 });
 }
 
+function isolatedConsumer(run: (altBaseUrl: string, expectedSkills: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "aggregate-verify-alt-"));
+  try {
+    const pkgDir = join(dir, "node_modules", "@wingsky-1", verify);
+    const skillDir = join(pkgDir, "skills", verify);
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "isolated-consumer" }));
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({ name: "@wingsky-1/dsh-verify-isolated", version: "0.2.15" }),
+    );
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: dsh-verify-isolated\n---\n");
+    run(pathToFileURL(join(dir, "package.json")).href, join(pkgDir, "skills"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function withHardcodedSkillPath(text: string, literalPath: string) {
+  const doc = parseDocument(text, { logLevel: "silent" });
+  const rows = doc.getIn([0, "insert"]);
+  if (!isSeq(rows)) throw new Error("缺少 insert");
+  const row = rows.items.find(
+    (item) => isMap(item) && item.get("name") === "@deepseek-ai/dsh-skill-filesystem",
+  );
+  if (!isMap(row)) throw new Error("缺少 Verify 夹具");
+  const dir = row.getIn(["config", "bundledSkillDir"], true);
+  if (!isScalar(dir)) throw new Error("缺少路径夹具");
+  dir.value = JSON.stringify(literalPath);
+  return doc.toString({ lineWidth: 0 });
+}
+
 describe("聚合 Verify 激活契约", () => {
-  it("真实独立包和聚合包从安装身份定位到同一份技能", () => {
-    verifyActivation(read(root, verify), read(root, all), baseUrl);
+  it("真实独立包和聚合包从双 baseUrl 各自定位到对应技能，并拒绝硬编码本机路径", () => {
+    const childText = read(root, verify);
+    const aggregateText = read(root, all);
+    const fromWorktree = verifyActivation(childText, aggregateText, baseUrl);
+    isolatedConsumer((altBaseUrl, expectedSkills) => {
+      const fromIsolated = verifyActivation(childText, aggregateText, altBaseUrl);
+      expect(fromIsolated.skills).toBe(expectedSkills);
+      expect(fromIsolated.skills).not.toBe(fromWorktree.skills);
+
+      fixture((dir) => {
+        const hardcoded = withHardcodedSkillPath(read(dir, verify), fromWorktree.skills);
+        writeFileSync(patch(dir, verify), hardcoded);
+        generate(dir, "write");
+        generate(dir, "check");
+        expect(() => verifyActivation(read(dir, verify), read(dir, all), altBaseUrl)).toThrow(
+          "bundledSkillDir 未指向已安装 Verify 包的 skills 目录",
+        );
+      });
+    });
   });
 
   it.each(damage)("%s：通用检查只识别漂移，契约也拒绝同步损坏", (kind, diagnostic) => {
