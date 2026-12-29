@@ -1643,9 +1643,15 @@ export class McpManager {
     configModel.assertEnvPolicy(merged.env, merged.headers, undefined, merged.url, merged.args);
     const revision = this.reserveUpdate(root, scope, name);
     store.upsert(merged);
-    this.cancelDisabledUpdate(root, scope, name, merged);
-    await store.save();
+    try {
+      await store.save();
+    } catch (error) {
+      // 保存期间可能已有新写入，只撤回本次暂存的配置。
+      if (store.find(name) === merged) store.upsert(existing);
+      throw error;
+    }
     if (!this.ownsUpdate(revision)) return merged;
+    this.cancelDisabledUpdate(root, scope, name, merged);
     // 单池后「拆旧配置连接」只有池账本一个落点（项目/全局单元统一处理；
     // #382 此前只拆项目单元，全局旧连接残留导致编辑不生效）。
     this.invalidateHttpConnection(root, scope, name);

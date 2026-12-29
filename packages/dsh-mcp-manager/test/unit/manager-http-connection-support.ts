@@ -1,5 +1,5 @@
 /** HTTP 连接受理相关用例注册；测试生命周期由调用方提供。 */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { callHandler, fakeRes, pollUntil } from "../helpers.ts";
@@ -623,6 +623,103 @@ function serverRequest(manager: ReturnType<typeof managerFixture>["manager"]) {
 }
 
 function registerWriteTests() {
+  it.each(["user", "dsh"])("拒绝 %s 家目录作为项目根，Windows 忽略大小写且不开库", async (home) => {
+    const { manager, dir } = managerFixture("mcp-home-");
+    const [a] = workspaces(dir);
+    const windows = process.platform === "win32";
+    const key = home === "dsh" ? "DSH_HOME" : windows ? "USERPROFILE" : "HOME";
+    const previous = process.env[key];
+    const path = home === "dsh" ? join(a, ".dsh") : a;
+    const opened: string[] = [];
+    manager.projectStoreFor = async (root) => {
+      opened.push(root);
+      throw new Error("unexpected project store");
+    };
+    try {
+      process.env[key] = windows ? path.toLowerCase() : path;
+      const result = await serverRequest(manager)("POST", "", {
+        ...quietServer("same"),
+        scope: "project",
+        cwd: a,
+        enabled: false,
+      });
+      expect(result).toEqual({ status: 400, payload: { error: "invalid project cwd" } });
+      expect(opened).toEqual([]);
+      expect(manager.projectStores.size).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
+  });
+
+  it.each(["POST", "PATCH"])("%s 去掉 serverCwd 首尾空白并拒绝纯空白", async (method) => {
+    const { manager, dir } = managerFixture("mcp-trim-");
+    const [a, , c, d] = workspaces(dir);
+    const request = serverRequest(manager);
+    const input = { ...quietServer("same"), scope: "project", cwd: a, enabled: false };
+    if (method === "PATCH") await manager.add({ ...input, cwd: d }, "project", a);
+    const query = method === "POST" ? "" : "?name=same&scope=project&cwd=" + encodeURIComponent(a);
+    const send = (serverCwd: string) =>
+      request(method, query, method === "POST" ? { ...input, serverCwd } : { serverCwd });
+    expect(await send("   ")).toEqual({
+      status: 400,
+      payload: { error: "serverCwd must be a non-empty string or null" },
+    });
+    const response = await send(`  ${c}  `);
+    expect(response.status).toBe(method === "POST" ? 201 : 200);
+    expect(response.payload).toMatchObject({ server: { cwd: c }, summary: { projectRoot: a } });
+    const disk = new McpStore(manager.projectStores.get(a)!.path);
+    expect(JSON.parse(readFileSync(disk.path, "utf8")).servers).toMatchObject([
+      { name: "same", cwd: c },
+    ]);
+    await disk.load();
+    expect(disk.find("same")!.cwd).toBe(c);
+  });
+
+  it("PATCH 禁用落盘失败恢复旧配置，保留挂起连接，后续保存不带入失败更新", async () => {
+    const { manager, store } = await pendingServer();
+    await store.save();
+    const previous = store.find("pending")!;
+    await manager.acceptConnection("pending", "global");
+    await pollUntil("SDK mount 已发起", () => poolLoader!.handles.length === 1);
+    const connections = manager.middleware!.units.get("@global")!.connections;
+    const entry = connections.get("pending")!;
+    const save = store.save;
+    store.save = async () => {
+      throw new Error("write failed");
+    };
+    try {
+      const result = await serverRequest(manager)("PATCH", "?name=pending&scope=global", {
+        command: "failed-command",
+        enabled: false,
+      });
+      expect(result).toEqual({ status: 400, payload: { error: "write failed" } });
+      expect(store.find("pending")).toBe(previous);
+      expect(connections.get("pending")).toBe(entry);
+    } finally {
+      store.save = save;
+      poolLoader!.settleReady();
+    }
+    await pollUntil("原连接完成", () => entry.id !== undefined);
+    expect(poolLoader!.handles[0].state.disposed).toBe(false);
+    await store.save();
+    const disk = new McpStore(store.path);
+    await disk.load();
+    expect(disk.find("pending")).toEqual(previous);
+  });
+
+  it("PATCH 落盘失败不覆盖保存期间已替换的同名配置", async () => {
+    const { manager, store } = managerFixture("mcp-replaced-");
+    store.upsert(normalizeServer(quietServer("same")));
+    const newer = normalizeServer(quietServer("same", { command: "newer" }));
+    store.save = async () => {
+      store.upsert(newer);
+      throw new Error("write failed");
+    };
+    await expect(manager.update("same", { command: "failed" })).rejects.toThrow("write failed");
+    expect(store.find("same")).toBe(newer);
+  });
+
   it("新建和删除落盘失败时后续保存不带入失败的改动", async () => {
     const { manager, dir } = managerFixture("mcp-write-error-");
     const [a, b] = workspaces(dir);

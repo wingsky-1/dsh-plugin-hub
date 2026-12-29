@@ -197,11 +197,16 @@ async function requestDirectory(url: URL, bodyCwd: unknown) {
   return requireDirectory(params[0] ?? bodyCwd);
 }
 
+function pathForComparison(path: string): string {
+  const absolute = resolve(path);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
 function assertProjectRoot(root: string): void {
   if (
     !isAbsolute(root) ||
-    resolve(root) === resolve(userHome()) ||
-    resolve(join(root, ".dsh")) === resolve(dshHome())
+    pathForComparison(root) === pathForComparison(userHome()) ||
+    pathForComparison(join(root, ".dsh")) === pathForComparison(dshHome())
   )
     throw new Error("invalid project cwd");
 }
@@ -221,7 +226,7 @@ function serverFields(body: Record<string, unknown>): Record<string, unknown> {
   if (serverCwd === undefined) return fields;
   if (serverCwd !== null && (typeof serverCwd !== "string" || serverCwd.trim() === ""))
     throw new Error("serverCwd must be a non-empty string or null");
-  fields.cwd = serverCwd;
+  fields.cwd = serverCwd === null ? null : serverCwd.trim();
   return fields;
 }
 
