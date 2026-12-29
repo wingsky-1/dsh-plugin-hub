@@ -10,7 +10,10 @@ import type { McpServerListEntry, McpState, UiActions } from "../../src/client/c
 import { buildQuickAdd } from "../../src/client/float/quick-add.ts";
 
 /** 假译函数用到的模板：只列拆分后断言真正读到文案的键。 */
+import { zh } from "../../src/client/locales.ts";
 export const FAKE_ZH: Record<string, string> = {
+  sessionUnavailable: zh.sessionUnavailable,
+  migrationPartial: zh.migrationPartial,
   saveFail: "保存失败：{msg}",
   importFail: "导入失败：{msg}",
   importedOk: "已导入：{names}",
@@ -107,7 +110,14 @@ export async function settle(): Promise<void> {
 
 export function builtState(raw: Partial<McpState> = {}): McpState {
   const state = createState();
-  Object.assign(state, raw);
+  Object.assign(
+    state,
+    {
+      editingScope: raw.editing?.scope,
+      editingGeneration: raw.editingName === undefined ? undefined : state.sessionGeneration,
+    },
+    raw,
+  );
   const page = buildQuickAdd(state, makeActions().actions);
   document.body.appendChild(page);
   return state;

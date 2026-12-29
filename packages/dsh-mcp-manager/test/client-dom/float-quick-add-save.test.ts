@@ -29,6 +29,7 @@ import {
   buildQuickAdd,
   jsonWriteInit,
   performSaveRequest,
+  saveSnapshot,
   resetForm,
   saveForm,
 } from "../../src/client/float/quick-add.ts";
@@ -93,7 +94,9 @@ describe("quick-add：保存三种落点", () => {
 
   it("新建：单发 POST 到 servers 端点", async () => {
     const s = builtState();
-    const ok = await performSaveRequest(s, { name: "a", transport: "stdio" }, { name: "a" });
+    const ok = await performSaveRequest(
+      saveSnapshot(s, { name: "a", transport: "stdio" }, { name: "a" }),
+    );
     expect(ok).toBe(true);
     expect(fetchFake.calls).toEqual([
       { url: "/api/dsh-mcp/servers", method: "POST", body: '{"name":"a"}' },
@@ -104,9 +107,7 @@ describe("quick-add：保存三种落点", () => {
     const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
     s.formScope!.value = "global";
     const ok = await performSaveRequest(
-      s,
-      { name: "a", transport: "stdio" },
-      { name: "a", scope: "global" },
+      saveSnapshot(s, { name: "a", transport: "stdio" }, { name: "a", scope: "global" }),
     );
     expect(ok).toBe(true);
     expect(fetchFake.calls).toEqual([
@@ -122,9 +123,7 @@ describe("quick-add：保存三种落点", () => {
     const s = builtState({ editingName: "a b", editing: entry({ name: "a b", scope: "global" }) });
     s.formScope!.value = "global";
     await performSaveRequest(
-      s,
-      { name: "a b", transport: "stdio" },
-      { name: "a b", scope: "global" },
+      saveSnapshot(s, { name: "a b", transport: "stdio" }, { name: "a b", scope: "global" }),
     );
     expect(fetchFake.calls[0]!.url).toBe("/api/dsh-mcp/servers?name=a%20b&scope=global");
   });
@@ -132,9 +131,7 @@ describe("quick-add：保存三种落点", () => {
   it("迁移（改名）：先 POST 新条目再 DELETE 旧条目，顺序不可颠倒", async () => {
     const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
     const ok = await performSaveRequest(
-      s,
-      { name: "b", transport: "stdio" },
-      { name: "b", scope: "global" },
+      saveSnapshot(s, { name: "b", transport: "stdio" }, { name: "b", scope: "global" }),
     );
     expect(ok).toBe(true);
     expect(fetchFake.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
@@ -149,9 +146,7 @@ describe("quick-add：保存三种落点", () => {
       editing: entry({ name: "a", scope: "global", hasSecrets: true }),
     });
     const ok = await performSaveRequest(
-      s,
-      { name: "b", transport: "stdio" },
-      { name: "b", scope: "global" },
+      saveSnapshot(s, { name: "b", transport: "stdio" }, { name: "b", scope: "global" }),
     );
     expect(ok).toBe(false);
     expect(fetchFake.calls).toHaveLength(0);
@@ -166,9 +161,7 @@ describe("quick-add：保存三种落点", () => {
       editing: entry({ name: "a", scope: "global", hasSecrets: false }),
     });
     const ok = await performSaveRequest(
-      s,
-      { name: "b", transport: "stdio" },
-      { name: "b", scope: "global" },
+      saveSnapshot(s, { name: "b", transport: "stdio" }, { name: "b", scope: "global" }),
     );
     expect(ok).toBe(true);
     expect(fetchFake.calls).toHaveLength(2);
@@ -178,9 +171,17 @@ describe("quick-add：保存三种落点", () => {
     const s = builtState({
       editingName: "a",
       editing: entry({ name: "a", scope: "project" }),
+      currentCwd: "/A",
+      projectRoot: "/A",
+      sessionResolved: true,
+      editingSourceCwd: "/A",
+      editingScope: "project",
+      editingGeneration: 0,
     });
-    await performSaveRequest(s, { name: "a", transport: "stdio" }, { name: "a", scope: "global" });
-    expect(fetchFake.calls[1]!.url).toBe("/api/dsh-mcp/servers?name=a&scope=project");
+    await performSaveRequest(
+      saveSnapshot(s, { name: "a", transport: "stdio" }, { name: "a", scope: "global" }),
+    );
+    expect(fetchFake.calls[1]!.url).toBe("/api/dsh-mcp/servers?name=a&scope=project&cwd=%2FA");
   });
 });
 
@@ -262,8 +263,8 @@ describe("quick-add：saveForm 全链路", () => {
     expect(Object.hasOwn(body, "env")).toBe(false);
   });
 
-  it("有 currentCwd 时 payload 带 cwd（宿主据此切换项目级 MCP）", async () => {
-    const s = builtState({ currentCwd: "/w" });
+  it("项目新建 payload 带 cwd 固定项目", async () => {
+    const s = builtState({ currentCwd: "/w", sessionResolved: true, projectRoot: "/w" });
     s.formName!.value = "a";
     s.formCommand!.value = "npx";
     const { actions } = makeActions();
@@ -273,7 +274,7 @@ describe("quick-add：saveForm 全链路", () => {
   });
 
   it("scope 由表单决定并进 payload", async () => {
-    const s = builtState();
+    const s = builtState({ currentCwd: "/w", sessionResolved: true, projectRoot: "/w" });
     s.formName!.value = "a";
     s.formCommand!.value = "npx";
     s.formScope!.value = "project";
@@ -347,7 +348,7 @@ describe("quick-add：resetForm 与 beginEdit", () => {
   });
 
   it("beginEdit：设编辑态、切 quick tab、回填字段、改 scope、启用取消按钮", () => {
-    const s = builtState();
+    const s = builtState({ currentCwd: "/w", sessionResolved: true, projectRoot: "/w" });
     const { actions, calls } = makeActions();
     beginEdit(s, actions, entry({ name: "ctx7", scope: "project", command: "npx" }));
     expect(s.editingName).toBe("ctx7");
@@ -555,5 +556,128 @@ describe("quick-add：粘贴 JSON 导入", () => {
     button.dispatchEvent(new Event("click"));
     await settle();
     expect(calls).toEqual(["refresh"]);
+  });
+});
+
+describe("编辑迁移快照", () => {
+  function editing() {
+    const s = builtState({ currentCwd: "/A/sub", sessionResolved: true, projectRoot: "/A" });
+    const { actions, calls } = makeActions();
+    beginEdit(s, actions, entry({ name: "same", scope: "project", command: "node", cwd: "/C" }));
+    s.formScope!.value = "global";
+    return { s, actions, calls };
+  }
+
+  it.each(["unknown", "changed", "empty", "missingRoot"])(
+    "源项目 %s 首写前拒绝",
+    async (reason) => {
+      const { s, actions } = editing();
+      if (reason === "unknown") s.sessionResolved = false;
+      if (reason === "changed") {
+        s.sessionGeneration++;
+        s.currentCwd = "/B";
+        s.projectRoot = "/B";
+      }
+      if (reason === "empty") s.currentCwd = " ";
+      if (reason === "missingRoot") s.projectRoot = undefined;
+      await saveForm(s, actions);
+      expect(fetchFake.calls).toEqual([]);
+      expect(alerts).toEqual(["保存失败：当前项目会话已变化或不可用，请刷新后重试"]);
+      expect(s.editingName).toBe("same");
+    },
+  );
+
+  it.each(["create", "edit"])("目标项目未知时 %s 零请求", async (mode) => {
+    const s = builtState();
+    const { actions } = makeActions();
+    if (mode === "edit") beginEdit(s, actions, entry());
+    s.formScope!.value = "project";
+    await saveForm(s, actions);
+    expect(fetchFake.calls).toEqual([]);
+    expect(alerts).toHaveLength(1);
+  });
+
+  it.each(["other", "cancel", "session", "input"])(
+    "POST 等待时 %s 不改变删除对象或清空新草稿",
+    async (action) => {
+      const { s, actions, calls } = editing();
+      const pending = saveForm(s, actions);
+      expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST"]);
+      if (action === "other") beginEdit(s, actions, entry({ name: "other", scope: "project" }));
+      if (action === "cancel") resetForm(s);
+      if (action === "session") {
+        s.sessionGeneration++;
+        s.currentCwd = "/B";
+        s.projectRoot = "/B";
+      }
+      s.formName!.value = "draft";
+      if (action === "input") s.formName!.dispatchEvent(new Event("input", { bubbles: true }));
+      await pending;
+      expect(fetchFake.calls.map((c) => [c.method, c.url])).toEqual([
+        ["POST", "/api/dsh-mcp/servers"],
+        ["DELETE", "/api/dsh-mcp/servers?name=same&scope=project&cwd=%2FA"],
+      ]);
+      expect(JSON.parse(String(fetchFake.calls[0].body)).name).toBe("same");
+      expect(s.formName!.value).toBe("draft");
+      if (action === "other") {
+        expect(s.editingName).toBe("other");
+        expect(s.formCwd!.value).toBe("");
+      }
+      if (action === "session") expect(calls).toEqual(["switchTab:quick"]);
+      expect(alerts).toEqual([]);
+    },
+  );
+
+  it("重复提交和重建表单共享同一把锁", async () => {
+    const { s, actions } = editing();
+    const save = saveForm(s, actions);
+    const button = document.querySelector<HTMLButtonElement>(".dm-form-actions button")!;
+    expect(button.disabled).toBe(true);
+    const page = buildQuickAdd(s, actions);
+    const next = page.querySelector<HTMLButtonElement>(".dm-form-actions button")!;
+    expect(next.disabled).toBe(true);
+    await Promise.all([save, saveForm(s, actions)]);
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(next.disabled).toBe(false);
+  });
+
+  it("POST 失败保留旧服务并解锁；DELETE 失败说明部分成功与清理方式", async () => {
+    const { s, actions } = editing();
+    fetchFake.failOnce();
+    await saveForm(s, actions);
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST"]);
+    const pending = saveForm(s, actions);
+    fetchFake.failOnce();
+    await pending;
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST", "POST", "DELETE"]);
+    expect(alerts).toEqual([
+      "保存失败：boom",
+      "新配置已创建，但旧配置删除失败，请检查目标与原位置并手动清理重复项",
+    ]);
+    expect(s.editingName).toBe("same");
+    expect(document.querySelector<HTMLButtonElement>(".dm-form-actions button")!.disabled).toBe(
+      false,
+    );
+  });
+});
+
+describe("子进程目录与项目定位", () => {
+  it.each(["/C", ""])("stdio 创建、更新与改名分别表达目录 %j", async (cwd) => {
+    const s = builtState({ currentCwd: "/A/sub", sessionResolved: true, projectRoot: "/A" });
+    const { actions } = makeActions();
+    s.formName!.value = "same";
+    s.formCommand!.value = "node";
+    s.formCwd!.value = cwd;
+    await saveForm(s, actions);
+    for (const name of ["same", "new"]) {
+      beginEdit(s, actions, entry({ name: "same", scope: "project", command: "node", cwd: "/D" }));
+      s.formName!.value = name;
+      s.formCwd!.value = cwd;
+      await saveForm(s, actions);
+    }
+    const bodies = fetchFake.calls.slice(0, 3).map((c) => JSON.parse(String(c.body)));
+    expect(bodies.map((b) => b.serverCwd)).toEqual([cwd || null, cwd || null, cwd || null]);
+    expect(bodies.map((b) => b.cwd)).toEqual(["/A", undefined, "/A"]);
+    expect(fetchFake.calls[1].url).toBe("/api/dsh-mcp/servers?name=same&scope=project&cwd=%2FA");
   });
 });

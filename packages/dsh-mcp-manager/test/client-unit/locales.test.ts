@@ -7,7 +7,7 @@
  * 贡献 0%**——它是被 index.ts:40 的顶层 import「加载即满」的，把 4 个字典值改成乱码后
  * dsh-mcp-manager 全部 1520 个测试仍全绿（exit 0）。
  *
- * 所以本文件刻意做**全量字面量镜像**（DICTIONARY 93 条 × zh/en 双向）：期望值全部手写
+ * 所以本文件刻意做**全量字面量镜像**（DICTIONARY 94 条 × zh/en 双向）：期望值全部手写
  * 在测试里，一行都不从 `zh` / `en` import。理由见 testing SKILL §6「不要同源期望」——
  * 期望值从被测实现 import 出来等于让实现自己判自己，常量改成任何值都绿。这里反过来：
  * 改 zh 或 en 的任何一个值、增删任何一个键、动任何一个占位符，本文件必红。
@@ -53,6 +53,11 @@ const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["edit", "编辑", "Edit"],
   ["delete", "删除", "Delete"],
   ["save", "保存", "Save"],
+  [
+    "migrationPartial",
+    "新配置已创建，但旧配置删除失败，请检查目标与原位置并手动清理重复项",
+    "The new configuration was created, but deleting the old one failed. Check both locations and remove duplicates manually.",
+  ],
   ["cancel", "取消", "Cancel"],
   ["refresh", "刷新", "Refresh"],
   ["close", "关闭", "Close"],
@@ -103,7 +108,7 @@ const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
     "环境变量（每行 KEY=VALUE，支持 ${ENV} 引用，值为空则继承父环境）",
     "Env vars (KEY=VALUE per line, ${ENV} refs supported; empty value inherits the parent environment)",
   ],
-  ["cwdLabel", "工作目录（可选）", "Working directory (optional)"],
+  ["cwdLabel", "子进程工作目录（留空清除）", "Subprocess working directory (leave blank to clear)"],
   ["urlLabel", "URL（streamable-http）", "URL (streamable-http)"],
   [
     "headersLabel",

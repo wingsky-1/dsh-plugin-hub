@@ -42,6 +42,10 @@ export interface StdioStateFake {
   formEnabled: { checked: boolean };
   editingName: string | undefined;
   editing: unknown;
+  editingScope: string;
+  editingGeneration: number;
+  sessionGeneration: number;
+  draftGeneration: number;
   API: { servers: string };
   projectRoot: string;
   currentCwd: string;
@@ -61,6 +65,10 @@ export function makeStdioState(editingName: string | undefined, editing: unknown
     formEnabled: { checked: true },
     editingName,
     editing,
+    editingScope: "global",
+    editingGeneration: 0,
+    sessionGeneration: 0,
+    draftGeneration: 0,
     API: { servers: "/api/dsh-mcp/servers" },
     projectRoot: "",
     currentCwd: "",

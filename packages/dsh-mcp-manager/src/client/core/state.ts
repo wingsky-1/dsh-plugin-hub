@@ -46,6 +46,12 @@ export interface McpState {
   /** 正在编辑的服务器原始数据。 */
   editing: McpServerListEntry | undefined;
   editingGeneration: number | undefined;
+  editingScope: string | undefined;
+  editingSourceCwd: string | undefined;
+  /** 独立于会话代数，编辑切换、取消、重建、继续输入都使旧保存失去清表权限。 */
+  draftGeneration: number;
+  saving: boolean;
+  saveButton: HTMLButtonElement | undefined;
 
   // 表单 DOM 引用
   formName: HTMLInputElement | undefined;
@@ -101,6 +107,11 @@ export function createState(): McpState {
     editingName: undefined,
     editing: undefined,
     editingGeneration: undefined,
+    editingScope: undefined,
+    editingSourceCwd: undefined,
+    draftGeneration: 0,
+    saving: false,
+    saveButton: undefined,
     formName: undefined,
     formScope: undefined,
     formTransport: undefined,
