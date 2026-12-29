@@ -49,7 +49,7 @@ function registerSyntheticFallbackCases(): void {
     expect(await delivery.send()).toEqual({ status: "ok", stage: "delivered" });
     const command = fake.spawned[0]!.command;
     const path = command[1]!;
-    expect(dirname(path)).toBe(FAKE_TONE_DIR);
+    expect(dirname(path).replaceAll("\\", "/")).toBe(FAKE_TONE_DIR.replaceAll("\\", "/"));
     expect(fake.stagedHistory.get(path)).toEqual(synthToneWav("ding"));
     // 通知脚本与主题候选都问过一遍（顺序与完整性由表决定），但主题候选一个都不存在
     expect(fake.checked).toEqual([TOAST_SCRIPT, ...toneFileCandidates("linux", "ding")]);
@@ -217,8 +217,9 @@ function registerRealTempFileCases(): void {
     const path = stageOrThrow(temps, Buffer.from("RIFF0000WAVE"));
     const dir = dirname(path);
 
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    // win32 的 NTFS 不存 POSIX mode 位，libuv 对可写目录与文件恒报 0o666；POSIX 仍精确断言 0700/0600。
+    expect(statSync(dir).mode & 0o777).toBe(process.platform === "win32" ? 0o666 : 0o700);
+    expect(statSync(path).mode & 0o777).toBe(process.platform === "win32" ? 0o666 : 0o600);
     expect(readFileSync(path).toString()).toBe("RIFF0000WAVE");
 
     temps.unstage(path);

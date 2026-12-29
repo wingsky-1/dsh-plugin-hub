@@ -196,18 +196,21 @@ describe("HotReloadableAdapter：start 与 pollOnce 确定性驱动", () => {
     const dir = mkdtempSync(join(tmpdir(), "dou-hr-unit-"));
     const f = join(dir, "a.mjs");
     writeFileSync(f, adapterBody("v1"), "utf8");
+    // 先固定整秒 mtime 再取基准戳：NTFS/libuv 的 FILETIME 量化会让亚毫秒浮点秒经 utimes 往返
+    // 产生精度漂移（win32 实测往返后 mtimeMs 偶发不等），整秒在两端均可逐位精确往返。
+    const fixedSec = Math.floor(Date.now() / 1000);
+    utimesSync(f, fixedSec, fixedSec);
     const stamp = statSync(f);
     const events: { ok: boolean; error?: string }[] = [];
     const hr = new HotReloadableAdapter(f, 60000, (i) => events.push(i));
     await hr.start();
     expect(hr.current?.label).toBe("v1");
     // 等长重写："v1"→"v2" 同宽，mtime 还原后 stamp 全等 → 早返不切换。
-    // 前提锁定：重写前后 size 必须相等，否则走到的是变长路径。
-    // 精度注记：utimes 必须用 atimeMs/mtimeMs 秒数还原亚毫秒小数位；Date 形态会截断纳秒
-    // （实测差约 0.2ms），导致 stamp 恒不等而误入变长路径。
+    // 前提锁定：重写前后 size 与 mtimeMs 都必须相等，否则走到的是变长路径。
     writeFileSync(f, adapterBody("v2"), "utf8");
-    utimesSync(f, stamp.atimeMs / 1000, stamp.mtimeMs / 1000);
+    utimesSync(f, fixedSec, fixedSec);
     expect(statSync(f).size).toBe(stamp.size);
+    expect(statSync(f).mtimeMs).toBe(stamp.mtimeMs);
     const polled = await hr.pollOnce();
     expect(polled.ok).toBe(true);
     // 未切换：等长同 mtime 重写无法感知（需内容 hash，见下一条 checkChecksum N/A）。

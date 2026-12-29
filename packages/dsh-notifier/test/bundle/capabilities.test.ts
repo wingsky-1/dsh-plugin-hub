@@ -83,7 +83,7 @@ describe("跨端形态：客户端模块自带实现，不夹带服务端代码"
     expect(files.length).toBeGreaterThan(0);
     for (const known of ["capabilities.ts", "index.tsx", "reason-text.ts"]) {
       expect(
-        files.some((file) => file.endsWith("/" + known)),
+        files.some((file) => file.replaceAll("\\", "/").endsWith("/" + known)),
         known,
       ).toBe(true);
     }

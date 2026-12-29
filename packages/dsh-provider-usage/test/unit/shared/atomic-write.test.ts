@@ -57,7 +57,8 @@ describe("atomicWrite：成功路径", () => {
 
     expect(readFileSync(file, "utf8")).toBe("payload\n");
     expect(readdirSync(root)).toEqual(["day.jsonl"]);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // win32 的 NTFS 不存 POSIX mode 位，libuv 对可写文件恒报 0o666；POSIX 仍精确断言 0600。
+    expect(statSync(file).mode & 0o777).toBe(process.platform === "win32" ? 0o666 : 0o600);
     expect(existsSync(file)).toBe(true);
   });
 
