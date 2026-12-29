@@ -1,4 +1,5 @@
-import { homedir, tmpdir } from "node:os";
+import nodeOs, { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -50,11 +51,25 @@ describe("shared/dsh-home：userHome env 接缝", () => {
       expect(userHome()).toBe("/tmp/posix-home");
 
       vi.stubEnv("USERPROFILE", "   ");
-      const blankProfile = userHome();
-      // 空白 USERPROFILE 不被直接采用，回落 os.homedir()；withPlatform 只改 process.platform，
-      // native homedir() 仍按宿主读取（win32 libuv 原样返回 USERPROFILE，POSIX 读 HOME）。
-      expect(blankProfile).toBe(homedir());
-      expect(blankProfile).not.toBe("/tmp/win-profile");
+      // 空白 USERPROFILE 不被直接采用而是回落 os.homedir()；替换内置默认对象属性并同步 ESM 导出，
+      // 避开 libuv 原生 env 差异与仓库 no-direct-home 规则，精确断言回落路径来自 os.homedir()。
+      const originalHomedir = nodeOs.homedir;
+      let fallbackCalls = 0;
+      nodeOs.homedir = () => {
+        fallbackCalls += 1;
+        return "/tmp/win-fallback-homedir";
+      };
+      syncBuiltinESMExports();
+      let blankProfile: string;
+      try {
+        blankProfile = userHome();
+      } finally {
+        nodeOs.homedir = originalHomedir;
+        syncBuiltinESMExports();
+      }
+      expect(blankProfile!).toBe("/tmp/win-fallback-homedir");
+      expect(fallbackCalls).toBe(1);
+      expect(blankProfile!).not.toBe("/tmp/win-profile");
     });
   });
 });
