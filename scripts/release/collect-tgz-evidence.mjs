@@ -158,10 +158,15 @@ export function main(argv) {
 export function packAll(pkgs, tmp, emit, fail, options = {}) {
   const cwd = options.cwd ?? ROOT;
   const env = options.env ?? process.env;
+  let invocation;
+  try {
+    invocation = resolvePnpmInvocation({ env });
+  } catch (err) {
+    return fail("pnpm pack 失败：无法解析 pnpm 入口（" + (err.message || err) + "）");
+  }
   for (const pkg of pkgs) {
     emit("pack " + pkg);
     try {
-      const invocation = resolvePnpmInvocation({ env });
       execFileSync(
         invocation.command,
         [...invocation.prefixArgs, "--filter", pkg, "pack", "--pack-destination", tmp],

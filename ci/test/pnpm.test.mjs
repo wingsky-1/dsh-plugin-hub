@@ -18,6 +18,65 @@ function fakeFs(files) {
   };
 }
 
+// Byte-for-byte text captured from real generators (shim-matrix.out.txt), pinned offline.
+const NPM_CMD_SHIM_9_0_2 = [
+  "@ECHO off",
+  "GOTO start",
+  ":find_dp0",
+  "SET dp0=%~dp0",
+  "EXIT /b",
+  ":start",
+  "SETLOCAL",
+  "CALL :find_dp0",
+  "",
+  'IF EXIST "%dp0%\\node.exe" (',
+  '  SET "_prog=%dp0%\\node.exe"',
+  ") ELSE (",
+  '  SET "_prog=node"',
+  ")",
+  "",
+  'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"  "%dp0%\\node_modules\\pnpm\\bin\\pnpm.mjs" %*',
+  "",
+].join("\r\n");
+
+const ZKOCHAN_JS_SHIM = [
+  "@SETLOCAL",
+  "@IF NOT DEFINED NODE_PATH (",
+  '  @SET "NODE_PATH=\\fake\\store\\node_modules"',
+  ") ELSE (",
+  '  @SET "NODE_PATH=\\fake\\store\\node_modules;%NODE_PATH%"',
+  ")",
+  '@IF EXIST "%~dp0\\node.exe" (',
+  '  "%~dp0\\node.exe"  "%~dp0\\node_modules\\pnpm\\bin\\pnpm.mjs" %*',
+  ") ELSE (",
+  "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+  '  node  "%~dp0\\node_modules\\pnpm\\bin\\pnpm.mjs" %*',
+  ")",
+  "",
+].join("\r\n");
+
+const ZKOCHAN_COREPACK_SHIM = [
+  "@SETLOCAL",
+  '@IF EXIST "%~dp0\\node.exe" (',
+  '  "%~dp0\\node.exe"  "%~dp0\\node_modules\\corepack\\dist\\pnpm.js" %*',
+  ") ELSE (",
+  "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+  '  node  "%~dp0\\node_modules\\corepack\\dist\\pnpm.js" %*',
+  ")",
+  "",
+].join("\r\n");
+
+const ZKOCHAN_EXE_FORWARD_SHIM = [
+  "@SETLOCAL",
+  "@IF NOT DEFINED NODE_PATH (",
+  '  @SET "NODE_PATH=\\fake\\store\\node_modules"',
+  ") ELSE (",
+  '  @SET "NODE_PATH=\\fake\\store\\node_modules;%NODE_PATH%"',
+  ")",
+  '@"%~dp0\\..\\pkg\\pnpm.exe"   %*',
+  "",
+].join("\r\n");
+
 test("non-win32 platforms keep plain pnpm without reading env or filesystem", () => {
   for (const platform of ["linux", "darwin"]) {
     const got = resolvePnpmInvocation({
@@ -105,7 +164,12 @@ test("win32 rejects relative, missing, and look-alike npm_execpath values", () =
           execPath: "D:\\node.exe",
           ...fs,
         }),
-      /未找到可用的 pnpm CLI/,
+      (err) => {
+        assert.match(err.message, /未找到可用的 pnpm CLI/);
+        assert.match(err.message, /npm_execpath 指向了非受支持的 pnpm 入口类型/);
+        assert.doesNotMatch(err.message, /可用 pnpm run 启动/);
+        return true;
+      },
       `should fail without PATH fallback for ${bad}`,
     );
 
@@ -498,8 +562,341 @@ test("win32 only skips explicitly allowed standalone Node flags and rejects unkn
   }
 });
 
-if (process.platform === "win32") {
-  test("Windows real subprocess preserves exact argv across spaces, Chinese, quotes, empty args, and shell metacharacters", () => {
+test("win32 accepts existing absolute pnpm.exe from npm_execpath without reading shims", () => {
+  for (const name of ["pnpm.exe", "PNPM.EXE", "Pnpm.exe"]) {
+    const exe = `C:\\Users\\me\\AppData\\Local\\pnpm\\pkg\\${name}`;
+    const got = resolvePnpmInvocation({
+      platform: "win32",
+      env: { npm_execpath: exe, PATH: "C:\\Other" },
+      execPath: "D:\\Apps\\NodeJS\\node.exe",
+      ...fakeFs({ [exe]: "" }),
+      readFile: () => {
+        throw new Error("valid pnpm.exe npm_execpath must not read PATH shims");
+      },
+    });
+    assert.deepEqual(got, { command: path.win32.normalize(exe), prefixArgs: [] }, name);
+  }
+
+  const normalized = "C:\\Tools\\pnpm\\pkg\\pnpm.exe";
+  const messy = "C:\\Tools\\pnpm\\pkg\\sub\\..\\pnpm.exe";
+  const normalizedGot = resolvePnpmInvocation({
+    platform: "win32",
+    env: { npm_execpath: messy },
+    execPath: "D:\\node.exe",
+    ...fakeFs({ [normalized]: "" }),
+  });
+  assert.deepEqual(normalizedGot, { command: normalized, prefixArgs: [] });
+});
+
+test("win32 resolves standalone pnpm.cmd forwarding to pnpm.exe when bin has no pnpm.exe (D1 and D2)", () => {
+  const shimDir = "C:\\Users\\me\\AppData\\Local\\pnpm\\bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const exe = "C:\\Users\\me\\AppData\\Local\\pnpm\\pkg\\pnpm.exe";
+  const fs = fakeFs({ [shim]: ZKOCHAN_EXE_FORWARD_SHIM, [exe]: "" });
+  const baseEnv = { Path: shimDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+
+  // D1: direct `node ci/runner.mjs` (no npm_execpath); only pnpm.cmd in bin, pnpm.exe in ../pkg.
+  const d1 = resolvePnpmInvocation({
+    platform: "win32",
+    env: baseEnv,
+    execPath: "C:\\Node\\node.exe",
+    ...fs,
+  });
+  assert.deepEqual(d1, { command: exe, prefixArgs: [] });
+  assert.equal(fs.fileExists(`${shimDir}\\pnpm.exe`), false);
+
+  // D2: `pnpm run` sets npm_execpath to the native pnpm.exe itself.
+  const d2 = resolvePnpmInvocation({
+    platform: "win32",
+    env: { ...baseEnv, npm_execpath: exe },
+    execPath: "C:\\Node\\node.exe",
+    ...fs,
+  });
+  assert.deepEqual(d2, { command: exe, prefixArgs: [] });
+
+  // Variants: %dp0% expansion, bare exe without %*, adjacent directory absolute path, .bat extension.
+  const adjacentExe = "D:\\Standalone\\pkg\\pnpm.exe";
+  const toolsExe = "C:\\Tools\\pnpm\\pkg\\pnpm.exe";
+  const upperExe = "C:\\Tools\\pnpm\\pkg\\PNPM.EXE";
+  const variants = [
+    ['@"%dp0%\\..\\pkg\\pnpm.exe" %*', toolsExe],
+    ['@"%~dp0\\..\\pkg\\pnpm.exe"', toolsExe],
+    [`"${adjacentExe}" %*`, adjacentExe],
+    ['@"%~dp0\\..\\pkg\\PNPM.EXE" %*', upperExe],
+  ];
+  for (const [line, expectedExe] of variants) {
+    const batDir = "C:\\Tools\\pnpm\\bin";
+    const bat = `${batDir}\\pnpm.bat`;
+    const got = resolvePnpmInvocation({
+      platform: "win32",
+      env: { PATH: batDir, PATHEXT: ".BAT" },
+      execPath: "C:\\Node\\node.exe",
+      ...fakeFs({
+        [bat]: `@echo off\r\n${line}\r\n`,
+        [toolsExe]: "",
+        [adjacentExe]: "",
+        [upperExe]: "",
+      }),
+    });
+    assert.deepEqual(got, { command: expectedExe, prefixArgs: [] }, line);
+  }
+
+  // Sub directory with %dp0% variable indirection forwarding to an ancestor's sibling pkg directory.
+  const subShimDir = "C:\\Apps\\pnpm\\scripts\\bin";
+  const subExe = "C:\\Apps\\pnpm\\pkg\\pnpm.exe";
+  const subGot = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: subShimDir, PATHEXT: ".CMD" },
+    execPath: "C:\\Node\\node.exe",
+    ...fakeFs({
+      [`${subShimDir}\\pnpm.cmd`]: `SET dp0=%~dp0\r\n@"%dp0%..\\..\\pkg\\pnpm.exe" %*\r\n`,
+      [subExe]: "",
+    }),
+  });
+  assert.deepEqual(subGot, { command: subExe, prefixArgs: [] });
+});
+
+test("win32 prefers Node JS entry over exe forward inside the same shim and direct pnpm.exe over shim", () => {
+  const shimDir = "C:\\Mixed\\bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const jsEntry = `${shimDir}\\node_modules\\pnpm\\bin\\pnpm.cjs`;
+  const forwardedExe = "C:\\Mixed\\pkg\\pnpm.exe";
+  const text = `@echo off\r\n@"%~dp0\\..\\pkg\\pnpm.exe" %*\r\nnode "${jsEntry}" %*\r\n`;
+  const got = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: shimDir, PATHEXT: ".CMD" },
+    execPath: "D:\\node.exe",
+    ...fakeFs({ [shim]: text, [jsEntry]: "", [forwardedExe]: "" }),
+  });
+  assert.deepEqual(got, { command: "D:\\node.exe", prefixArgs: [jsEntry] });
+
+  // Within PATH, earlier directory shim wins per natural PATH order; PATHEXT .EXE before .CMD picks direct exe.
+  const directDir = "C:\\DirectBin";
+  const directExe = `${directDir}\\pnpm.exe`;
+  const pathextGot = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: `${directDir};${shimDir}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+    execPath: "D:\\node.exe",
+    ...fakeFs({
+      [shim]: text,
+      [forwardedExe]: "",
+      [`${directDir}\\pnpm.cmd`]: ZKOCHAN_EXE_FORWARD_SHIM,
+      [directExe]: "",
+    }),
+  });
+  assert.deepEqual(pathextGot, { command: directExe, prefixArgs: [] });
+});
+
+test("win32 resolves real-generator cmd-shim and @zkochan JS/corepack fixtures to JS entries", () => {
+  const cases = [
+    {
+      label: "cmd-shim@9.0.2 npm global pnpm.mjs",
+      dir: "C:\\RealShims\\npm",
+      entry: "C:\\RealShims\\npm\\node_modules\\pnpm\\bin\\pnpm.mjs",
+      text: NPM_CMD_SHIM_9_0_2,
+    },
+    {
+      label: "@zkochan/cmd-shim JS entry with NODE_PATH block",
+      dir: "C:\\RealShims\\zjs",
+      entry: "C:\\RealShims\\zjs\\node_modules\\pnpm\\bin\\pnpm.mjs",
+      text: ZKOCHAN_JS_SHIM,
+    },
+    {
+      label: "@zkochan/cmd-shim corepack dist/pnpm.js",
+      dir: "C:\\RealShims\\corepack",
+      entry: "C:\\RealShims\\corepack\\node_modules\\corepack\\dist\\pnpm.js",
+      text: ZKOCHAN_COREPACK_SHIM,
+    },
+  ];
+  for (const { label, dir, entry, text } of cases) {
+    const got = resolvePnpmInvocation({
+      platform: "win32",
+      env: { PATH: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      execPath: "C:\\Node\\node.exe",
+      ...fakeFs({ [`${dir}\\pnpm.cmd`]: text, [entry]: "" }),
+    });
+    assert.deepEqual(got, { command: "C:\\Node\\node.exe", prefixArgs: [entry] }, label);
+  }
+});
+
+test("win32 rejects non-pnpm executables (cmd.exe, node.exe, other exe) for npm_execpath and shim targets", () => {
+  const cmdExe = "C:\\Windows\\System32\\cmd.exe";
+  const nodeExe = "C:\\Program Files\\nodejs\\node.exe";
+  const otherExe = "C:\\Tools\\not-pnpm.exe";
+  const pathExe = "C:\\Tools\\pnpm\\pnpm.exe";
+  const fs = fakeFs({
+    [cmdExe]: "",
+    [nodeExe]: "",
+    [otherExe]: "",
+    [pathExe]: "",
+  });
+
+  for (const badExe of [cmdExe, nodeExe, otherExe]) {
+    // Falls back to PATH instead of executing or aborting on unsupported npm_execpath.
+    const fallback = resolvePnpmInvocation({
+      platform: "win32",
+      env: { npm_execpath: badExe, PATH: "C:\\Tools\\pnpm", PATHEXT: ".EXE" },
+      execPath: "D:\\node.exe",
+      ...fs,
+    });
+    assert.deepEqual(fallback, { command: pathExe, prefixArgs: [] }, badExe);
+
+    // Without a PATH fallback, throws with the provided-npm_execpath diagnostic (no pnpm run hint).
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { npm_execpath: badExe, PATH: "C:\\Empty", PATHEXT: ".EXE" },
+          execPath: "D:\\node.exe",
+          ...fs,
+        }),
+      (err) => {
+        assert.match(err.message, /未找到可用的 pnpm CLI/);
+        assert.match(err.message, /npm_execpath 指向了非受支持的 pnpm 入口类型/);
+        assert.doesNotMatch(err.message, /可用 pnpm run 启动/);
+        return true;
+      },
+      badExe,
+    );
+  }
+
+  const shimDir = "C:\\ShimOnly";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  for (const target of [cmdExe, nodeExe, otherExe]) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { PATH: shimDir, PATHEXT: ".CMD" },
+          execPath: "D:\\node.exe",
+          ...fakeFs({
+            [shim]: `@echo off\r\n@"${target}" %*\r\n`,
+            [cmdExe]: "",
+            [nodeExe]: "",
+            [otherExe]: "",
+          }),
+        }),
+      (err) => {
+        assert.match(err.message, /未找到可用的 pnpm CLI/);
+        assert.match(err.message, /npm_execpath 未提供/);
+        assert.match(err.message, /可用 pnpm run 启动以提供 npm_execpath/);
+        return true;
+      },
+      target,
+    );
+  }
+});
+
+test("win32 rejects pnpm.exe shim targets with extra args, relative path, missing file, bad quotes, or caret", () => {
+  const shimDir = "C:\\Standalone\\bin";
+  const shim = `${shimDir}\\pnpm.cmd`;
+  const exe = "C:\\Standalone\\pkg\\pnpm.exe";
+  const exeFiles = { [exe]: "", "C:\\Standalone\\bin\\pnpm.exe": "", "pnpm.exe": "" };
+  const rejectedShims = [
+    ["hardcoded flag before %*", `@"%~dp0\\..\\pkg\\pnpm.exe" --foo %*`],
+    ["hardcoded flag only", `@"%~dp0\\..\\pkg\\pnpm.exe" --global`],
+    ["extra token after %*", `@"%~dp0\\..\\pkg\\pnpm.exe" %* extra`],
+    ["duplicated %*", `@"%~dp0\\..\\pkg\\pnpm.exe" %* %*`],
+    ["relative dot exe", `".\\pnpm.exe" %*`],
+    ["relative parent traversal", `@"..\\pkg\\pnpm.exe" %*`],
+    ["missing pnpm.exe file", `@"C:\\missing\\pnpm.exe" %*`],
+    ["unclosed quote", `@"%~dp0\\..\\pkg\\pnpm.exe %*`],
+    ["unquoted caret in args", `@"%~dp0\\..\\pkg\\pnpm.exe" ^& echo hi`],
+    ["unquoted caret suffix", `@"%~dp0\\..\\pkg\\pnpm.exe" %* ^`],
+    ["line continuation", `@"%~dp0\\..\\pkg\\pnpm.exe" ^\r\n%*`],
+    ["lookalike exe name", `@"%~dp0\\..\\pkg\\pnpm.exe.cmd" %*`],
+  ];
+
+  for (const [label, content] of rejectedShims) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { PATH: shimDir, PATHEXT: ".CMD" },
+          execPath: "D:\\node.exe",
+          ...fakeFs({
+            ...exeFiles,
+            "C:\\Standalone\\pkg\\pnpm.exe.cmd": "",
+            [shim]: `@echo off\r\n${content}\r\n`,
+          }),
+        }),
+      /未找到可用的 pnpm CLI/,
+      label,
+    );
+  }
+
+  // Rejected exe-forward shim falls back to a later PATH directory with a direct pnpm.exe.
+  const fallbackDir = "C:\\FallbackPnpm";
+  const fallbackExe = `${fallbackDir}\\pnpm.exe`;
+  const recovered = resolvePnpmInvocation({
+    platform: "win32",
+    env: { PATH: `${shimDir};${fallbackDir}`, PATHEXT: ".CMD;.EXE" },
+    execPath: "D:\\node.exe",
+    ...fakeFs({
+      [shim]: `@echo off\r\n@"%~dp0\\..\\pkg\\pnpm.exe" --foo %*\r\n`,
+      [exe]: "",
+      [fallbackExe]: "",
+    }),
+  });
+  assert.deepEqual(recovered, { command: fallbackExe, prefixArgs: [] });
+});
+
+test("win32 missing-pnpm diagnostic distinguishes provided vs missing npm_execpath", () => {
+  const unsupported = "C:\\Windows\\System32\\cmd.exe";
+  const fs = fakeFs({ [unsupported]: "" });
+
+  for (const env of [
+    { PATH: "C:\\Empty", PATHEXT: ".CMD" },
+    { PATH: "C:\\Empty", PATHEXT: ".CMD", npm_execpath: "" },
+    { PATH: "C:\\Empty", PATHEXT: ".CMD", npm_execpath: "   " },
+  ]) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env,
+          execPath: "D:\\node.exe",
+          ...fs,
+        }),
+      (err) => {
+        assert.match(err.message, /^未找到可用的 pnpm CLI：npm_execpath 未提供/);
+        assert.match(err.message, /可用 pnpm run 启动以提供 npm_execpath/);
+        assert.doesNotMatch(err.message, /npm_execpath 指向了非受支持的 pnpm 入口类型/);
+        return true;
+      },
+    );
+  }
+
+  for (const npmExecPath of [
+    unsupported,
+    "C:\\missing\\pnpm.exe",
+    "relative\\pnpm.exe",
+    "C:\\bad\\pnpm.cjs",
+  ]) {
+    assert.throws(
+      () =>
+        resolvePnpmInvocation({
+          platform: "win32",
+          env: { PATH: "C:\\Empty", PATHEXT: ".CMD", npm_execpath: npmExecPath },
+          execPath: "D:\\node.exe",
+          ...fs,
+        }),
+      (err) => {
+        assert.match(err.message, /^未找到可用的 pnpm CLI：npm_execpath 已提供/);
+        assert.match(err.message, /npm_execpath 指向了非受支持的 pnpm 入口类型/);
+        assert.doesNotMatch(err.message, /可用 pnpm run 启动/);
+        assert.doesNotMatch(err.message, /npm_execpath 未提供/);
+        return true;
+      },
+      npmExecPath,
+    );
+  }
+});
+
+test(
+  "Windows real subprocess preserves exact argv across spaces, Chinese, quotes, empty args, and shell metacharacters",
+  { skip: process.platform !== "win32" },
+  () => {
     const dir = mkdtempSync(path.join(tmpdir(), "dsh pnpm 实测 "));
     try {
       const cliDir = path.join(dir, "runtime 目录");
@@ -587,5 +984,5 @@ if (process.platform === "win32") {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-}
+  },
+);

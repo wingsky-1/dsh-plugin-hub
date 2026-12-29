@@ -8,16 +8,24 @@
  * This module resolves `{ command, prefixArgs }` so callers can always pass an
  * argument array directly to `spawnSync` / `execFileSync` with `shell: false`:
  * - Non-win32 platforms keep `{ command: "pnpm", prefixArgs: [] }`.
- * - On win32, verified `npm_execpath` pointing to an existing `pnpm.{cjs,mjs,js}`
- *   is executed via `process.execPath`.
+ * - On win32, verified `npm_execpath` pointing to an existing absolute `pnpm.{cjs,mjs,js}`
+ *   (executed via `process.execPath`) or `pnpm.exe` (executed directly) is used first.
  * - Otherwise, PATH x PATHEXT is scanned for a direct executable (`pnpm.exe`/`.com`),
- *   a Node JS entrypoint, or a `.cmd`/`.bat` shim statically parsed (never executed)
- *   for a verified absolute `pnpm.{cjs,mjs,js}` entrypoint.
+ *   a Node JS entrypoint, or a `.cmd`/`.bat` shim statically parsed (never executed,
+ *   never via a shell) for either a verified absolute `pnpm.{cjs,mjs,js}` entrypoint
+ *   launched by `node` (with allowlisted flags) or, when no JS entry matches, a simple
+ *   direct forward to an existing absolute `pnpm.exe` whose trailing tokens are empty
+ *   or only `%*` (official standalone `pnpm setup` / `install.ps1` layout).
+ * - Out of scope (rejected): executables whose basename is not `pnpm.exe` (e.g. `cmd.exe`),
+ *   relative or non-existent paths, `pnpm.exe` with extra hardcoded arguments, batch
+ *   control flow (`if`/`for`/custom env vars), unquoted `^`, line continuations, or
+ *   unclosed quotes.
  */
 import { readFileSync, statSync } from "node:fs";
 import { win32 as pathWin32 } from "node:path";
 
 const PNPM_JS_ENTRY = /^pnpm\.(?:cjs|mjs|js)$/i;
+const PNPM_EXE_ENTRY = /^pnpm\.exe$/i;
 const BATCH_COMMENT_RE = /^\s*(?:@?rem(?:\s|$)|::)/i;
 const NODE_LAUNCHER_BASENAME_RE = /^node(?:\.exe)?$/i;
 const NODE_LAUNCHER_VAR_RE = /^%(?:_prog|node|node_exe)%$/i;
@@ -27,8 +35,28 @@ const FALLBACK_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
 const DIRECT_PNPM_EXTENSIONS = new Set([".exe", ".com"]);
 const NODE_PNPM_EXTENSIONS = new Set([".js", ".mjs", ".cjs"]);
 const SHIM_PNPM_EXTENSIONS = new Set([".cmd", ".bat"]);
-const MISSING_PNPM_MESSAGE =
-  "未找到可用的 pnpm CLI：npm_execpath 未指向存在的 pnpm JS 入口（绝对路径，basename 须为 pnpm.js/pnpm.cjs/pnpm.mjs），且 PATH 上没有可解析出有效 JS 入口的 pnpm.cmd/pnpm.bat 或可直跑的 pnpm.exe/pnpm.com（可用 pnpm run 启动以提供 npm_execpath）";
+
+function hasProvidedNpmExecPath(env) {
+  const value = envValue(env, "npm_execpath");
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function missingPnpmMessage(env) {
+  const pathPart =
+    "PATH 上没有可直跑的 pnpm.exe/pnpm.com 或可静态解析出受支持入口（pnpm.js/pnpm.cjs/pnpm.mjs 或直接转发的 pnpm.exe）的 pnpm.cmd/pnpm.bat";
+  if (hasProvidedNpmExecPath(env)) {
+    return (
+      "未找到可用的 pnpm CLI：npm_execpath 已提供，但 npm_execpath 指向了非受支持的 pnpm 入口类型、" +
+      "非绝对路径或不存在的文件（支持存在的绝对路径 pnpm.js/pnpm.cjs/pnpm.mjs 或 pnpm.exe），且" +
+      pathPart
+    );
+  }
+  return (
+    "未找到可用的 pnpm CLI：npm_execpath 未提供，且" +
+    pathPart +
+    "（可用 pnpm run 启动以提供 npm_execpath）"
+  );
+}
 
 function defaultFileExists(filePath) {
   try {
@@ -47,6 +75,14 @@ function isPnpmJsEntry(file) {
     typeof file === "string" &&
     pathWin32.isAbsolute(file) &&
     PNPM_JS_ENTRY.test(pathWin32.basename(file))
+  );
+}
+
+function isPnpmExeEntry(file) {
+  return (
+    typeof file === "string" &&
+    pathWin32.isAbsolute(file) &&
+    PNPM_EXE_ENTRY.test(pathWin32.basename(file))
   );
 }
 
@@ -152,17 +188,29 @@ function extractNodeScriptArg(tokens) {
   return script;
 }
 
-function candidateFromSegment(segment, shimDir) {
-  const trimmed = segment.trim();
-  if (!trimmed || BATCH_COMMENT_RE.test(trimmed) || trimmed.startsWith(":")) return undefined;
-  const tokens = tokenizeBatchSegment(trimmed);
+function jsEntryFromSegment(segment, shimDir) {
+  const tokens = tokenizeBatchSegment(segment);
   if (!tokens || tokens.length < 2) return undefined;
   const expanded = tokens.map((token) => expandShimVars(token, shimDir));
-  return extractNodeScriptArg(expanded);
+  const raw = extractNodeScriptArg(expanded);
+  if (raw === undefined) return undefined;
+  const candidate = pathWin32.normalize(raw.trim());
+  return isPnpmJsEntry(candidate) ? candidate : undefined;
 }
 
-function collectShimCandidates(text, shimDir) {
-  const candidates = [];
+function exeEntryFromSegment(segment, shimDir, fileExists) {
+  const tokens = tokenizeBatchSegment(segment);
+  if (!tokens || tokens.length === 0) return undefined;
+  const rest = tokens.slice(1);
+  if (rest.length > 1 || (rest.length === 1 && rest[0] !== "%*")) return undefined;
+  const launcher = expandShimVars(tokens[0].replace(/^@+/, ""), shimDir);
+  const candidate = pathWin32.normalize(launcher);
+  if (!isPnpmExeEntry(candidate) || !fileExists(candidate)) return undefined;
+  return candidate;
+}
+
+function collectShimSegments(text) {
+  const segments = [];
   let skipContinuation = false;
   for (const line of text.split(/\r?\n/)) {
     if (!skipContinuation && BATCH_COMMENT_RE.test(line)) continue;
@@ -172,24 +220,32 @@ function collectShimCandidates(text, shimDir) {
       continue;
     }
     for (const segment of splitBatchSegments(line)) {
-      const candidate = candidateFromSegment(segment, shimDir);
-      if (candidate !== undefined) candidates.push(candidate);
+      const trimmed = segment.trim();
+      if (!trimmed || BATCH_COMMENT_RE.test(trimmed) || trimmed.startsWith(":")) continue;
+      segments.push(trimmed);
     }
   }
-  return candidates;
+  return segments;
 }
 
-function pnpmEntryFromShim(shimPath, readFile, fileExists) {
+function invocationFromShim(shimPath, context) {
   let text;
   try {
-    text = readFile(shimPath);
+    text = context.readFile(shimPath);
   } catch {
     return undefined;
   }
   const shimDir = pathWin32.dirname(shimPath);
-  for (const raw of collectShimCandidates(text, shimDir)) {
-    const candidate = pathWin32.normalize(raw.trim());
-    if (isPnpmJsEntry(candidate) && fileExists(candidate)) return candidate;
+  const segments = collectShimSegments(text);
+  for (const segment of segments) {
+    const entry = jsEntryFromSegment(segment, shimDir);
+    if (entry !== undefined && context.fileExists(entry)) {
+      return { command: context.execPath, prefixArgs: [entry] };
+    }
+  }
+  for (const segment of segments) {
+    const exe = exeEntryFromSegment(segment, shimDir, context.fileExists);
+    if (exe !== undefined) return { command: exe, prefixArgs: [] };
   }
   return undefined;
 }
@@ -217,10 +273,12 @@ function pathDirectories(env) {
 
 function invocationFromNpmExecPath(env, execPath, fileExists) {
   const npmExecPath = envValue(env, "npm_execpath");
-  if (!isPnpmJsEntry(npmExecPath)) return undefined;
+  if (typeof npmExecPath !== "string") return undefined;
   const candidate = pathWin32.normalize(npmExecPath);
   if (!fileExists(candidate)) return undefined;
-  return { command: execPath, prefixArgs: [candidate] };
+  if (isPnpmExeEntry(candidate)) return { command: candidate, prefixArgs: [] };
+  if (isPnpmJsEntry(candidate)) return { command: execPath, prefixArgs: [candidate] };
+  return undefined;
 }
 
 function invocationForCandidate(candidate, ext, context) {
@@ -230,8 +288,7 @@ function invocationForCandidate(candidate, ext, context) {
     return { command: context.execPath, prefixArgs: [candidate] };
   }
   if (!SHIM_PNPM_EXTENSIONS.has(ext)) return undefined;
-  const entry = pnpmEntryFromShim(candidate, context.readFile, context.fileExists);
-  return entry === undefined ? undefined : { command: context.execPath, prefixArgs: [entry] };
+  return invocationFromShim(candidate, context);
 }
 
 function invocationFromPath(env, context) {
@@ -277,5 +334,5 @@ export function resolvePnpmInvocation(options = {}) {
   const fromPath = invocationFromPath(env, context);
   if (fromPath !== undefined) return fromPath;
 
-  throw new Error(MISSING_PNPM_MESSAGE);
+  throw new Error(missingPnpmMessage(env));
 }
