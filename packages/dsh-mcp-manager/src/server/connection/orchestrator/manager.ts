@@ -997,7 +997,11 @@ export class McpManager {
       ]),
     );
     const write = this.userStateQueue.then(() =>
-      orchestratorPorts.get().configStore.saveUserState(this.userStatePath, snapshot),
+      orchestratorPorts
+        .get()
+        .configStore.saveUserState(this.userStatePath, snapshot, (message) =>
+          this.logger.warn(message),
+        ),
     );
     this.userStateQueue = write.catch(() => {});
     await write;
@@ -1055,8 +1059,7 @@ export class McpManager {
 
   /**
    * 设置/解除单个工具禁用（宿主 API PATCH /api/dsh-mcp/tool-disable 调用）。
-   * 合并式写盘（先读现有文件再覆盖本 root 段，绝不整表覆盖）——
-   * 防多工作空间互相抹掉禁用记录。
+   * 写盘只提交本次工具变更，保留未加载工作区和同一服务的其他工具。
    * @param root 目标 root（全局服务器用 MIDDLEWARE_GLOBAL_ROOT）。
    * @param server 服务器裸名。
    * @param tool 远端工具裸名。
@@ -1078,7 +1081,11 @@ export class McpManager {
     else tools.delete(server);
     if (tools.size > 0) this.disabledTools.set(root, tools);
     else this.disabledTools.delete(root);
-    await configStore.saveDisabledTools(this.userStatePath, this.disabledTools);
+    await configStore.saveDisabledTools(
+      this.userStatePath,
+      { root, server, tool, disabled },
+      (message) => this.logger.warn(message),
+    );
     this.emitStatus();
   }
 

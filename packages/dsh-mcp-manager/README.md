@@ -284,6 +284,10 @@ await ctx.wsMcpManager.registerServer({
 
 ## 数据与安全
 
+- 服务器与工具的禁用记录共用 `user-state.json`。启动读取遇到文件系统故障会中止初始化。
+  保存时若无法读取或解析原文件，会保留原文件并告警。本次内存变更可能在重启后丢失。
+  Windows 读文件或替换文件遇短锁时最多尝试 9 次。
+
 - 服务器配置：`<DSH_HOME>/@wingsky-1/dsh-mcp-manager/mcp.json`（仅存 `${ENV}` 引用，**不落盘密钥本身**）；
   落盘 0600 权限 + 同目录临时文件原子替换；Windows 上替换遇到 `EPERM` / `EBUSY` 时会有界异步重试，重试期间检测到外部修改则中止以保留外部内容
 - 所有 `/api/dsh-mcp/*` 路由显式 `auth: "anonymous"`（0.3 起 WebServer 默认 `required`，0.4 同）并保留

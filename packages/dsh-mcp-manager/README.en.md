@@ -363,6 +363,10 @@ await ctx.wsMcpManager.registerServer({
 
 ## Data and Security
 
+- Server and tool disable settings share `user-state.json`. A filesystem read error stops initialization.
+  If a save cannot read or parse the existing file, it leaves the file intact and logs a warning.
+  Unsaved changes may be lost on restart. On Windows, reads and replacements try up to nine times on lock errors.
+
 - Server config: `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/mcp.json` (stores only `${ENV}` references, **never the
   secrets themselves**); on-disk 0600 permissions + same-directory temporary-file atomic replacement.
   On Windows, `EPERM` / `EBUSY` replacement errors receive bounded asynchronous retries; an external
