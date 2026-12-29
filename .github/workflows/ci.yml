@@ -101,14 +101,12 @@ jobs:
       - name: Run static checks
         run: node ci/runner.mjs run --job static --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
-  # Windows 观察 job（非阻断）：不加入 gate.needs，且 continue-on-error: true，
-  # 稳定观察后再评估并入 CI Gate 必过矩阵。
+  # Windows 必过门禁：纳入 gate.needs 与 gate 结果断言（分支保护只认 CI Gate，无需改设置）。
   win-package:
-    name: Win Observe Package (${{ matrix.unit }})
+    name: Win Package (${{ matrix.unit }})
     runs-on: windows-latest
     timeout-minutes: 15
     needs: plan
-    continue-on-error: true
     defaults:
       run:
         shell: bash
@@ -134,16 +132,15 @@ jobs:
       - name: Install dependencies
         if: matrix.unit != '__noop__'
         run: pnpm install --frozen-lockfile
-      - name: Run Windows observation package checks
+      - name: Run package checks
         if: matrix.unit != '__noop__'
         run: node ci/runner.mjs run --job package --unit "${{ matrix.unit }}" --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
   win-static:
-    name: Win Observe Static
+    name: Win Static
     runs-on: windows-latest
     timeout-minutes: 15
     needs: plan
-    continue-on-error: true
     defaults:
       run:
         shell: bash
@@ -161,12 +158,12 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run Windows observation static checks
+      - name: Run static checks
         run: node ci/runner.mjs run --job static --event "${{ github.event_name == 'pull_request' && 'pr' || 'push' }}" --base "${{ needs.plan.outputs.base }}"
 
   gate:
     name: CI Gate
-    needs: [plan, package, static]
+    needs: [plan, package, static, win-package, win-static]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -176,9 +173,11 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           STATIC_RESULT: ${{ needs.static.result }}
+          WIN_PACKAGE_RESULT: ${{ needs.win-package.result }}
+          WIN_STATIC_RESULT: ${{ needs.win-static.result }}
         run: |
           set -e
-          if [ "$PLAN_RESULT" != "success" ] || [ "$PACKAGE_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ]; then
-            echo "::error::CI Gate failed: plan=$PLAN_RESULT package=$PACKAGE_RESULT static=$STATIC_RESULT"
+          if [ "$PLAN_RESULT" != "success" ] || [ "$PACKAGE_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ] || [ "$WIN_PACKAGE_RESULT" != "success" ] || [ "$WIN_STATIC_RESULT" != "success" ]; then
+            echo "::error::CI Gate failed: plan=$PLAN_RESULT package=$PACKAGE_RESULT static=$STATIC_RESULT win_package=$WIN_PACKAGE_RESULT win_static=$WIN_STATIC_RESULT"
             exit 1
           fi
