@@ -264,8 +264,18 @@ describe("#1014 B4：pre-execute 守卫单一注册点", () => {
 });
 
 describe("组合根接线：装载生命周期域（#767 S1-4c）", () => {
+  let prevDshHome: string | undefined;
+
+  beforeEach(() => {
+    // apply 的升级链 userState 项不受 storePath 接管，必须隔离 DSH_HOME 防写真实 ~/.dsh。
+    prevDshHome = process.env.DSH_HOME;
+    process.env.DSH_HOME = makeTempDir("dsh-mcp-wire-home-");
+  });
+
   afterEach(() => {
     releaseLifecycle();
+    if (prevDshHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevDshHome;
   });
 
   /**

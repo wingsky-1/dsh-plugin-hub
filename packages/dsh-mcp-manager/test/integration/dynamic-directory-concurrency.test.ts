@@ -11,7 +11,7 @@
  *
  * 全部离线：假 loader 与假宿主动作面、真实 lifecycle/中间层接线、无子进程、无网络。
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -36,6 +36,7 @@ const {
   fakeManagerCtx,
   fakeToolsService,
   installCompositionPorts,
+  markerFreeTempParent,
   releaseCompositionPorts,
   tempCatalogCache,
 } = await import("../helpers.ts");
@@ -73,6 +74,18 @@ beforeEach(() => {
 // releaseLifecycle() 同时复位生命周期端口表，故每个用例都要重新装配；
 // 组合根六张静态端口表同用 beforeEach/afterEach 配对释放。
 beforeEach(() => {
+  // 平台原生真实目录作 root：makeResolveRoot 内部走 normalizedProjectRoot（resolve + realpathSync），
+  // 嵌入 `@<root>/<server>` 的 root 必须与生产归一化结果逐字节一致（Windows 为反斜杠盘符路径，
+  // 且 realpathSync 消解 8.3 短名），不能写死 POSIX `/var/tmp/...`。
+  const rootParent = mkdtempSync(join(markerFreeTempParent(), "dsh-mcp-conc-root-"));
+  const pDir = join(rootParent, "P");
+  const wDir = join(rootParent, "W");
+  mkdirSync(pDir, { recursive: true });
+  mkdirSync(wDir, { recursive: true });
+  P_ROOT = realpathSync(pDir);
+  W_ROOT = realpathSync(wDir);
+  tempDirs.push(rootParent);
+
   fixtureWorkspaceIds = makeFixtureWorkspaceIds();
   currentToolSchemas = [];
   const loader = fakeLoaderPort({
@@ -148,14 +161,16 @@ interface RootSpec {
 }
 
 /**
- * 夹具用的两个真实绝对路径 root（同名 server/tool，marker 不同）。
+ * 夹具用的两个真实绝对路径 root（同名 server/tool，marker 不同，每例在 beforeEach 新建）。
  *
  * 必须是**两段以上**的绝对路径：官方 `parseFullServerName` 对 `@<root>/<server>` 的
  * root 有 `slash <= 1` 的拒绝位（`@/srv` 这类单段 root 会被判非法），故 `/root-P`
  * 那种单段路径在真实路由里根本不成立——首跑就是在这里把 root 读成空串而挂死的。
+ * 在 Windows 上 `parseFullServerName` 以最后一个 `/`（`/` + server 的分隔位）切分，
+ * `C:\...\P` 作为 rawRoot 可完整切回并与 normalizedProjectRoot 结果相等。
  */
-const P_ROOT = "/var/tmp/dsh-mcp-c/P";
-const W_ROOT = "/var/tmp/dsh-mcp-c/W";
+let P_ROOT = "";
+let W_ROOT = "";
 const tempDirs: string[] = [];
 
 /**

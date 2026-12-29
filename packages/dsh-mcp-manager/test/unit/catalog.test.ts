@@ -12,7 +12,7 @@
  * 注入决策域（resolveCatalogInjection 六条决策路径）已迁至同目录
  * unit-shape-catalog-injection.test.ts——独立职责、describe 标题沿用原名，fullName 不变。
  */
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -34,6 +34,7 @@ const {
   // I8 导入面收窄：catalog 纯函数域，直引目录门面，不再经包根组合根。
 } = await import("../../src/server/catalog/interface.ts");
 import type { CatalogMessage, CatalogSourceLike } from "../../src/server/catalog/interface.ts";
+import { unitShapeErrno, unitShapeWithRenamePort } from "./unit-shape-store-support.ts";
 
 describe("常量", () => {
   it("DEFAULT_ANNOUNCE_CATALOG 为 true", () => {
@@ -617,21 +618,28 @@ describe("removeRootEntry 写回失败清理（#903 crash）", () => {
           },
         }),
       );
-      // 目录只读：tmp 写不进去 → 写回失败。
-      chmodSync(dir, 0o555);
+      // 跨平台确定性写回失败注入（NTFS chmod 目录不阻止写，chmod 0o555 在 Windows 无效）：
+      // 仅拦目标 cachePath 的 rename 抛 EACCES——tmp 先真实落盘，再走失败 catch 的 rm(tmp) 清理分支。
+      // 接缝复用 unit-shape-store-support 的 fs.promises.rename + syncBuiltinESMExports 先例。
       const warns: string[] = [];
-      try {
-        await catalogDirectory.removeRootEntry("r", "s1", {
-          cachePath,
-          warn: (message) => warns.push(message),
-        });
-      } finally {
-        // 恢复权限是原用例的动作：只读目录无法删除，回收自有根前必须先恢复 mode。
-        chmodSync(dir, 0o755);
-      }
+      await unitShapeWithRenamePort(
+        process.platform,
+        async (from, to, original) => {
+          if (String(to) === cachePath) throw unitShapeErrno("EACCES");
+          await original(from, to);
+        },
+        async () => {
+          await catalogDirectory.removeRootEntry("r", "s1", {
+            cachePath,
+            warn: (message) => warns.push(message),
+          });
+        },
+      );
       expect(warns.length).toBe(1);
       expect(warns[0]).toMatch(/catalog cache remove failed/);
-      expect(readdirSync(dir).filter((name) => name.includes(".tmp."))).toEqual([]);
+      expect(readdirSync(dir).filter((name) => name.includes(".tmp"))).toEqual([]);
+      // 写回失败后原缓存未被部分覆盖或丢失（tmp 已清理，目录只剩原 cache.json）。
+      expect(readdirSync(dir)).toEqual(["cache.json"]);
     } finally {
       // 自有根回收：mkdtemp 建出来的 dsh-mcp-catrm-* 根不得留在盘上
       //（用例失败时同样回收，失败日志由运行器另行保留）。

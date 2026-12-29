@@ -19,7 +19,7 @@ import {
 import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { unitShapeErrno, unitShapeWithRenamePort } from "./unit-shape-store-support.ts";
@@ -62,7 +62,7 @@ describe("B17：save 失败时 tmp 残留必须清理", () => {
 
   it("B17：save 失败后真名 tmp 残留应清理（#903 M-store：旧断言查从未创建过的名字，空转）", async () => {
     const { victimPath, store } = victimFixture();
-    const dir = victimPath.slice(0, victimPath.lastIndexOf("/"));
+    const dir = dirname(victimPath);
     await store.save().catch(() => {});
     // 真残留名前缀 = <path>.tmp.（pid.时间戳[.随机].tmp）：目录枚举断言，而非查固定名。
     const leftovers = readdirSync(dir).filter((name) => name.startsWith("victim.tmp."));
@@ -147,6 +147,9 @@ function registerWindowsRenameRetryCases() {
     async (code) => {
       const dir = tempDir();
       const path = join(dir, "mcp.json");
+      // unitShapeWithRenamePort 会把 process.platform 临时改成 "win32"，但 writeFile 与 stat 仍走
+      // 真实宿主文件系统，权限位期望须按真实宿主平台取值，不能在被改写的 process.platform 里判。
+      const hostPlatform = process.platform;
       const store = new McpStore(path);
       store.upsert({ name: "saved", transport: "stdio", command: "echo" });
       const expected = JSON.stringify(store.data, null, 2);
@@ -178,7 +181,7 @@ function registerWindowsRenameRetryCases() {
           expect(calls).toBe(2);
           expect(tmpPaths[0]).toBe(tmpPaths[1]);
           expect(await readFile(path, "utf8")).toBe(expected);
-          expect(statSync(path).mode & 0o777).toBe(0o600);
+          expect(statSync(path).mode & 0o777).toBe(hostPlatform === "win32" ? 0o666 : 0o600);
           expect(store.snapshot).toBe(expected);
           expect(store.mtimeMs).toBe(statSync(path).mtimeMs);
           expect(readdirSync(dir).filter((name) => name.startsWith("mcp.json.tmp."))).toEqual([]);
@@ -427,7 +430,7 @@ describe("S2-b：save 取 mode 表 + 显式路径回落", () => {
     await store.save();
     expect(existsSync(path)).toBe(true);
     expect(JSON.parse(await readFile(path, "utf8")).servers[0].name).toBe("s");
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(path).mode & 0o777).toBe(process.platform === "win32" ? 0o666 : 0o600);
   });
 
   it("项目级新形态路径 save 落 null 口径（file-io 层已覆盖 null 写面，此处只锁登记 + 落盘成功）", async () => {

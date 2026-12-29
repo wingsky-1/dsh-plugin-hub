@@ -7,7 +7,7 @@
  *
  * 产物零污染：每个用例自建 mkdtemp 目录并在 afterEach 清理，不写仓库内任何路径。
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { markerFreeTempParent, tempDshHome } from "../../helpers.ts";
@@ -162,5 +162,56 @@ describe("findProjectRoot 标记发现（#1137 D02）", () => {
 
     expect(await normalizedProjectRoot(main)).toBe(await normalizedProjectRoot(main));
     expect(await normalizedProjectRoot(wt)).not.toBe(await normalizedProjectRoot(main));
+  });
+});
+
+describe("markerFreeTempParent 全局 home 排除（模拟 Windows TEMP 位于 home 下）", () => {
+  it("home 下 TEMP 祖先有全局 ~/.dsh 与 ~/.git 不误炸，非全局 .dsh / .mcp.json 仍判红", () => {
+    const sandbox = mkdtempSync(join(markerFreeTempParent(), "dsh-mcp-mftp-"));
+    const keys = ["HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "DSH_HOME"] as const;
+    const prev = new Map<string, string | undefined>(keys.map((key) => [key, process.env[key]]));
+    try {
+      const fakeUserHome = join(sandbox, "user-home");
+      // Windows 真实形态：TEMP 在 %USERPROFILE% 之下，home 有全局 ~/.dsh 与 dotfiles ~/.git。
+      const tempRoot = join(fakeUserHome, "AppData", "Local", "Temp");
+      mkdirSync(join(fakeUserHome, ".dsh"), { recursive: true });
+      mkdirSync(join(fakeUserHome, ".git"), { recursive: true });
+      mkdirSync(tempRoot, { recursive: true });
+      process.env.HOME = fakeUserHome;
+      process.env.USERPROFILE = fakeUserHome;
+      process.env.TMPDIR = tempRoot;
+      process.env.TMP = tempRoot;
+      process.env.TEMP = tempRoot;
+      // 隔离 DSH_HOME 指向另一目录时，默认 ~/.dsh 仍是全局家目录，同样须豁免。
+      const customDshHome = join(sandbox, "custom-dsh-home");
+      mkdirSync(customDshHome);
+      process.env.DSH_HOME = customDshHome;
+
+      expect(markerFreeTempParent()).toBe(realpathSync(tempRoot));
+
+      // home 与 TEMP 之间的非全局 .dsh 不是全局家目录，仍须判红（未放宽非全局标记）。
+      const nonGlobalDsh = join(fakeUserHome, "AppData", ".dsh");
+      mkdirSync(nonGlobalDsh);
+      expect(() => markerFreeTempParent()).toThrow(/\.dsh/);
+      rmSync(nonGlobalDsh, { recursive: true, force: true });
+
+      // 非 home 祖先的 .mcp.json 仍须判红。
+      const mcpMarker = join(fakeUserHome, "AppData", ".mcp.json");
+      writeFileSync(mcpMarker, "{}");
+      expect(() => markerFreeTempParent()).toThrow(/\.mcp\.json/);
+      rmSync(mcpMarker, { force: true });
+
+      // win32 短名/大小写拼写差异：USERPROFILE 大写拼写与 realpath 不同仍判同一 home。
+      if (process.platform === "win32") {
+        process.env.USERPROFILE = fakeUserHome.toUpperCase();
+        expect(markerFreeTempParent()).toBe(realpathSync(tempRoot));
+      }
+    } finally {
+      for (const [key, value] of prev) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(sandbox, { recursive: true, force: true });
+    }
   });
 });
