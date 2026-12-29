@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { directoryMode, fileMode } from "./paths.ts";
 
 /**
@@ -18,6 +19,32 @@ import { directoryMode, fileMode } from "./paths.ts";
  * 前一次 settle 之后才发起下一次；前一次失败不阻断下一次（链本身不能被一次失败毒化）。
  */
 const writeChains = new Map<string, Promise<void>>();
+
+const RETRY_MS = [5, 10, 20, 40, 60, 75, 85, 85];
+
+function errorCode(cause: unknown): unknown {
+  return typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+}
+
+/** 仅重试 Windows 短锁。中途遇到其它故障立即抛出该故障，连续锁定则保留首错。 */
+async function retryWindowsLock<T>(operation: () => Promise<T>): Promise<T> {
+  let first: unknown;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (cause) {
+      const code = errorCode(cause);
+      if (
+        process.platform !== "win32" ||
+        (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")
+      )
+        throw cause;
+      first ??= cause;
+      if (attempt >= RETRY_MS.length) throw first;
+      await delay(RETRY_MS[attempt]);
+    }
+  }
+}
 
 /** 唯一临时名：pid + 时间戳 + 随机后缀——同名临时文件绝不会被两次写共用。 */
 function temporaryNameFor(file: string): string {
@@ -35,6 +62,11 @@ async function writeOnce(file: string, data: string): Promise<void> {
   // 落在任何落盘动作之前：未登记的路径不该先建目录、再抛错。
   const mode = fileMode(file);
   await ensureDir(dirname(file));
+  await replaceFile(file, data, mode);
+}
+
+/** 父目录和权限由调用方确定。只重试替换步骤，避免二次落盘或遗留临时副本。 */
+export async function replaceFile(file: string, data: string, mode: number | null): Promise<void> {
   const temporary = temporaryNameFor(file);
   try {
     await writeFile(
@@ -42,7 +74,7 @@ async function writeOnce(file: string, data: string): Promise<void> {
       data,
       mode === null ? { encoding: "utf8" } : { encoding: "utf8", mode },
     );
-    await rename(temporary, file);
+    await retryWindowsLock(() => rename(temporary, file));
   } catch (cause) {
     // 清理失败不掩盖原错误：调用方要看到的是「为什么没写成」，不是「清理也没成」。
     await rm(temporary, { force: true }).catch(() => undefined);
@@ -63,10 +95,20 @@ export function writeFileAtomic(file: string, data: string): Promise<void> {
   });
 }
 
+/** 读改写专用：仅 ENOENT 表示缺失，不能把不可读的旧文件当作空白。 */
+export async function readTextFileStrict(file: string): Promise<string | null> {
+  try {
+    return await retryWindowsLock(() => readFile(file, "utf8"));
+  } catch (cause) {
+    if (errorCode(cause) === "ENOENT") return null;
+    throw cause;
+  }
+}
+
 /** 容错读全文：不存在 / 不可读 / 是目录一律回落 null，由各域按既有语义回落空值。 */
 export async function readTextFile(file: string): Promise<string | null> {
   try {
-    return await readFile(file, "utf8");
+    return await readTextFileStrict(file);
   } catch {
     return null;
   }

@@ -2,15 +2,15 @@
  * dsh-mcp-manager — 中间层用户状态与目录缓存持久化（单一事实源）。
  */
 
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { ProjectUnit } from "../../connection/interface.ts";
 import {
   catalogFile,
   fileMode,
   readJsonFile,
+  replaceFile,
   userStatePath,
   writeFileAtomic,
 } from "../../shared/interface.ts";
@@ -31,38 +31,15 @@ function enqueueStateTransaction(file: string, task: () => Promise<void>): Promi
   });
 }
 
-/**
- * 状态写盘（H2 等价接入，#767 S2-C）：登记路径经 file-io `writeFileAtomic`
- * （mode 取登记表 + 同路径写串行 + 失败清理临时名并上抛原错误）；未登记路径
- * （单测 tmp / 调用方自定义）回落既有直写形状——`writeFileAtomic` 对未登记路径
- * 抛 I6，直接调等于把「回落写盘」变成「写失败」（store.save 的 S2-B 同式）。
- * 旧路径字面量只许出现在 paths：本文件只认 `userStatePath`/`catalogFile` 单点。
- *
- * 模块函数而非类成员/导出：调用点同文件，导出会进导出面快照（零 diff 要求）。
- */
+/** 登记路径走写队列；自定义路径沿用默认权限，共享同一替换和清理逻辑。 */
 async function writeStateFile(file: string, data: string): Promise<void> {
-  let registered = true;
   try {
     fileMode(file);
   } catch {
-    registered = false;
+    await mkdir(dirname(file), { recursive: true });
+    return replaceFile(file, data, null);
   }
-  if (registered) {
-    await writeFileAtomic(file, data);
-    return;
-  }
-  const dir = dirname(file);
-  if (!existsSync(dir)) await mkdir(dir, { recursive: true });
-  // R1 硬化（#767 S2-C 筆3）：回落临时名加随机后缀 + 失败清理（与 file-io `writeOnce` 同式）；
-  // mode 沿既有回落形状（无 mode），只补唯一性与清理，不改写盘语义。
-  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    await writeFile(tmp, data, "utf8");
-    await rename(tmp, file);
-  } catch (cause) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw cause;
-  }
+  return writeFileAtomic(file, data);
 }
 
 /** userDisabled 持久化文件路径（名字与权限的物理定义在 server/shared/paths.ts，I7 单源）。 */
