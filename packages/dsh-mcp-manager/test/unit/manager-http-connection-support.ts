@@ -30,6 +30,7 @@ async function pendingServer() {
 }
 
 export function registerHttpConnectionTests(): void {
+  registerWriteTests();
   registerCase0();
   registerCase1();
   registerCase2();
@@ -607,4 +608,210 @@ function registerCase14(): void {
       poolLoader!.settleReady();
     });
   });
+}
+
+function workspaces(dir: string) {
+  const paths = ["A", "B", "C", "D"].map((name) => join(dir, name));
+  for (const path of paths) mkdirSync(join(path, ".git"), { recursive: true });
+  return paths;
+}
+
+function serverRequest(manager: ReturnType<typeof managerFixture>["manager"]) {
+  const route = makeRoutes(manager).find((item) => item.path === ROUTES.servers)!;
+  return (method: string, query: string, body?: unknown) =>
+    callHandler(route, unitShapeFakeReq(method, ROUTES.servers + query, body));
+}
+
+function registerWriteTests() {
+  it("新建和删除落盘失败时后续保存不带入失败的改动", async () => {
+    const { manager, dir } = managerFixture("mcp-write-error-");
+    const [a, b] = workspaces(dir);
+    await manager.setSession(b);
+    const src = normalizeServer(quietServer("same", { enabled: false }));
+    await manager.add(src, "project", a);
+    const store = manager.projectStores.get(a)!;
+    const save = store.save.bind(store);
+    store.save = async () => {
+      throw new Error("write failed");
+    };
+    const request = serverRequest(manager);
+    const query = "?name=same&scope=project&cwd=" + encodeURIComponent(a);
+    const failed = await request("POST", "", {
+      ...src,
+      name: "new",
+      scope: "project",
+      cwd: a,
+      serverCwd: null,
+    });
+    expect(failed).toEqual({ status: 400, payload: { error: "write failed" } });
+    expect(await request("DELETE", query)).toEqual({
+      status: 400,
+      payload: { error: "write failed" },
+    });
+    store.save = save;
+    await manager.add({ ...src, name: "other" }, "project", a);
+    const disk = new McpStore(store.path);
+    await disk.load();
+    expect(disk.data.servers.map((s) => s.name)).toEqual(["same", "other"]);
+    expect(manager.projectRoot).toBe(b);
+  });
+
+  it("拒绝冲突的项目定位和不存在的目标目录", async () => {
+    const { manager, dir } = managerFixture("mcp-ambiguous-");
+    const [a, b] = workspaces(dir);
+    const request = serverRequest(manager);
+    const input = { ...quietServer("same"), scope: "project", cwd: a, enabled: false };
+    const query = "?cwd=" + encodeURIComponent(b);
+    expect((await request("POST", query, input)).status).toBe(400);
+    expect((await request("POST", query + "&cwd=" + encodeURIComponent(a), input)).status).toBe(
+      400,
+    );
+    expect((await request("POST", "", { ...input, cwd: join(b, "missing") })).status).toBe(400);
+    expect(manager.projectStores.size).toBe(0);
+  });
+  it.each([undefined, "", "   ", "relative"])("项目写入拒绝 cwd=%j，不得回落 B", async (cwd) => {
+    const { dir, manager } = managerFixture("mcp-target-");
+    const [, b] = workspaces(dir);
+    await manager.setSession(b);
+    const store = manager.projectStore!;
+    store.upsert(normalizeServer(quietServer("same", { enabled: false })));
+    await store.save();
+    const before = store.snapshot;
+    // 旧实现会将相对路径解析到测试进程目录。即使回归也不允许打开沙箱外的 store。
+    const open = manager.projectStoreFor.bind(manager);
+    manager.projectStoreFor = async (root) => {
+      if (root !== b) throw new Error("outside test sandbox");
+      return open(root);
+    };
+    const request = serverRequest(manager);
+    const query =
+      "?name=same&scope=project" + (cwd === undefined ? "" : "&cwd=" + encodeURIComponent(cwd));
+    for (const [method, response] of [
+      [
+        "POST",
+        await request("POST", "", {
+          ...quietServer("added"),
+          scope: "project",
+          cwd,
+          enabled: false,
+        }),
+      ],
+      ["PATCH", await request("PATCH", query, { command: "changed" })],
+      ["DELETE", await request("DELETE", query)],
+    ] as const) {
+      expect(response.status, method).toBe(400);
+      expect(response.payload).toMatchObject({ error: expect.stringMatching(/cwd/) });
+    }
+    expect(store.snapshot).toBe(before);
+    expect(await store.changedOnDisk()).toBe(false);
+  });
+
+  it("POST 保存时切到 B，启动连接、响应、重载仍属于 A", async () => {
+    const { dir, manager } = managerFixture("mcp-pin-");
+    manager.userStatePath = join(dir, "user-state.json");
+    await manager.initMiddleware();
+    const [a, b] = workspaces(dir);
+    const store = (await manager.projectStoreFor(a))!;
+    const save = store.save.bind(store);
+    store.save = async () => {
+      await manager.setSession(b);
+      await save();
+    };
+    const request = serverRequest(manager);
+    const result = await request("POST", "", { ...quietServer("same"), scope: "project", cwd: a });
+    expect(result.status).toBe(201);
+    expect(result.payload).toMatchObject({
+      summary: { projectRoot: a, servers: [{ name: "same", scope: "project" }] },
+    });
+    expect(manager.projectRoot).toBe(b);
+    expect(manager.projectStore!.find("same")).toBeUndefined();
+    const disk = new McpStore(store.path);
+    await disk.load();
+    expect(disk.find("same")!.command).toBe("dsh-noop-cmd");
+    await pollUntil(
+      "连接属于 A",
+      () => manager.middleware!.units.get(a)?.connections.has("same") === true,
+    );
+    expect(manager.middleware!.units.get(b)?.connections.has("same")).not.toBe(true);
+  });
+
+  it("stdio 目录 C 传给连接器，PATCH 省略保留、显式清空删除，旧 cwd 可更新为 D", async () => {
+    const { manager, dir } = managerFixture("mcp-child-");
+    manager.userStatePath = join(dir, "user-state.json");
+    await manager.initMiddleware();
+    const [a, b, c, d] = workspaces(dir);
+    await manager.setSession(b);
+    const request = serverRequest(manager);
+    const query = "?name=same&scope=project&cwd=" + encodeURIComponent(a);
+    const created = await request("POST", "", {
+      ...quietServer("same"),
+      scope: "project",
+      cwd: a,
+      serverCwd: c,
+    });
+    expect(created.status).toBe(201);
+    expect(created.payload).toMatchObject({ server: { cwd: c }, summary: { projectRoot: a } });
+    await pollUntil("连接器收到配置", () => poolLoader!.handles.length === 1);
+    expect(poolLoader!.handles[0].config).toMatchObject({ cwd: c, command: "dsh-noop-cmd" });
+    expect(manager.middleware!.units.get(a)?.connections.has("same")).toBe(true);
+    expect(manager.middleware!.units.get(b)?.connections.has("same")).not.toBe(true);
+    const store = manager.projectStores.get(a)!;
+    const reload = async () => {
+      const disk = new McpStore(store.path);
+      await disk.load();
+      return disk.find("same")!;
+    };
+    expect((await reload()).cwd).toBe(c);
+    expect((await request("PATCH", query, { enabled: false, description: "edit" })).status).toBe(
+      202,
+    );
+    expect(await reload()).toMatchObject({ cwd: c, description: "edit" });
+    expect((await request("PATCH", query, { cwd: d })).status).toBe(200);
+    expect((await reload()).cwd).toBe(d);
+    expect((await request("PATCH", query, { cwd: a, serverCwd: null })).status).toBe(200);
+    expect(await reload()).not.toHaveProperty("cwd");
+    expect((await request("PATCH", query, { serverCwd: c })).status).toBe(200);
+    expect((await reload()).cwd).toBe(c);
+    expect(
+      (
+        await request("PATCH", query, {
+          transport: "streamable-http",
+          url: "http://127.0.0.1:1/search",
+          serverCwd: d,
+        })
+      ).status,
+    ).toBe(200);
+    expect(await reload()).not.toHaveProperty("cwd");
+    expect(manager.projectRoot).toBe(b);
+  });
+
+  it.each(["global", "project"])(
+    "旧 POST %s 单 cwd 与新请求的缺省、清空分别落盘",
+    async (scope) => {
+      const { manager, dir } = managerFixture("mcp-legacy-");
+      const [a, b, c] = workspaces(dir);
+      await manager.setSession(b);
+      const request = serverRequest(manager);
+      const input = { ...quietServer("old"), scope, enabled: false };
+      const cwd = scope === "project" ? a : c;
+      const query = scope === "project" ? "?cwd=" + encodeURIComponent(a) : "";
+      expect((await request("POST", "", { ...input, cwd })).status).toBe(201);
+      expect((await request("POST", query, { ...input, name: "missing" })).status).toBe(201);
+      expect(
+        (await request("POST", "", { ...input, name: "null", cwd, serverCwd: null })).status,
+      ).toBe(201);
+      expect(
+        (await request("POST", "", { ...input, name: "invalid", cwd, serverCwd: 12 })).status,
+      ).toBe(400);
+      const disk = new McpStore(
+        scope === "project" ? manager.projectStores.get(a)!.path : manager.store.path,
+      );
+      await disk.load();
+      expect(disk.data.servers.map((s) => s.name)).toEqual(["old", "missing", "null"]);
+      expect(disk.find("old")!.cwd).toBe(cwd);
+      expect(disk.find("missing")).not.toHaveProperty("cwd");
+      expect(disk.find("null")).not.toHaveProperty("cwd");
+      expect(manager.projectRoot).toBe(b);
+    },
+  );
 }

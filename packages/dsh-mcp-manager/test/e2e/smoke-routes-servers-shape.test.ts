@@ -7,7 +7,7 @@
 // import 实例纪律（与原文件一致，不得改动）：lib/index.js 是自包含 bundle、有自己一份已装配的
 // 六张静态端口单例；本文件同时从 src 域门面取符号，故按同实参、同顺序手装组合根端口
 // （重复装配会抛，故 beforeAll 只装一次、afterAll 逆序释放）。
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
 import { ROUTES } from "../../lib/index.js";
 import { fakeRes, makeRoutesFixture } from "./smoke-routes-shape-support.ts";
@@ -29,11 +29,11 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
   let fakeReq!: RoutesFixture["fakeReq"];
   let fakeFenceBroken!: RoutesFixture["fakeFenceBroken"];
 
-  beforeAll(() => {
+  beforeEach(() => {
     ({ store, cleanup, routes, find, fakeReq, fakeFenceBroken } = makeRoutesFixture());
   });
 
-  afterAll(async () => {
+  afterEach(() => {
     cleanup();
   });
 
@@ -49,7 +49,7 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
     expect(JSON.parse(res.state.body)).toEqual({ servers: [], counts: {} });
   });
 
-  it("POST servers → 201 + 添加", async () => {
+  async function createServer() {
     const res = fakeRes();
     await find(ROUTES.servers).handler(
       fakeReq("POST", ROUTES.servers, { name: "github", transport: "stdio", command: "npx" }),
@@ -57,9 +57,12 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
     );
     expect(res.state.status).toBe(201);
     expect(store.find("github")!.command).toBe("npx");
-  });
+  }
+
+  it("POST servers → 201 + 添加", createServer);
 
   it("POST 重复名称 → 400", async () => {
+    await createServer();
     const res = fakeRes();
     await find(ROUTES.servers).handler(
       fakeReq("POST", ROUTES.servers, { name: "github", transport: "stdio", command: "npx" }),
@@ -69,6 +72,7 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
   });
 
   it("PATCH 更新 → 200", async () => {
+    await createServer();
     const res = fakeRes();
     await find(ROUTES.servers).handler(
       fakeReq("PATCH", `${ROUTES.servers}?name=github`, { args: ["-y", "x"] }),
@@ -79,6 +83,7 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
   });
 
   it("DELETE → 200 + 移除", async () => {
+    await createServer();
     const res = fakeRes();
     await find(ROUTES.servers).handler(fakeReq("DELETE", `${ROUTES.servers}?name=github`), res);
     expect(res.state.status).toBe(200);

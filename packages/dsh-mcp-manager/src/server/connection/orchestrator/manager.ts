@@ -30,7 +30,7 @@ import type {
 import type { McpStore } from "../../store/interface.ts";
 import type { McpStatsCollector } from "../../stats/interface.ts";
 import type { McpMiddleware } from "../runtime/interface.ts";
-import type { ConnectionEntry, ProjectUnit } from "../interface.ts";
+import type { ConnectionEntry, ProjectUnit, WriteTarget } from "../interface.ts";
 import type { DisabledToolsMap } from "../../store/interface.ts";
 import {
   EMPTY_STATUS_COUNTS,
@@ -587,6 +587,15 @@ export class McpManager {
   async acceptConnection(name: string, scope: string, cwd?: string): Promise<string> {
     const started = this.httpSequence;
     const root = await this.rootForRequest(scope, cwd);
+    return this.acceptAtRoot(name, scope, root, started);
+  }
+
+  private async acceptAtRoot(
+    name: string,
+    scope: string,
+    root: string,
+    started: number,
+  ): Promise<string> {
     const key = this.connectionKey(root, scope, name);
     const epoch = this.httpEpochs.get(key) ?? 0;
     if (epoch > started) throw new Error("connection request cancelled");
@@ -1572,7 +1581,15 @@ export class McpManager {
     return run;
   }
 
-  async add(server: Record<string, unknown>, scope: string = SCOPE_GLOBAL): Promise<ServerConfig> {
+  private async writeRoot(scope: string, target?: WriteTarget): Promise<string> {
+    return typeof target === "object" ? target.root : this.rootForRequest(scope, target);
+  }
+
+  async add(
+    server: Record<string, unknown>,
+    scope: string = SCOPE_GLOBAL,
+    cwd?: WriteTarget,
+  ): Promise<ServerConfig> {
     // #770-A3 回写 guard：新建无既有值可保，投影占位符进写路径即抛错（调用方重填真值）。
     const placeholderKey = findProjectionPlaceholderKey(server);
     if (placeholderKey !== undefined) {
@@ -1585,16 +1602,22 @@ export class McpManager {
     orchestratorPorts
       .get()
       .configModel.assertEnvPolicy(config.env, config.headers, undefined, config.url, config.args);
-    const store = scope === SCOPE_PROJECT ? await this.projectStoreOrThrow() : this.store;
+    const root = await this.writeRoot(scope, cwd);
+    const store = await this.storeForRoot(root, scope);
     if (store.find(config.name) !== undefined) {
       throw new Error(`server "${config.name}" already exists in ${scope} scope`);
     }
     store.upsert(config);
-    await store.save();
+    try {
+      await store.save();
+    } catch (error) {
+      if (store.find(config.name) === config) store.remove(config.name);
+      throw error;
+    }
     // #616：中间层项目级此前在此 touchMiddlewareUnit() 拆毁整个当前单元——
     // 新服务器经下方 start → ensureMiddlewareServer 幂等补连即可生效，无需
     // 拆毁单元殃及既有项目级连接。
-    if (config.enabled !== false) this.start(config.name, scope);
+    this.startUpdatedServer(root, scope, config.name, config);
     return config;
   }
 
@@ -1602,10 +1625,10 @@ export class McpManager {
     name: string,
     patch: Record<string, unknown>,
     scope: string = SCOPE_GLOBAL,
-    cwd?: string,
+    cwd?: WriteTarget,
   ): Promise<ServerConfig> {
     const { configModel } = orchestratorPorts.get();
-    const root = await this.rootForRequest(scope, cwd);
+    const root = await this.writeRoot(scope, cwd);
     const store = await this.storeForRoot(root, scope);
     const existing = store.find(name);
     if (existing === undefined) throw new Error(`server "${name}" not found in ${scope} scope`);
@@ -1627,8 +1650,7 @@ export class McpManager {
     // #382 此前只拆项目单元，全局旧连接残留导致编辑不生效）。
     this.invalidateHttpConnection(root, scope, name);
     this.dropMiddlewareConnection(name, root);
-    if (patch.enabled === true)
-      await this.acceptConnection(name, scope, scope === SCOPE_PROJECT ? root : undefined);
+    if (patch.enabled === true) await this.acceptAtRoot(name, scope, root, this.httpSequence);
     else this.startUpdatedServer(root, scope, name, merged);
     return merged;
   }
@@ -1687,14 +1709,21 @@ export class McpManager {
     else this.start(name, scope);
   }
 
-  async remove(name: string, scope: string = SCOPE_GLOBAL, cwd?: string): Promise<void> {
-    const root = await this.rootForRequest(scope, cwd);
+  async remove(name: string, scope: string = SCOPE_GLOBAL, cwd?: WriteTarget): Promise<void> {
+    const root = await this.writeRoot(scope, cwd);
     const store = await this.storeForRoot(root, scope);
     this.invalidateHttpConnection(root, scope, name);
     // 单池后「拆」统一走池账本（含目录条目清理，防 remove 后 ws_mcp_call 仍可调用）。
     this.dropMiddlewareConnection(name, root);
+    const previous = store.find(name);
     store.remove(name);
-    await store.save();
+    try {
+      await store.save();
+    } catch (error) {
+      // 删除落盘失败时不能把内存中的缺失带入下一次保存。
+      if (previous !== undefined && store.find(name) === undefined) store.upsert(previous);
+      throw error;
+    }
   }
 
   /**

@@ -7,6 +7,7 @@
 // import 实例纪律（与原文件一致，不得改动）：lib/index.js 是自包含 bundle、有自己一份已装配的
 // 六张静态端口单例；本文件同时从 src 域门面取符号，故按同实参、同顺序手装组合根端口
 // （重复装配会抛，故 beforeAll 只装一次、afterAll 逆序释放）。
+import { dirname } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
 import { ROUTES } from "../../lib/index.js";
@@ -22,13 +23,16 @@ afterAll(() => {
 });
 
 describe("路由（makeRoutes / events / health / tool-disable / resume）", () => {
+  let cwd: string;
   let cleanup!: RoutesFixture["cleanup"];
   let managerState!: RoutesFixture["managerState"];
   let find!: RoutesFixture["find"];
   let fakeReq!: RoutesFixture["fakeReq"];
 
   beforeAll(() => {
-    ({ cleanup, managerState, find, fakeReq } = makeRoutesFixture());
+    const fixture = makeRoutesFixture();
+    cwd = dirname(fixture.store.path);
+    ({ cleanup, managerState, find, fakeReq } = fixture);
   });
 
   afterAll(async () => {
@@ -63,6 +67,7 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
         transport: "stdio",
         command: "x",
         scope: "project",
+        cwd,
       }),
       res,
     );
@@ -73,11 +78,34 @@ describe("路由（makeRoutes / events / health / tool-disable / resume）", () 
   it("DELETE ?scope=project 透传 scope", async () => {
     const res = fakeRes();
     await find(ROUTES.servers).handler(
-      fakeReq("DELETE", `${ROUTES.servers}?name=proj-mcp&scope=project`),
+      fakeReq(
+        "DELETE",
+        `${ROUTES.servers}?name=proj-mcp&scope=project&cwd=${encodeURIComponent(cwd)}`,
+      ),
       res,
     );
     expect(res.state.status).toBe(200);
     expect(managerState.lastScope).toBe("project");
+  });
+
+  it.each(["POST", "PATCH", "DELETE"])("%s 项目写入缺少 cwd 即使有旧会话也拒绝", async (method) => {
+    await find(ROUTES.session).handler(
+      fakeReq("POST", ROUTES.session, { cwd: "C:/proj" }),
+      fakeRes(),
+    );
+    const res = fakeRes();
+    await find(ROUTES.servers).handler(
+      fakeReq(method, ROUTES.servers + "?name=blocked&scope=project", {
+        name: "blocked",
+        transport: "stdio",
+        command: "x",
+        scope: "project",
+      }),
+      res,
+    );
+    expect(res.state.status).toBe(400);
+    expect(JSON.parse(res.state.body).error).toMatch(/cwd/);
+    expect(managerState.sessionCwd).toBe("C:/proj");
   });
 
   it("session 缺 cwd → 400", async () => {

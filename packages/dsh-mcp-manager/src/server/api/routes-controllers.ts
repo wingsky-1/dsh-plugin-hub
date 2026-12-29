@@ -23,6 +23,9 @@ import {
   guardLoopbackMethod,
 } from "../../../../../shared/host-utils.js";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
+import { stat } from "node:fs/promises";
+import { isAbsolute, resolve, join } from "node:path";
+import { dshHome, userHome } from "../../../../../shared/dsh-home.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RoutesManager } from "../connection/interface.ts";
 import type { ServerConfig } from "../config/interface.ts";
@@ -160,7 +163,7 @@ async function handleServersMutation(
   helpers: RouteHelpers,
 ): Promise<boolean> {
   if (method === "POST") {
-    await createServer(req, res, manager, helpers);
+    await createServer(url, req, res, manager, helpers);
     return true;
   }
   if (method !== "PATCH" && method !== "DELETE") return false;
@@ -170,8 +173,61 @@ async function handleServersMutation(
   return true;
 }
 
+/** 单台项目写入不能借用上一次会话。路由、连接和结果必须共用同一个根。 */
+async function writeRoot(
+  manager: RoutesManager,
+  scope: string,
+  url: URL,
+  bodyCwd?: unknown,
+): Promise<string> {
+  if (scope !== SCOPE_PROJECT) return MIDDLEWARE_GLOBAL_ROOT;
+  const cwd = await requestDirectory(url, bodyCwd);
+  const root = await manager.rootForRequest(scope, cwd);
+  assertProjectRoot(root);
+  return root;
+}
+
+async function requestDirectory(url: URL, bodyCwd: unknown) {
+  const params = url.searchParams.getAll("cwd");
+  if (
+    params.length > 1 ||
+    (params[0] !== undefined && bodyCwd !== undefined && params[0] !== bodyCwd)
+  )
+    throw new Error("ambiguous project cwd");
+  return requireDirectory(params[0] ?? bodyCwd);
+}
+
+function assertProjectRoot(root: string): void {
+  if (
+    !isAbsolute(root) ||
+    resolve(root) === resolve(userHome()) ||
+    resolve(join(root, ".dsh")) === resolve(dshHome())
+  )
+    throw new Error("invalid project cwd");
+}
+
+async function requireDirectory(cwd: unknown): Promise<string> {
+  if (typeof cwd === "string" && isAbsolute(cwd)) {
+    const info = await stat(cwd).catch(() => undefined);
+    if (info?.isDirectory()) return cwd;
+  }
+  throw new Error("project cwd must be an explicit absolute directory");
+}
+
+/** 请求定位仅供路由使用。旧单字段请求的 body.cwd 仍兼作 stdio 目录。
+ * PATCH 的 null 覆盖 existing.cwd，再由 normalizeServer 移除该键。 */
+function serverFields(body: Record<string, unknown>): Record<string, unknown> {
+  const { serverCwd, ...fields } = body;
+  if (serverCwd === undefined) return fields;
+  if (serverCwd !== null && (typeof serverCwd !== "string" || serverCwd.trim() === ""))
+    throw new Error("serverCwd must be a non-empty string or null");
+  fields.cwd = serverCwd;
+  return fields;
+}
+
 /** POST /servers：新增单台（201 + 投影 + 快照）。 */
 async function createServer(
+  url: URL,
   req: Req,
   res: Res,
   manager: RoutesManager,
@@ -186,13 +242,10 @@ async function createServer(
   try {
     const rec = body as Record<string, unknown>;
     const scope = workspace.normalizeScope(rec.scope as string);
-    if (typeof rec.cwd === "string" && rec.cwd !== "") await manager.setSession(rec.cwd);
-    const created = await manager.add(rec, scope);
-    // #770-L3 只读投影：200 响应 server 字段不再明文回显写路径原文（与 A3 同一红线伞）。
-    // 缺省回落原文：外部 RoutesManager 实现未提供 summarize 时自身无秘密可泄（同 redactError 兼容口径）。
-    const server =
-      typeof manager.summarize === "function" ? manager.summarize(created, scope) : created;
-    writeJson(res, 201, { server, summary: manager.summary() });
+    const root = await writeRoot(manager, scope, url, rec.cwd);
+    const created = await manager.add(serverFields(rec), scope, { root });
+    const server = manager.summarizeForRoot(created, scope, root);
+    writeJson(res, 201, { server, summary: manager.summaryForRoot(root) });
   } catch (error) {
     helpers.handleError(res, error);
   }
@@ -210,10 +263,9 @@ async function changeServer(
 ): Promise<void> {
   try {
     const scope = helpers.scopeParam(url);
-    const cwd = queryParam(url, "cwd");
-    const root = await manager.rootForRequest(scope, cwd);
+    const root = await writeRoot(manager, scope, url);
     if (method === "DELETE") {
-      await manager.remove(name, scope, scope === SCOPE_PROJECT ? root : cwd);
+      await manager.remove(name, scope, { root });
       writeJson(res, 200, { ok: true, summary: manager.summaryForRoot(root) });
       return;
     }
@@ -224,9 +276,9 @@ async function changeServer(
     }
     const updated = await manager.update(
       name,
-      body as Record<string, unknown>,
+      serverFields(body as Record<string, unknown>),
       scope,
-      scope === SCOPE_PROJECT ? root : cwd,
+      { root },
     );
     // #770-L3 只读投影：同 POST 分支（与 A3 同一红线伞；缺省回落原文口径同上）。
     const server = manager.summarizeForRoot(updated, scope, root);

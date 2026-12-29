@@ -29,6 +29,9 @@ export interface SupervisorLite {
   scope?: string;
 }
 
+/** 内部调用可传原始 cwd。单台写路由预先解析后只传固定根，避免再次向上找项目。 */
+export type WriteTarget = string | { readonly root: string };
+
 /** routes 使用的 McpManager 最小面（避免 index↔routes 循环 import）。 */
 export interface RoutesManager {
   setSession(cwd: string | undefined): Promise<void>;
@@ -46,14 +49,14 @@ export interface RoutesManager {
    * 可选：旧夹具/外部实现缺省时路由回落写路径原文；真 manager 恒提供。） */
   summarize?(server: ServerConfig, scope: string): Record<string, unknown>;
   summarizeForRoot(server: ServerConfig, scope: string, root: string): Record<string, unknown>;
-  add(server: Record<string, unknown>, scope?: string): Promise<ServerConfig>;
+  add(server: Record<string, unknown>, scope?: string, cwd?: WriteTarget): Promise<ServerConfig>;
   update(
     name: string,
     patch: Record<string, unknown>,
     scope?: string,
-    cwd?: string,
+    cwd?: WriteTarget,
   ): Promise<ServerConfig>;
-  remove(name: string, scope?: string, cwd?: string): Promise<void>;
+  remove(name: string, scope?: string, cwd?: WriteTarget): Promise<void>;
   connect(name: string, scope?: string): Promise<void>;
   disconnect(name: string, scope?: string): Promise<void>;
   reconnect(name: string, scope?: string): Promise<void>;
