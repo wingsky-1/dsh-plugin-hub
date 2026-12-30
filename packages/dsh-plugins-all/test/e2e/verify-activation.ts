@@ -62,6 +62,7 @@ export function verifyActivation(child: string, aggregate: string, baseUrl: stri
     ["node:path", { dirname, join }],
     ["node:module", { createRequire: (url: string) => ({ resolve: createRequire(url).resolve }) }],
   ]);
+  // node:vm 手工垫片 process.getBuiltinModule 与 baseUrl，近似宿主 !!js 求值语义，不是宿主运行时本身。
   const actual: unknown = runInNewContext(
     bundled,
     {

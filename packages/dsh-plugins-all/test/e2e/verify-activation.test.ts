@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -126,7 +134,7 @@ function isolatedConsumer(run: (altBaseUrl: string, expectedSkills: string) => v
       JSON.stringify({ name: "@wingsky-1/dsh-verify-isolated", version: "0.2.15" }),
     );
     writeFileSync(join(skillDir, "SKILL.md"), "---\nname: dsh-verify-isolated\n---\n");
-    run(pathToFileURL(join(dir, "package.json")).href, join(pkgDir, "skills"));
+    run(pathToFileURL(join(dir, "package.json")).href, realpathSync(join(pkgDir, "skills")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -168,7 +176,7 @@ describe("聚合 Verify 激活契约", () => {
     });
   });
 
-  it.each(damage)("%s：通用检查只识别漂移，契约也拒绝同步损坏", (kind, diagnostic) => {
+  it.each(damage)("%s：单端聚合漂移被拦截，子包源头损坏亦被契约拒绝", (kind, diagnostic) => {
     fixture((dir) => {
       const check = () => verifyActivation(read(dir, verify), read(dir, all), baseUrl);
       writeFileSync(patch(dir, all), corrupt(read(dir, all), kind));
