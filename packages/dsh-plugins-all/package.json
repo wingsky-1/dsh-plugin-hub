@@ -24,6 +24,7 @@
   },
   "scripts": {
     "build": "node build.ts",
+    "test": "node ../../scripts/test/run-vitest.mjs --min 1",
     "prepublishOnly": "node build.ts"
   },
   "license": "MIT",
