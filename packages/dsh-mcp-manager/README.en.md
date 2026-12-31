@@ -266,9 +266,9 @@ admission gate.
 
 ### Per-tool disable (floating window)
 
-- Expanding the "Tools (N)" details of a server card shows a **checkbox list**; toggling
-  each tool persists via `PATCH /api/dsh-mcp/tool-disable` (stored under
-  `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/user-state.json` → `disabledTools`, merged write, survives restarts);
+- Expand "Tools (N)" on a server card to see a **checkbox list**. Toggling a tool sends
+  `PATCH /api/dsh-mcp/tool-disable`. The change takes effect once saved under `disabledTools`
+  in `user-state.json` and survives restarts. If saving fails, the checkbox reverts.
 - Semantics: **both project-level and global servers' tools can be disabled** (after the
   single-pool change both go through the middleware; global records are keyed by `@global`
   and shared across workspaces); everything is enabled by default;
@@ -362,6 +362,20 @@ await ctx.wsMcpManager.registerServer({
 ```
 
 ## Data and Security
+
+- Server and tool disable settings share `user-state.json`. A missing file means an empty initial state.
+  A read error, malformed JSON, invalid structure or unsupported version stops initialization.
+  The file may omit `version` or set it to `1`. The plugin remains unavailable and does not recover
+  automatically because `fiber.restart()` does not rerun `apply`. First fix disk or permission issues.
+  If the file is damaged, back up `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/user-state.json` before
+  repairing or moving it aside. Then **reload the plugin or restart `dsh web`**. Check both server
+  and tool settings and disable items again as needed.
+- If reading, validating or writing the disable settings fails during a save, the plugin keeps the original
+  file and in-memory settings, logs a sanitized warning and returns an error. Connect requests return 202
+  only after saving succeeds. The connection itself proceeds in the background.
+  On Windows, the shared `file-io` module makes up to nine attempts, including the first, when a short-lived
+  lock blocks a read or replacement of files such as `user-state.json`. `McpStore` uses separate retry
+  and conflict checks for `mcp.json` as described below.
 
 - Server config: `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/mcp.json` (stores only `${ENV}` references, **never the
   secrets themselves**); on-disk 0600 permissions + same-directory temporary-file atomic replacement.
@@ -458,9 +472,9 @@ await ctx.wsMcpManager.registerServer({
   disable table), the pre-execute guard (`mcp__`-prefixed direct calls),
   and plugins' own declared discipline bare-name tools all go through the single
   `isToolDenied` decision; disabling only affects `mcp__`-prefixed tools, and the denial
-  reason carries that semantic note; records live under `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/user-state.json`
-  → `disabledTools` (the `@global` key is shared across workspaces; merged writes never
-  overwrite the whole table)
+  reason carries that semantic note. Each toggle merges only the selected tool into `disabledTools`
+  in `user-state.json` and updates the guard after a successful save. The `@global` key is shared
+  across workspaces.
 - **Call stats and debug mode (Metadata-Only)**: Disabled by default; when configured with `dsh-mcp-manager.debug.callStats: true` in `~/.dsh/settings.yaml`, tool call metrics (call count, success/error, average/max duration) and progressive disclosure funnel stats (`ws_mcp_search` query frequencies, `ws_mcp_list` / `ws_mcp_detail` query distributions) are debounced and atomically written to `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/stats.json`, with single-line console debug logs; strictly does not persist user arguments or returned content, avoiding code or privacy leaks
 - The capability catalog injection includes source annotations and a "does not represent current
   connection status" note

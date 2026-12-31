@@ -364,16 +364,16 @@ function registerCase8(): void {
         },
       };
       try {
-        await manager.acceptConnection("pending", "global");
+        const accepted = manager.acceptConnection("pending", "global");
         await pollUntil("连接状态写入已挂起", () => firstStarted);
         const disconnect = manager.disconnectForRequest("pending", "global");
-        await pollUntil(
-          "断开已标记",
-          () => manager.middleware!.disabledByRoot.get("@global")?.has("pending") === true,
-        );
-        if (secondStarted) await secondDone;
+        // 让断开请求通过 root 解析。首笔仍在闸门内，第二笔不能抢写或提前发布禁用。
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(secondStarted).toBe(false);
+        expect(manager.middleware!.disabledByRoot.has("@global")).toBe(false);
         releaseFirst();
-        await disconnect;
+        await Promise.all([accepted, disconnect]);
+        expect(manager.middleware!.disabledByRoot.get("@global")?.has("pending")).toBe(true);
         await firstDone;
         await pollUntil("磁盘反映断开", () => secondStarted);
         await secondDone;

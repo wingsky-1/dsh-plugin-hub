@@ -212,9 +212,9 @@ call 放行 `@global` root（全局配置跨工作空间共享，语义成立）
 
 ### 工具级禁用（浮窗）
 
-- 服务器卡片的「工具（N）」折叠区展开后为 **checkbox 列表**，逐个启停，点击即
-  经 `PATCH /api/dsh-mcp/tool-disable` 持久化（落盘 `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/user-state.json`
-  的 `disabledTools`，合并写盘、重启保留）；
+- 服务器卡片的「工具（N）」折叠区展开后为 **checkbox 列表**。点击后通过
+  `PATCH /api/dsh-mcp/tool-disable` 保存单个工具的变更。写入 `user-state.json` 的
+  `disabledTools` 后生效，重启后保留。保存失败时复选框恢复原值。
 - 语义：**项目级与全局级服务器的工具都可禁用**（单池后两类都经中间层；全局记录以
   `@global` 为 key 跨工作空间共享）；默认全部启用；
 - 工具级禁用**独立于服务器级 enabled 开关**（服务器级复活不清工具级状态）；
@@ -283,6 +283,16 @@ await ctx.wsMcpManager.registerServer({
 ```
 
 ## 数据与安全
+
+- 服务器与工具的禁用记录共用 `user-state.json`。文件不存在时按空状态启动。
+  启动时遇到 I/O 读错、损坏的 JSON、结构异常或不支持的版本（仅接受 `version: 1` 或省略版本），
+  插件会中止装配，停止提供服务。插件不会自动恢复，`fiber.restart()` 不会重新执行 `apply`。
+  先排除磁盘或权限故障。若文件损坏，先备份 `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/user-state.json`，
+  再修正或移走原文件。然后**重载插件或重启 `dsh web`**，核对并按需重设服务器和工具的禁用状态。
+- 保存禁用状态时，读取、校验或写入失败会保留原文件和原有内存禁用状态，记录脱敏告警并向请求方报错。
+  连接请求在保存成功后才返回 202，实际连接仍在后台进行。
+  Windows 上，共享 `file-io` 读取或替换 `user-state.json` 等文件遇到短锁时最多尝试 9 次（含首次）。
+  `mcp.json` 由 `McpStore` 单独处理，重试与冲突检查规则见下文。
 
 - 服务器配置：`<DSH_HOME>/@wingsky-1/dsh-mcp-manager/mcp.json`（仅存 `${ENV}` 引用，**不落盘密钥本身**）；
   落盘 0600 权限 + 同目录临时文件原子替换；Windows 上替换遇到 `EPERM` / `EBUSY` 时会有界异步重试，重试期间检测到外部修改则中止以保留外部内容
@@ -358,8 +368,8 @@ await ctx.wsMcpManager.registerServer({
 - **工具级禁用（三入口一致）**：`ws_mcp_call`（callTool 查禁用表）、
   pre-execute guard（`mcp__` 前缀直呼工具）、插件侧声明的纪律裸名工具
   统一走 `isToolDenied` 裁决；禁用只作用于 `mcp__` 前缀工具，拒绝原因附语义声明；
-  禁用记录 `<DSH_HOME>/@wingsky-1/dsh-mcp-manager/user-state.json` 的 `disabledTools`（`@global` key
-  跨工作空间共享，合并写盘不整表覆盖）
+  工具开关只合并更新 `user-state.json` 中 `disabledTools` 的目标工具，保存成功后更新守卫。
+  `@global` 键跨工作空间共享。
 - **凭据脱敏**：目录摘要与错误路径经 redactor 把 env/headers/URL 用户信息
   （username/password/searchParams）等凭据形状替换为 `[REDACTED]`；URL 主机与
   路径无凭据部分保留可读（可诊断性，B8 口径）；percent-encoding 的 raw 形态与

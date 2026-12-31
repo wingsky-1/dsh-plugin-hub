@@ -2,15 +2,16 @@
  * dsh-mcp-manager — 中间层用户状态与目录缓存持久化（单一事实源）。
  */
 
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { ProjectUnit } from "../../connection/interface.ts";
 import {
   catalogFile,
   fileMode,
   readJsonFile,
+  readTextFileStrict,
+  replaceFile,
   userStatePath,
   writeFileAtomic,
 } from "../../shared/interface.ts";
@@ -31,38 +32,15 @@ function enqueueStateTransaction(file: string, task: () => Promise<void>): Promi
   });
 }
 
-/**
- * 状态写盘（H2 等价接入，#767 S2-C）：登记路径经 file-io `writeFileAtomic`
- * （mode 取登记表 + 同路径写串行 + 失败清理临时名并上抛原错误）；未登记路径
- * （单测 tmp / 调用方自定义）回落既有直写形状——`writeFileAtomic` 对未登记路径
- * 抛 I6，直接调等于把「回落写盘」变成「写失败」（store.save 的 S2-B 同式）。
- * 旧路径字面量只许出现在 paths：本文件只认 `userStatePath`/`catalogFile` 单点。
- *
- * 模块函数而非类成员/导出：调用点同文件，导出会进导出面快照（零 diff 要求）。
- */
+/** 登记路径走写队列；自定义路径沿用默认权限，共享同一替换和清理逻辑。 */
 async function writeStateFile(file: string, data: string): Promise<void> {
-  let registered = true;
   try {
     fileMode(file);
   } catch {
-    registered = false;
+    await mkdir(dirname(file), { recursive: true });
+    return replaceFile(file, data, null);
   }
-  if (registered) {
-    await writeFileAtomic(file, data);
-    return;
-  }
-  const dir = dirname(file);
-  if (!existsSync(dir)) await mkdir(dir, { recursive: true });
-  // R1 硬化（#767 S2-C 筆3）：回落临时名加随机后缀 + 失败清理（与 file-io `writeOnce` 同式）；
-  // mode 沿既有回落形状（无 mode），只补唯一性与清理，不改写盘语义。
-  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    await writeFile(tmp, data, "utf8");
-    await rename(tmp, file);
-  } catch (cause) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw cause;
-  }
+  return writeFileAtomic(file, data);
 }
 
 /** userDisabled 持久化文件路径（名字与权限的物理定义在 server/shared/paths.ts，I7 单源）。 */
@@ -70,74 +48,99 @@ export function userStateFile() {
   return userStatePath();
 }
 
-/** 加载 userDisabled（损坏/缺失 → 空）。 */
+type Names = Record<string, string[]>;
+interface UserState {
+  version?: 1;
+  disabled?: Names;
+  disabledTools?: Record<string, Names>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNames(value: unknown): value is Names {
+  return (
+    isRecord(value) &&
+    Object.values(value).every(
+      (names) => Array.isArray(names) && names.every((name) => typeof name === "string"),
+    )
+  );
+}
+
+function parseState(text: string): UserState {
+  const data: unknown = JSON.parse(text);
+  if (
+    !isRecord(data) ||
+    (data.version !== undefined && data.version !== 1) ||
+    (data.disabled !== undefined && !isNames(data.disabled)) ||
+    (data.disabledTools !== undefined &&
+      (!isRecord(data.disabledTools) || !Object.values(data.disabledTools).every(isNames)))
+  ) {
+    throw new SyntaxError("invalid user state");
+  }
+  return data;
+}
+
+/** 启动与合并写共用完整校验。仅 ENOENT 可当作空状态。 */
+async function loadState(file: string): Promise<UserState> {
+  const text = await readTextFileStrict(file);
+  return text === null ? {} : parseState(text);
+}
+
 export async function loadUserState(file: string): Promise<Map<string, Set<string>>> {
-  const out = new Map<string, Set<string>>();
-  try {
-    const parsed = await readJsonFile<{ disabled?: Record<string, string[]> } | null>(file);
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      typeof parsed.disabled === "object" &&
-      parsed.disabled !== null
-    ) {
-      for (const [root, names] of Object.entries(parsed.disabled)) {
-        if (Array.isArray(names))
-          out.set(root, new Set(names.filter((name) => typeof name === "string")));
-      }
+  const { disabled } = await loadState(file);
+  return new Map(Object.entries(disabled ?? {}).map(([root, names]) => [root, new Set(names)]));
+}
+
+type Warn = (message: string) => void;
+
+/** 两类状态共用一个事务和磁盘快照。失败告警不携带路径、文件片段或错误原文。 */
+function updateState(
+  file: string,
+  apply: (state: UserState) => void,
+  warn: Warn = (message) => process.emitWarning(message),
+): Promise<void> {
+  return enqueueStateTransaction(file, async () => {
+    try {
+      const state = await loadState(file);
+      apply(state);
+      await writeStateFile(file, JSON.stringify({ ...state, version: 1 }, null, 2));
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException | null)?.code;
+      const reason =
+        cause instanceof SyntaxError
+          ? "invalid JSON or state"
+          : typeof code === "string" && /^E[A-Z0-9]{1,20}$/.test(code)
+            ? code
+            : "I/O error";
+      // 路由会回显 message，原始路径和文件片段只留在 cause 中。
+      const message = `dsh-mcp-manager: user state save failed (${reason})`;
+      warn(message);
+      throw new Error(message, { cause });
     }
-  } catch {
-    // 损坏忽略
-  }
-  return out;
+  });
 }
 
-/** 同文件另一键的原样保留（read-modify-write）：user-state.json 同时承载
- * `disabled`（服务器级）与 `disabledTools`（工具级）两键，两次写必须互不抹掉
- * 对方（#903 S1：PATCH /tool-disable 后任意 connect 即复活）。跨键保留取文件
- * 原值、不做归一化——本函数只拥有本键的写语义（损坏/缺失的对方键由对方读端
- * 容错，不在此静默改写）。 */
-async function otherKeyOf(file: string, key: "disabled" | "disabledTools"): Promise<unknown> {
-  try {
-    const parsed = await readJsonFile<Record<string, unknown> | null>(file);
-    if (parsed && typeof parsed === "object") return (parsed as Record<string, unknown>)[key];
-  } catch {
-    // 损坏/缺失 → 无对方键可保留
-  }
-  return undefined;
-}
-
-/** 持久化 userDisabled（合并式：先读现有文件，内存 units 覆盖，保留已淘汰
- * root 的记录——防 LRU 淘汰/卸载后禁用记录被静默抹掉，P1 修复）。
- * 同文件 `disabledTools` 键原样保留（#903 S1 双键互抹修复）。 */
-export async function saveUserState(file: string, units: Map<string, ProjectUnit>): Promise<void> {
-  const snapshot = new Map([...units].map(([root, unit]) => [root, new Set(unit.userDisabled)]));
-  await enqueueStateTransaction(file, () => saveUserStateSnapshot(file, snapshot));
-}
-
-async function saveUserStateSnapshot(file: string, units: Map<string, Set<string>>): Promise<void> {
-  const merged = await loadUserState(file);
-  for (const [root, disabled] of units) {
-    if (disabled.size > 0) merged.set(root, disabled);
-    else merged.delete(root);
-  }
-  const disabled: Record<string, string[]> = {};
-  for (const [root, names] of merged) {
-    if (names.size > 0) disabled[root] = [...names].sort();
-  }
-  const kept = await otherKeyOf(file, "disabledTools");
-  try {
-    await writeStateFile(
-      file,
-      JSON.stringify(
-        { version: 1, disabled, ...(kept !== undefined ? { disabledTools: kept } : {}) },
-        null,
-        2,
-      ),
-    );
-  } catch {
-    // 落盘失败不阻塞主流程
-  }
+/** 只替换已载入的 root；显式空集合表示解除该 root 的禁用。 */
+export function saveUserState(
+  file: string,
+  units: Map<string, ProjectUnit>,
+  warn?: Warn,
+): Promise<void> {
+  const snapshot = new Map([...units].map(([root, unit]) => [root, [...unit.userDisabled].sort()]));
+  return updateState(
+    file,
+    (state) => {
+      const merged = new Map(Object.entries(state.disabled ?? {}));
+      for (const [root, names] of snapshot) {
+        if (names.length) merged.set(root, names);
+        else merged.delete(root);
+      }
+      state.disabled = Object.fromEntries(merged);
+    },
+    warn,
+  );
 }
 
 /** 目录缓存文件路径（每工作空间一份；root 哈希防路径注入；落点单源在 server/shared/paths.ts）。 */
@@ -231,54 +234,70 @@ export function parseDisabledTools(raw: unknown): DisabledToolsMap {
   return out;
 }
 
-/** 加载工具级禁用（disabledTools 三段：root → server → tool[]；损坏/缺失 → 空）。 */
+/** 加载工具级禁用，读取错误交给装配层处理。 */
 export async function loadDisabledTools(file: string): Promise<DisabledToolsMap> {
-  try {
-    const parsed = await readJsonFile<{ disabledTools?: unknown } | null>(file);
-    return parseDisabledTools(parsed?.disabledTools);
-  } catch {
-    // 损坏忽略
-    return new Map();
-  }
+  return parseDisabledTools((await loadState(file)).disabledTools);
 }
 
-/**
- * 持久化工具级禁用。内存映射是进程内完整视图（启动时 loadDisabledTools 全量
- * 加载 + setToolDisabled 增量变更），直接整图写盘即满足「多工作空间互不抹掉」
- * （同一进程内所有空间共用同一映射）；跨进程并发写属读-改-写竞态，与
- * 服务器级 userDisabled（saveUserState）现状一致。
- * 同文件 `disabled` 键原样保留（#903 S1 双键互抹修复，对称侧）。
- */
-export async function saveDisabledTools(
-  file: string,
-  disabledTools: DisabledToolsMap,
-): Promise<void> {
-  const payload: Record<string, Record<string, string[]>> = {};
-  for (const [root, servers] of disabledTools) {
-    const serverRec: Record<string, string[]> = {};
-    for (const [server, tools] of servers) {
-      if (tools.size > 0) serverRec[server] = [...tools].sort();
-    }
-    if (Object.keys(serverRec).length > 0) payload[root] = serverRec;
-  }
-  await enqueueStateTransaction(file, () => saveDisabledToolsSnapshot(file, payload));
+interface ToolChange {
+  root: string;
+  server: string;
+  tool: string;
+  disabled: boolean;
 }
 
-async function saveDisabledToolsSnapshot(
+/** 只改指定工具。内存视图可能早于磁盘，不能用它覆盖同名服务上的其它变更。 */
+function changeTool(
+  merged: Map<string, Names>,
+  { root, server, tool, disabled }: ToolChange,
+): void {
+  if (tool === "") return;
+  const servers = new Map(Object.entries(merged.get(root) ?? {}));
+  const tools = new Set(servers.get(server)?.filter((name) => name !== ""));
+  if (disabled) tools.add(tool);
+  else tools.delete(tool);
+  if (tools.size) servers.set(server, [...tools].sort());
+  else servers.delete(server);
+  if (servers.size) merged.set(root, Object.fromEntries(servers));
+  else merged.delete(root);
+}
+
+/** 直接调用按传入 root 替换（空表为显式清除），管理器只提交单个工具的变更。 */
+export function saveDisabledTools(
   file: string,
-  payload: Record<string, Record<string, string[]>>,
+  changes: DisabledToolsMap | ToolChange,
+  warn?: Warn,
 ): Promise<void> {
-  const kept = await otherKeyOf(file, "disabled");
-  try {
-    await writeStateFile(
-      file,
-      JSON.stringify(
-        { version: 1, disabledTools: payload, ...(kept !== undefined ? { disabled: kept } : {}) },
-        null,
-        2,
-      ),
-    );
-  } catch {
-    // 落盘失败不阻塞主流程
-  }
+  const snapshot =
+    changes instanceof Map
+      ? new Map(
+          [...changes].map(([root, servers]) => [
+            root,
+            Object.fromEntries(
+              [...servers]
+                .map(
+                  ([server, tools]) =>
+                    [server, [...tools].filter((tool) => tool !== "").sort()] as const,
+                )
+                .filter(([, tools]) => tools.length > 0),
+            ),
+          ]),
+        )
+      : { ...changes };
+  return updateState(
+    file,
+    (state) => {
+      const merged = new Map(Object.entries(state.disabledTools ?? {}));
+      if (snapshot instanceof Map) {
+        for (const [root, servers] of snapshot) {
+          if (Object.keys(servers).length) merged.set(root, servers);
+          else merged.delete(root);
+        }
+      } else {
+        changeTool(merged, snapshot);
+      }
+      state.disabledTools = Object.fromEntries(merged);
+    },
+    warn,
+  );
 }

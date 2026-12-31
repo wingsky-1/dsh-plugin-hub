@@ -5,7 +5,14 @@
  * 的答案，各域会各自深入实现文件，收口点也就无从谈起。这里用**真实源名**转出（别名转出会
  * 解析到空，见 appendix G·G8）。
  */
-export { ensureDir, readJsonFile, readTextFile, writeFileAtomic } from "./file-io.ts";
+export {
+  ensureDir,
+  readJsonFile,
+  readTextFile,
+  readTextFileStrict,
+  replaceFile,
+  writeFileAtomic,
+} from "./file-io.ts";
 // 组合根机制（收窄宿主上下文 / 成对装配 / 逆序释放）：入口在 B2 调它接真实域，本刀由集成探针驱动。
 export {
   assemble,
