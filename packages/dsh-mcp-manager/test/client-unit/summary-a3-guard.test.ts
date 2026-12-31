@@ -45,12 +45,12 @@ describe("#770-L2 迁移丢秘密大声失败", () => {
       json: async () => ({}),
     }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const state = makeStdioState("old-name", {
+    const state = makeStdioState({
       name: "old-name",
       scope: "global",
       hasSecrets: true,
     });
-    // readForm 读出 new-name，与 editingName old-name 分叉即 migrated。
+    // readForm 读出 new-name，与 editingSource.name old-name 分叉即 migrated。
     state.formName.value = "new-name";
     const actions = { refresh: vi.fn(async () => {}), switchTab: vi.fn() };
     await saveForm(state as never, actions as never);
@@ -65,7 +65,7 @@ describe("#770-L2 迁移丢秘密大声失败", () => {
     expect(shown).not.toContain("后再保存");
     expect(fetchMock).not.toHaveBeenCalled();
     // 中止即保留编辑态（不 resetForm）。
-    expect(state.editingName).toBe("old-name");
+    expect(state.editingSource?.name).toBe("old-name");
   });
 
   it("无条件拦截：表单已填真值仍中止（payload 完整值放行本次不做，fail-closed）", async () => {
@@ -77,7 +77,7 @@ describe("#770-L2 迁移丢秘密大声失败", () => {
       json: async () => ({}),
     }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const state = makeStdioState("old-name", {
+    const state = makeStdioState({
       name: "old-name",
       scope: "global",
       hasSecrets: true,
@@ -90,7 +90,7 @@ describe("#770-L2 迁移丢秘密大声失败", () => {
     expect(alert).toHaveBeenCalledTimes(1);
     expect(String(alert.mock.calls[0]?.[0] ?? "")).toContain("新建同名条目");
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(state.editingName).toBe("old-name");
+    expect(state.editingSource?.name).toBe("old-name");
   });
 
   it("migrated 但无秘密时正常走 POST+DELETE（不误拦）", async () => {
@@ -105,7 +105,7 @@ describe("#770-L2 迁移丢秘密大声失败", () => {
       json: async () => ({}),
     }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const state = makeStdioState("old-name", {
+    const state = makeStdioState({
       name: "old-name",
       scope: "global",
       hasSecrets: false,

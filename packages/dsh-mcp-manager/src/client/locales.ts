@@ -28,7 +28,7 @@ export const zh = {
   edit: "编辑",
   delete: "删除",
   save: "保存",
-  migrationPartial: "新配置已创建，但旧配置删除失败，请检查目标与原位置并手动清理重复项",
+  migrationPartial: "新配置已创建，但旧配置删除失败（{msg}）。请检查目标与原位置并手动清理重复项。",
   cancel: "取消",
   refresh: "刷新",
   close: "关闭",
@@ -137,7 +137,7 @@ export const en: Record<McpLocaleKey, string> = {
   delete: "Delete",
   save: "Save",
   migrationPartial:
-    "The new configuration was created, but deleting the old one failed. Check both locations and remove duplicates manually.",
+    "The new configuration was created, but deleting the old one failed ({msg}). Check both locations and remove duplicates manually.",
   cancel: "Cancel",
   refresh: "Refresh",
   close: "Close",

@@ -3,6 +3,7 @@
  *
  * 保留原 vi.fn 手工赋值风格；restore 钩子仍注册在原 suite 内，保持 hook 层级与资源顺序。
  */
+import type { McpState } from "../../src/client/core/state.ts";
 import { bindLocale } from "../../../../shared/client/i18n.js";
 
 export function installGuardCleanup(): {
@@ -40,10 +41,7 @@ export interface StdioStateFake {
   formUrl: { value: string };
   formHeaders: { value: string };
   formEnabled: { checked: boolean };
-  editingName: string | undefined;
-  editing: unknown;
-  editingScope: string;
-  editingGeneration: number;
+  editingSource: McpState["editingSource"];
   sessionGeneration: number;
   draftGeneration: number;
   API: { servers: string };
@@ -51,9 +49,13 @@ export interface StdioStateFake {
   currentCwd: string;
 }
 
-export function makeStdioState(editingName: string | undefined, editing: unknown): StdioStateFake {
+export function makeStdioState(editing: {
+  name: string;
+  scope: string;
+  hasSecrets: boolean;
+}): StdioStateFake {
   return {
-    formName: { value: editingName === "old-name" ? "new-name" : "new-name" },
+    formName: { value: "new-name" },
     formScope: { value: "global" },
     formTransport: { value: "stdio", dispatchEvent: () => {} },
     formCommand: { value: "echo" },
@@ -63,10 +65,7 @@ export function makeStdioState(editingName: string | undefined, editing: unknown
     formUrl: { value: "" },
     formHeaders: { value: "" },
     formEnabled: { checked: true },
-    editingName,
-    editing,
-    editingScope: "global",
-    editingGeneration: 0,
+    editingSource: Object.freeze({ ...editing, sessionGeneration: 0 }),
     sessionGeneration: 0,
     draftGeneration: 0,
     API: { servers: "/api/dsh-mcp/servers" },

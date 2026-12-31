@@ -108,16 +108,19 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 
-export function builtState(raw: Partial<McpState> = {}): McpState {
-  const state = createState();
-  Object.assign(
-    state,
-    {
-      editingScope: raw.editing?.scope,
-      editingGeneration: raw.editingName === undefined ? undefined : state.sessionGeneration,
-    },
-    raw,
-  );
+export function builtState(
+  raw: Partial<McpState> & { editing?: McpServerListEntry } = {},
+): McpState {
+  const { editing, ...fields } = raw;
+  const state = Object.assign(createState(), fields);
+  if (editing)
+    state.editingSource = Object.freeze({
+      name: editing.name,
+      scope: editing.scope,
+      sessionGeneration: state.sessionGeneration,
+      cwd: editing.scope === "project" ? state.projectRoot : undefined,
+      hasSecrets: editing.hasSecrets === true,
+    });
   const page = buildQuickAdd(state, makeActions().actions);
   document.body.appendChild(page);
   return state;

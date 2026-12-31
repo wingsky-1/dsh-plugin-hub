@@ -229,7 +229,7 @@ export function disableAction(
           `${state.API.servers}?name=${name}${scopeQuery}${cwdQuery}`,
           jsonPatchInit(false),
         );
-        if (state.sessionGeneration === generation && state.editingName === server.name)
+        if (state.sessionGeneration === generation && state.editingSource?.name === server.name)
           actions.resetForm();
       }),
   };
@@ -260,7 +260,7 @@ export function deleteAction(
       await api<unknown>(`${state.API.servers}?name=${name}${scopeQuery}${cwdQuery}`, {
         method: "DELETE",
       });
-      if (state.editingName === server.name) actions.resetForm();
+      if (state.editingSource?.name === server.name) actions.resetForm();
       await actions.refresh();
     },
   };

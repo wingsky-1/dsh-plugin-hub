@@ -55,8 +55,8 @@ const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["save", "保存", "Save"],
   [
     "migrationPartial",
-    "新配置已创建，但旧配置删除失败，请检查目标与原位置并手动清理重复项",
-    "The new configuration was created, but deleting the old one failed. Check both locations and remove duplicates manually.",
+    "新配置已创建，但旧配置删除失败（{msg}）。请检查目标与原位置并手动清理重复项。",
+    "The new configuration was created, but deleting the old one failed ({msg}). Check both locations and remove duplicates manually.",
   ],
   ["cancel", "取消", "Cancel"],
   ["refresh", "刷新", "Refresh"],

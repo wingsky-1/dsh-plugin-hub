@@ -367,7 +367,9 @@ describe("quick-add：表单读取与写路径 guard", () => {
   });
 
   it("isMigratedEdit：改名或改 scope 才算迁移，未在编辑态不算", () => {
-    const editing = state({ editingName: "a", editing: { scope: "global" } });
+    const editing = state({
+      editingSource: { name: "a", scope: "global", sessionGeneration: 0, hasSecrets: false },
+    });
     expect(isMigratedEdit(editing, { name: "a", transport: "stdio" }, { scope: "global" })).toBe(
       false,
     );
@@ -385,7 +387,9 @@ describe("quick-add：表单读取与写路径 guard", () => {
   it("urlPlaceholderBlocks：新建与迁移一律中止，同名同 scope 的编辑才省略字段", () => {
     const server = { name: "a", transport: "stdio" } as const;
     expect(urlPlaceholderBlocks(state({}), server, { scope: "global" })).toBe(true);
-    const editing = state({ editingName: "a", editing: { scope: "global" } });
+    const editing = state({
+      editingSource: { name: "a", scope: "global", sessionGeneration: 0, hasSecrets: false },
+    });
     expect(urlPlaceholderBlocks(editing, server, { scope: "global" })).toBe(false);
     expect(urlPlaceholderBlocks(editing, server, { scope: "project" })).toBe(true);
   });
