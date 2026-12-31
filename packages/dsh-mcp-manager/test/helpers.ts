@@ -7,7 +7,7 @@
  * 禁止在测试里自行写固定 sleep。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Context } from "@deepseek-ai/cordis";
 import type {
@@ -92,6 +92,17 @@ export function tempCatalogCache(ownRoot: (dir: string) => void) {
     }
     return file;
   };
+}
+
+/** Windows 普通用户可能无创建符号链接的权限，改用同样可解析的目录联接。 */
+export function linkDirectory(target: string, link: string) {
+  try {
+    symlinkSync(target, link, "dir");
+  } catch (error) {
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+      throw error;
+    symlinkSync(target, link, "junction");
+  }
 }
 
 /**

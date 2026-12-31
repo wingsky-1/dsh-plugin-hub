@@ -23,7 +23,7 @@ import {
   guardLoopbackMethod,
 } from "../../../../../shared/host-utils.js";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve, join } from "node:path";
 import { dshHome, userHome } from "../../../../../shared/dsh-home.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -183,18 +183,23 @@ async function writeRoot(
   if (scope !== SCOPE_PROJECT) return MIDDLEWARE_GLOBAL_ROOT;
   const cwd = await requestDirectory(url, bodyCwd);
   const root = await manager.rootForRequest(scope, cwd);
-  assertProjectRoot(root);
-  return root;
+  if (!isAbsolute(root)) throw new Error("invalid project cwd");
+  const realRoot = await realpath(root);
+  await assertProjectRoot(realRoot, cwd);
+  return realRoot;
 }
 
 async function requestDirectory(url: URL, bodyCwd: unknown) {
   const params = url.searchParams.getAll("cwd");
+  if (params.length > 1) throw new Error("ambiguous project cwd");
+  const cwd = await requireDirectory(params[0] ?? bodyCwd);
   if (
-    params.length > 1 ||
-    (params[0] !== undefined && bodyCwd !== undefined && params[0] !== bodyCwd)
+    params.length &&
+    bodyCwd !== undefined &&
+    pathForComparison(cwd) !== pathForComparison(await requireDirectory(bodyCwd))
   )
     throw new Error("ambiguous project cwd");
-  return requireDirectory(params[0] ?? bodyCwd);
+  return cwd;
 }
 
 function pathForComparison(path: string): string {
@@ -202,11 +207,26 @@ function pathForComparison(path: string): string {
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 
-function assertProjectRoot(root: string): void {
+// 新项目可能还没有 .dsh；已有目录（包括目录联接）按物理路径比较。
+async function comparableDirectory(path: string): Promise<string> {
+  const canonical = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return resolve(path);
+  });
+  return pathForComparison(canonical);
+}
+
+async function assertProjectRoot(root: string, cwd: string): Promise<void> {
+  const [home, globalDir, projectDir] = await Promise.all([
+    comparableDirectory(userHome()),
+    comparableDirectory(dshHome()),
+    comparableDirectory(join(root, ".dsh")),
+  ]);
+  // 根发现会跳过 home 的标记并继续查父目录，不能因此接受直接指向 home 的请求。
   if (
-    !isAbsolute(root) ||
-    pathForComparison(root) === pathForComparison(userHome()) ||
-    pathForComparison(join(root, ".dsh")) === pathForComparison(dshHome())
+    pathForComparison(cwd) === home ||
+    pathForComparison(root) === home ||
+    projectDir === globalDir
   )
     throw new Error("invalid project cwd");
 }
@@ -214,16 +234,18 @@ function assertProjectRoot(root: string): void {
 async function requireDirectory(cwd: unknown): Promise<string> {
   if (typeof cwd === "string" && isAbsolute(cwd)) {
     const info = await stat(cwd).catch(() => undefined);
-    if (info?.isDirectory()) return cwd;
+    if (info?.isDirectory()) return realpath(cwd);
   }
   throw new Error("project cwd must be an explicit absolute directory");
 }
 
 /** 请求定位仅供路由使用。旧单字段请求的 body.cwd 仍兼作 stdio 目录。
  * PATCH 的 null 覆盖 existing.cwd，再由 normalizeServer 移除该键。 */
-function serverFields(body: Record<string, unknown>): Record<string, unknown> {
+function serverFields(body: Record<string, unknown>, projectPost = false): Record<string, unknown> {
   const { serverCwd, ...fields } = body;
   if (serverCwd === undefined) return fields;
+  // 只有项目 POST 的 cwd 表示项目定位，可与独立的子进程目录并存。
+  if (!projectPost && Object.hasOwn(fields, "cwd")) throw new Error("ambiguous serverCwd and cwd");
   if (serverCwd !== null && (typeof serverCwd !== "string" || serverCwd.trim() === ""))
     throw new Error("serverCwd must be a non-empty string or null");
   fields.cwd = serverCwd === null ? null : serverCwd.trim();
@@ -248,7 +270,7 @@ async function createServer(
     const rec = body as Record<string, unknown>;
     const scope = workspace.normalizeScope(rec.scope as string);
     const root = await writeRoot(manager, scope, url, rec.cwd);
-    const created = await manager.add(serverFields(rec), scope, { root });
+    const created = await manager.add(serverFields(rec, scope === SCOPE_PROJECT), scope, { root });
     const server = manager.summarizeForRoot(created, scope, root);
     writeJson(res, 201, { server, summary: manager.summaryForRoot(root) });
   } catch (error) {

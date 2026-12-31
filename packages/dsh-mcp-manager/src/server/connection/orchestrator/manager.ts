@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { SseHub } from "../../../../../../shared/sse-hub.js";
 import type { Context, LoggerService } from "@deepseek-ai/cordis";
 import type { ServerConfig } from "../../config/interface.ts";
@@ -340,7 +340,7 @@ export function isBlankCwd(cwd: string | null | undefined): cwd is null | undefi
  */
 export async function projectRootForCwd(
   cwd: string | undefined,
-  findProjectRoot: (cwd: string | undefined) => Promise<string>,
+  findProjectRoot: (cwd: string | undefined) => Promise<string | undefined>,
 ): Promise<string | undefined> {
   if (isBlankCwd(cwd)) return undefined;
   return findProjectRoot(cwd);
@@ -576,7 +576,7 @@ export class McpManager {
     const captured = this.projectRoot;
     const root =
       cwd !== undefined
-        ? await projectRootForCwd(cwd, orchestratorPorts.get().workspace.findProjectRoot)
+        ? await projectRootForCwd(cwd, orchestratorPorts.get().workspace.normalizedProjectRoot)
         : captured;
     if (root === undefined)
       throw new Error("no active project session (call session with a cwd first)");
@@ -1149,6 +1149,8 @@ export class McpManager {
         await fresh.load();
         return fresh;
       });
+      // 并发首次打开时，后完成的加载不能替换另一笔写入已取得的实例。
+      store = this.projectStores.get(root) ?? store;
       this.projectStores.set(root, store);
     } else {
       // 缓存命中也要检查磁盘：项目 mcp.json 在 git 仓库内，pull/checkout/手动
@@ -1196,7 +1198,7 @@ export class McpManager {
     // 运行时注入（registerServer 内存态）：并入目录数据源，同名 runtime 优先。
     collectCatalogServers(servers, this.runtimeRegistry, SCOPE_GLOBAL);
     const { workspace } = orchestratorPorts.get();
-    const root = await projectRootForCwd(cwd, workspace.findProjectRoot);
+    const root = await projectRootForCwd(cwd, workspace.normalizedProjectRoot);
     if (root === undefined) return servers;
     const store = await this.projectStoreFor(root);
     if (store === undefined) return servers;
@@ -1228,7 +1230,7 @@ export class McpManager {
    */
   async setSession(cwd: string | undefined): Promise<void> {
     const { workspace } = orchestratorPorts.get();
-    const root = await projectRootForCwd(cwd, workspace.findProjectRoot);
+    const root = await projectRootForCwd(cwd, workspace.normalizedProjectRoot);
     if (root === this.projectRoot && this.projectStore !== undefined) return;
     // 本就没有活动项目且新会话同样无项目（空 cwd）：保持幂等，避免反复
     // emitStatus → SSE → 客户端 refresh 的广播循环。
@@ -1582,7 +1584,27 @@ export class McpManager {
   }
 
   private async writeRoot(scope: string, target?: WriteTarget): Promise<string> {
-    return typeof target === "object" ? target.root : this.rootForRequest(scope, target);
+    return typeof target === "object" && target !== null
+      ? target.root
+      : this.rootForRequest(scope, target);
+  }
+
+  // save 在出队时才序列化。前一笔的暂存及失败回滚必须先于下一笔的存在性检查。
+  private readonly storeWrites = new Map<string, Promise<void>>();
+
+  private withStoreWriteLock<T>(store: McpStore, write: () => Promise<T>): Promise<T> {
+    const path = resolve(store.path);
+    const key = process.platform === "win32" ? path.toLowerCase() : path;
+    const previous = this.storeWrites.get(key) ?? Promise.resolve();
+    // 调用方直接等待 result，下一笔只等清理后的 tail。这样成功写的同步连接处理
+    // 会先于下一笔 reserveUpdate，后者即使失败也不会抢走前者的 revision。
+    const result = previous.then(write);
+    const release = () => {
+      if (this.storeWrites.get(key) === tail) this.storeWrites.delete(key);
+    };
+    const tail = result.then(release, release);
+    this.storeWrites.set(key, tail);
+    return result;
   }
 
   async add(
@@ -1604,16 +1626,18 @@ export class McpManager {
       .configModel.assertEnvPolicy(config.env, config.headers, undefined, config.url, config.args);
     const root = await this.writeRoot(scope, cwd);
     const store = await this.storeForRoot(root, scope);
-    if (store.find(config.name) !== undefined) {
-      throw new Error(`server "${config.name}" already exists in ${scope} scope`);
-    }
-    store.upsert(config);
-    try {
-      await store.save();
-    } catch (error) {
-      if (store.find(config.name) === config) store.remove(config.name);
-      throw error;
-    }
+    await this.withStoreWriteLock(store, async () => {
+      if (store.find(config.name) !== undefined) {
+        throw new Error(`server "${config.name}" already exists in ${scope} scope`);
+      }
+      store.upsert(config);
+      try {
+        await store.save();
+      } catch (error) {
+        if (store.find(config.name) === config) store.remove(config.name);
+        throw error;
+      }
+    });
     // #616：中间层项目级此前在此 touchMiddlewareUnit() 拆毁整个当前单元——
     // 新服务器经下方 start → ensureMiddlewareServer 幂等补连即可生效，无需
     // 拆毁单元殃及既有项目级连接。
@@ -1630,26 +1654,28 @@ export class McpManager {
     const { configModel } = orchestratorPorts.get();
     const root = await this.writeRoot(scope, cwd);
     const store = await this.storeForRoot(root, scope);
-    const existing = store.find(name);
-    if (existing === undefined) throw new Error(`server "${name}" not found in ${scope} scope`);
-    // #770-A3 回写 guard：投影值永不落盘——占位符 URL/键丢弃并沿用既有值（缺键即保留，
-    // 与客户端省略语义同源）；客户端直调投影 payload 亦被此处兜底。
-    const merged = configModel.normalizeServer({
-      ...existing,
-      ...stripProjectionPatch(patch),
-      name,
+    const { merged, revision } = await this.withStoreWriteLock(store, async () => {
+      const existing = store.find(name);
+      if (existing === undefined) throw new Error(`server "${name}" not found in ${scope} scope`);
+      // #770-A3 回写 guard：投影值永不落盘——占位符 URL/键丢弃并沿用既有值（缺键即保留，
+      // 与客户端省略语义同源）；客户端直调投影 payload 亦被此处兜底。
+      const merged = configModel.normalizeServer({
+        ...existing,
+        ...stripProjectionPatch(patch),
+        name,
+      });
+      // #770-2 环境净化：写边界凭据策略门（审合并后落盘形态；与 add/import 同门）。
+      configModel.assertEnvPolicy(merged.env, merged.headers, undefined, merged.url, merged.args);
+      const revision = this.reserveUpdate(root, scope, name);
+      store.upsert(merged);
+      try {
+        await store.save();
+      } catch (error) {
+        if (store.find(name) === merged) store.upsert(existing);
+        throw error;
+      }
+      return { merged, revision };
     });
-    // #770-2 环境净化：写边界凭据策略门（审合并后落盘形态；与 add/import 同门）。
-    configModel.assertEnvPolicy(merged.env, merged.headers, undefined, merged.url, merged.args);
-    const revision = this.reserveUpdate(root, scope, name);
-    store.upsert(merged);
-    try {
-      await store.save();
-    } catch (error) {
-      // 保存期间可能已有新写入，只撤回本次暂存的配置。
-      if (store.find(name) === merged) store.upsert(existing);
-      throw error;
-    }
     if (!this.ownsUpdate(revision)) return merged;
     this.cancelDisabledUpdate(root, scope, name, merged);
     // 单池后「拆旧配置连接」只有池账本一个落点（项目/全局单元统一处理；
@@ -1718,18 +1744,21 @@ export class McpManager {
   async remove(name: string, scope: string = SCOPE_GLOBAL, cwd?: WriteTarget): Promise<void> {
     const root = await this.writeRoot(scope, cwd);
     const store = await this.storeForRoot(root, scope);
+    await this.withStoreWriteLock(store, async () => {
+      const previous = store.find(name);
+      const index = previous === undefined ? -1 : store.data.servers.indexOf(previous);
+      store.remove(name);
+      try {
+        await store.save();
+      } catch (error) {
+        if (previous !== undefined && store.find(name) === undefined)
+          store.data.servers.splice(index, 0, previous);
+        throw error;
+      }
+    });
     this.invalidateHttpConnection(root, scope, name);
-    // 单池后「拆」统一走池账本（含目录条目清理，防 remove 后 ws_mcp_call 仍可调用）。
+    // 仅在删除落盘后拆连接和目录，写失败仍可使用原服务。
     this.dropMiddlewareConnection(name, root);
-    const previous = store.find(name);
-    store.remove(name);
-    try {
-      await store.save();
-    } catch (error) {
-      // 删除落盘失败时不能把内存中的缺失带入下一次保存。
-      if (previous !== undefined && store.find(name) === undefined) store.upsert(previous);
-      throw error;
-    }
   }
 
   /**
@@ -1805,7 +1834,10 @@ export class McpManager {
   }
 
   async summaryForCwd(cwd: string): Promise<Record<string, unknown>> {
-    const root = await projectRootForCwd(cwd, orchestratorPorts.get().workspace.findProjectRoot);
+    const root = await projectRootForCwd(
+      cwd,
+      orchestratorPorts.get().workspace.normalizedProjectRoot,
+    );
     if (root === undefined) return this.summaryForRoot(MIDDLEWARE_GLOBAL_ROOT);
     await this.projectStoreFor(root);
     return this.summaryForRoot(root);

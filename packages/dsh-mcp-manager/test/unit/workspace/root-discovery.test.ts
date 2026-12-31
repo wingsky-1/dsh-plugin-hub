@@ -7,10 +7,10 @@
  *
  * 产物零污染：每个用例自建 mkdtemp 目录并在 afterEach 清理，不写仓库内任何路径。
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { markerFreeTempParent, tempDshHome } from "../../helpers.ts";
+import { linkDirectory, markerFreeTempParent, tempDshHome } from "../../helpers.ts";
 
 const { findProjectRoot, normalizedProjectRoot } =
   await import("../../../src/server/workspace/interface.ts");
@@ -143,7 +143,7 @@ describe("findProjectRoot 标记发现（#1137 D02）", () => {
     const deep = join(real, "src");
     mkdirSync(deep, { recursive: true });
     const link = join(root, "link-proj");
-    symlinkSync(real, link);
+    linkDirectory(real, link);
     const viaLink = join(link, "src");
 
     const viaReal = await normalizedProjectRoot(deep);

@@ -277,7 +277,7 @@ M3（能力缺口单列）：`allowTools`/`denyTools` 准入闸随策略键消�
 | 路由 | 方法 | 说明 |
 |---|---|---|
 | `/api/dsh-mcp/config` | GET/POST | UI 配置（GET 允许非 loopback 只读；POST 需 loopback 或官方身份准入，未知顶层键 400 且不落盘） |
-| `/api/dsh-mcp/servers` | GET/POST/PATCH/DELETE | 纯读快照 / 新增 / 更新 / 删除（`?name=&scope=`） |
+| `/api/dsh-mcp/servers` | GET/POST/PATCH/DELETE | 纯读快照（可选查询参数 `cwd`）。项目 POST 用请求体或查询参数 `cwd` 定位，二者同传须指向同一目录。PATCH/DELETE 用查询参数 `name`、`scope` 定位，项目级另须 `cwd`。项目写入仅接受存在的绝对目录，解析链接后排除用户主目录及全局配置冲突。stdio 用 `serverCwd` 设置子进程目录，`null` 清空，PATCH 缺省保留。旧 POST 单传请求体 `cwd` 时沿用其子进程目录语义。全局 POST 和 PATCH 请求体中 `cwd` 与 `serverCwd` 互斥，同传返回 400。 |
 | `/api/dsh-mcp/session` | POST | 切换会话 cwd（`{cwd}`） |
 | `/api/dsh-mcp/resume` | POST | 回前台受控重建当前工作空间连接 |
 | `/api/dsh-mcp/servers/connect` | POST | 连接（`?name=&scope=&cwd=`） |

@@ -1,12 +1,12 @@
 /** Manager 方法面的自然职责测试与专属fixture。 */
 
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { fakeToolsService } from "../helpers.ts";
+import { linkDirectory, fakeToolsService } from "../helpers.ts";
 
 import type { MiddlewareHost } from "../../src/server/connection/runtime/deps.ts";
 
@@ -136,7 +136,7 @@ describe("#770 B2：symlink 双拼写收敛到同一项目根", () => {
       mkdirSync(join(realProj, ".git"), { recursive: true });
       mkdirSync(join(realProj, "sub"), { recursive: true });
       const linkProj = join(base, "link-proj");
-      symlinkSync(realProj, linkProj, "dir");
+      linkDirectory(realProj, linkProj);
       return await body({
         base,
         realProj,
