@@ -55,6 +55,7 @@ type DesiredServers = Map<string, DesiredServer>;
 type CatalogServers = Map<string, { server: ServerConfig; scope: string }>;
 type HttpConnection = {
   state: "connecting" | "failed";
+  saved: Promise<void>;
   error?: string;
   failedEntry?: ConnectionEntry;
 };
@@ -570,13 +571,6 @@ export class McpManager {
     this.httpConnections.delete(key);
   }
 
-  private markDisabled(mw: McpMiddleware, root: string, name: string): Set<string> {
-    const disabled = mw.disabledByRoot.get(root) ?? new Set<string>();
-    disabled.add(name);
-    mw.disabledByRoot.set(root, disabled);
-    return disabled;
-  }
-
   async rootForRequest(scope: string, cwd?: string): Promise<string> {
     if (scope !== SCOPE_PROJECT) return MIDDLEWARE_GLOBAL_ROOT;
     const captured = this.projectRoot;
@@ -600,11 +594,24 @@ export class McpManager {
     if ((this.httpEpochs.get(key) ?? 0) !== epoch) throw new Error("connection request cancelled");
     const mw = this.middleware;
     if (mw === undefined) throw new Error("middleware is not initialized (apply first)");
-    if (this.httpConnections.get(key)?.state === "connecting") return root;
-    const job: HttpConnection = { state: "connecting" };
+    const pending = this.httpConnections.get(key);
+    if (pending?.state === "connecting") {
+      await pending.saved;
+      return root;
+    }
+    // 所有复用该任务的请求都等同一笔保存。SDK ready 仍在后台等待。
+    const job: HttpConnection = {
+      state: "connecting",
+      saved: mw.projectUnitFor(root).then(async (unit) => {
+        if (this.httpConnections.get(key) !== job) throw new Error("connection request cancelled");
+        if (unit === undefined) throw new Error(`workspace ${root} has no project MCP config`);
+        await this.setServerDisabled(mw, root, name, false);
+      }),
+    };
     this.httpConnections.set(key, job);
     this.emitStatus();
     void this.runHttpConnection(mw, root, name, key, job);
+    await job.saved;
     return root;
   }
 
@@ -627,16 +634,11 @@ export class McpManager {
   ): Promise<void> {
     const current = () => this.httpConnections.get(key) === job;
     try {
-      const unit = await mw.projectUnitFor(root);
-      if (!current()) return;
-      if (unit === undefined) throw new Error(`workspace ${root} has no project MCP config`);
-      unit.userDisabled.delete(name);
-      mw.disabledByRoot.get(root)?.delete(name);
-      await this.saveUserState(mw.units);
+      await job.saved;
       if (!current()) return;
       await mw.ensureConnected(root, name, { force: true });
       if (!current()) return;
-      if (!unit.connections.has(name)) throw new Error(`server "${name}" did not start`);
+      if (!this.entryForRoot(root, name)) throw new Error(`server "${name}" did not start`);
       this.httpConnections.delete(key);
     } catch (error) {
       if (!current()) return;
@@ -660,24 +662,7 @@ export class McpManager {
     const mw = this.middleware;
     this.invalidateHttpConnection(root, scope, name);
     if (mw === undefined) return root;
-    const disabled = this.markDisabled(mw, root, name);
-    const unit = mw.units.get(root);
-    if (unit !== undefined) {
-      unit.userDisabled.add(name);
-      mw.releaseConnection(root, name);
-      unit.inFlight.delete(name);
-    }
-    this.emitStatus();
-    const units = new Map(mw.units);
-    if (unit === undefined)
-      units.set(root, {
-        root,
-        connections: new Map(),
-        inFlight: new Map(),
-        userDisabled: disabled,
-        lastTouchedAt: Date.now(),
-      });
-    await this.saveUserState(units);
+    await this.setServerDisabled(mw, root, name, true);
     return root;
   }
   ctx: Context;
@@ -996,15 +981,66 @@ export class McpManager {
         { ...unit, userDisabled: new Set(unit.userDisabled) },
       ]),
     );
-    const write = this.userStateQueue.then(() =>
-      orchestratorPorts
-        .get()
-        .configStore.saveUserState(this.userStatePath, snapshot, (message) =>
-          this.logger.warn(message),
-        ),
-    );
+    await this.enqueueUserState(() => this.persistUserState(snapshot));
+  }
+
+  private persistUserState(snapshot: Map<string, ProjectUnit>): Promise<void> {
+    return orchestratorPorts
+      .get()
+      .configStore.saveUserState(this.userStatePath, snapshot, (message) =>
+        this.logger.warn(message),
+      );
+  }
+
+  private async enqueueUserState(task: () => Promise<void>): Promise<void> {
+    const write = this.userStateQueue.then(task);
     this.userStateQueue = write.catch(() => {});
     await write;
+  }
+
+  /** 入队后才从上次成功的状态取快照。只提交目标 root，保存失败不改守卫、不拆连接。 */
+  private setServerDisabled(
+    mw: McpMiddleware,
+    root: string,
+    name: string,
+    disabled: boolean,
+  ): Promise<void> {
+    return this.enqueueUserState(async () => {
+      const unit = mw.units.get(root);
+      const userDisabled = new Set(unit?.userDisabled ?? mw.disabledByRoot.get(root));
+      if (disabled) userDisabled.add(name);
+      else userDisabled.delete(name);
+      const snapshot =
+        unit === undefined
+          ? {
+              root,
+              userDisabled,
+              connections: new Map(),
+              inFlight: new Map(),
+              lastTouchedAt: Date.now(),
+            }
+          : { ...unit, userDisabled };
+      await this.persistUserState(new Map([[root, snapshot]]));
+
+      // 等待写盘期间单元可能被创建或换代。原地更新当前单元和管理器共享的映射。
+      const current = mw.units.get(root);
+      const names = mw.disabledByRoot.get(root) ?? new Set<string>();
+      if (disabled) {
+        names.add(name);
+        mw.disabledByRoot.set(root, names);
+        if (current !== undefined) {
+          current.userDisabled.add(name);
+          mw.releaseConnection(root, name);
+          // 废弃旧 attempt，避免紧随的显式连接被在途去重吞掉。
+          current.inFlight.delete(name);
+        }
+        this.emitStatus();
+      } else {
+        names.delete(name);
+        if (names.size === 0) mw.disabledByRoot.delete(root);
+        current?.userDisabled.delete(name);
+      }
+    });
   }
 
   /** 中间层宿主：root 的目录缓存文件路径。 */
@@ -1072,7 +1108,13 @@ export class McpManager {
     tool: string,
     disabled: boolean,
   ): Promise<void> {
+    if (tool === "") return;
     const { configStore } = orchestratorPorts.get();
+    await configStore.saveDisabledTools(
+      this.userStatePath,
+      { root, server, tool, disabled },
+      (message) => this.logger.warn(message),
+    );
     const tools = this.disabledTools.get(root) ?? new Map<string, Set<string>>();
     const set = tools.get(server) ?? new Set<string>();
     if (disabled) set.add(tool);
@@ -1081,11 +1123,6 @@ export class McpManager {
     else tools.delete(server);
     if (tools.size > 0) this.disabledTools.set(root, tools);
     else this.disabledTools.delete(root);
-    await configStore.saveDisabledTools(
-      this.userStatePath,
-      { root, server, tool, disabled },
-      (message) => this.logger.warn(message),
-    );
     this.emitStatus();
   }
 
@@ -1682,9 +1719,7 @@ export class McpManager {
       throw new Error("no active project session (call session with a cwd first)");
     const unit = await mw.projectUnitFor(root);
     if (unit === undefined) throw new Error(`workspace ${root} has no project MCP config`);
-    unit.userDisabled.delete(name);
-    mw.disabledByRoot.get(root)?.delete(name);
-    await this.saveUserState(mw.units);
+    await this.setServerDisabled(mw, root, name, false);
     // force 受控重建（#412）：半开卡在 connected 的连接也强制重建（切回前台/刷新
     // 都走同一入口）。
     await mw.ensureConnected(root, name, { force: true });
@@ -1719,14 +1754,7 @@ export class McpManager {
       );
     }
     if (targetUnit === undefined) return;
-    targetUnit.userDisabled.add(name);
-    this.markDisabled(mw, targetUnit.root, name);
-    mw.releaseConnection(targetUnit.root, name);
-    // 断开即废弃同名在途标记：拆除时旧 attempt 仍 pending（挂至超时）会吞掉
-    // 紧随的显式「连接」（connect→ensureConnected 去重短路，force 也不豁免）。
-    targetUnit.inFlight.delete(name);
-    this.emitStatus();
-    await this.saveUserState(mw.units);
+    await this.setServerDisabled(mw, targetUnit.root, name, true);
   }
 
   async reconnect(name: string, scope: string = SCOPE_GLOBAL): Promise<void> {

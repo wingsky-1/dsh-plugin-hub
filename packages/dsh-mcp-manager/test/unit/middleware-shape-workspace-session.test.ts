@@ -226,11 +226,11 @@ describe("userState 持久化", () => {
     expect([...(await loadDisabledTools(file)).get(ROOT)!.get("srv")!]).toEqual(["toolA"]);
   });
 
-  it("损坏文件 → 空", async () => {
+  it("损坏 JSON 中止两类状态的加载", async () => {
     const { file } = await saveAndLoad();
     writeFileSync(file, "{bad json");
-    const empty = await loadUserState(file);
-    expect(empty.size).toBe(0);
+    await expect(loadUserState(file)).rejects.toThrow(SyntaxError);
+    await expect(loadDisabledTools(file)).rejects.toThrow(SyntaxError);
   });
 });
 

@@ -82,28 +82,15 @@ function parseState(text: string): UserState {
   return data;
 }
 
-/** 仅加载时容忍损坏 JSON。真实 I/O 错误必须穿透至 initMiddleware。 */
-async function loadState(file: string): Promise<Record<string, unknown>> {
+/** 启动与合并写共用完整校验。仅 ENOENT 可当作空状态。 */
+async function loadState(file: string): Promise<UserState> {
   const text = await readTextFileStrict(file);
-  if (text === null) return {};
-  try {
-    const data: unknown = JSON.parse(text);
-    return isRecord(data) ? data : {};
-  } catch {
-    return {};
-  }
+  return text === null ? {} : parseState(text);
 }
 
 export async function loadUserState(file: string): Promise<Map<string, Set<string>>> {
   const { disabled } = await loadState(file);
-  const out = new Map<string, Set<string>>();
-  if (isRecord(disabled)) {
-    for (const [root, names] of Object.entries(disabled)) {
-      if (Array.isArray(names))
-        out.set(root, new Set(names.filter((name) => typeof name === "string")));
-    }
-  }
-  return out;
+  return new Map(Object.entries(disabled ?? {}).map(([root, names]) => [root, new Set(names)]));
 }
 
 type Warn = (message: string) => void;
@@ -116,8 +103,7 @@ function updateState(
 ): Promise<void> {
   return enqueueStateTransaction(file, async () => {
     try {
-      const text = await readTextFileStrict(file);
-      const state = text === null ? {} : parseState(text);
+      const state = await loadState(file);
       apply(state);
       await writeStateFile(file, JSON.stringify({ ...state, version: 1 }, null, 2));
     } catch (cause) {
@@ -128,7 +114,10 @@ function updateState(
           : typeof code === "string" && /^E[A-Z0-9]{1,20}$/.test(code)
             ? code
             : "I/O error";
-      warn(`dsh-mcp-manager: user state save failed (${reason})`);
+      // 路由会回显 message，原始路径和文件片段只留在 cause 中。
+      const message = `dsh-mcp-manager: user state save failed (${reason})`;
+      warn(message);
+      throw new Error(message, { cause });
     }
   });
 }
@@ -262,8 +251,9 @@ function changeTool(
   merged: Map<string, Names>,
   { root, server, tool, disabled }: ToolChange,
 ): void {
+  if (tool === "") return;
   const servers = new Map(Object.entries(merged.get(root) ?? {}));
-  const tools = new Set(servers.get(server));
+  const tools = new Set(servers.get(server)?.filter((name) => name !== ""));
   if (disabled) tools.add(tool);
   else tools.delete(tool);
   if (tools.size) servers.set(server, [...tools].sort());
@@ -285,8 +275,11 @@ export function saveDisabledTools(
             root,
             Object.fromEntries(
               [...servers]
-                .filter(([, tools]) => tools.size > 0)
-                .map(([server, tools]) => [server, [...tools].sort()]),
+                .map(
+                  ([server, tools]) =>
+                    [server, [...tools].filter((tool) => tool !== "").sort()] as const,
+                )
+                .filter(([, tools]) => tools.length > 0),
             ),
           ]),
         )

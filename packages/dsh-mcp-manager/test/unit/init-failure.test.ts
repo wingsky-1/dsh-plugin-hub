@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { readFile, rename } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { unitShapeErrno } from "./unit-shape-store-support.ts";
-import { installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
+import { callHandler, installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
+import { makeRoutes, ROUTES, unitShapeFakeReq } from "./unit-shape-routes-support.ts";
 import type { ProjectUnit } from "../../src/server/connection/interface.ts";
 import type { Context } from "@deepseek-ai/cordis";
 import {
@@ -142,6 +143,12 @@ describe("用户禁用状态的事务与重启", () => {
   function disk() {
     return JSON.parse(readFileSync(file, "utf8"));
   }
+  async function expectFailure(write: Promise<void>, reason: string, original = bytes) {
+    const message = `dsh-mcp-manager: user state save failed (${reason})`;
+    await expect(write).rejects.toMatchObject({ message, cause: expect.any(Error) });
+    expect(warn.mock.calls).toEqual([[message]]);
+    expect(readFileSync(file)).toEqual(Buffer.from(original));
+  }
   function expected(key: string) {
     return key === "disabled"
       ? { ...initial, disabled: { A: ["other"], B: ["same"] } }
@@ -150,11 +157,16 @@ describe("用户禁用状态的事务与重启", () => {
 
   it.each(["disabled", "disabledTools"])("%s 首次创建，事务中仅一次合并读", async (key) => {
     rmSync(file);
+    expect(await storeApi.loadUserState(file)).toEqual(new Map());
+    expect(await storeApi.loadDisabledTools(file)).toEqual(new Map());
     await save(key);
     expect(disk()).toEqual({
       version: 1,
       [key]: key === "disabled" ? { A: ["other"] } : { A: { same: ["search"] } },
     });
+    // 文件存在但只有一个键时，另一个键仍按空表加载。
+    if (key === "disabled") expect(await storeApi.loadDisabledTools(file)).toEqual(new Map());
+    else expect(await storeApi.loadUserState(file)).toEqual(new Map());
     writeFileSync(file, bytes);
     readers.mockClear().mockResolvedValueOnce(bytes).mockRejectedValueOnce(unitShapeErrno("EIO"));
     await save(key);
@@ -163,21 +175,27 @@ describe("用户禁用状态的事务与重启", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it.each(["EACCES", "EPERM", "EBUSY", "EIO", "EISDIR"])(
-    "%s 持续拒读但可写，两键均保留原字节并在恢复后合并",
-    async (code) => {
+  it.each([
+    ["win32", "EACCES", 9],
+    ["win32", "EPERM", 9],
+    ["win32", "EBUSY", 9],
+    ["win32", "EIO", 1],
+    ["win32", "EISDIR", 1],
+    ["linux", "EPERM", 1],
+    ["linux", "EACCES", 1],
+    ["linux", "EBUSY", 1],
+  ] as const)(
+    "%s %s 持续拒读但可写，两键均保留原字节并在恢复后合并",
+    async (platform, code, attempts) => {
+      vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
       for (const key of ["disabled", "disabledTools"]) {
         writeFileSync(file, bytes);
-        readers.mockReset().mockRejectedValue(unitShapeErrno(code, "sensitive"));
+        readers.mockReset().mockRejectedValue(unitShapeErrno(code, `sensitive ${file}`));
         writers.mockClear();
         warn.mockClear();
-        await save(key);
-        expect(readFileSync(file)).toEqual(Buffer.from(bytes));
-        expect(readers).toHaveBeenCalledTimes(["EIO", "EISDIR"].includes(code) ? 1 : 9);
+        await expectFailure(save(key), code);
+        expect(readers).toHaveBeenCalledTimes(attempts);
         expect(writers).not.toHaveBeenCalled();
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn.mock.calls[0][0]).toContain(code);
-        expect(warn.mock.calls[0][0]).not.toContain("sensitive");
         readers.mockReset();
         await save(key);
         expect(disk()).toEqual(expected(key));
@@ -190,34 +208,102 @@ describe("用户禁用状态的事务与重启", () => {
     '{"version":2}',
     "null",
     "[]",
+    '{"disabled":[]}',
+    '{"disabledTools":[]}',
+    '{"disabledTools":{"B":[]}}',
     '{"disabled":{"B":42}}',
     '{"disabledTools":{"B":{"same":"search"}}}',
-  ])("不可合并的状态 %s 保留原文并告警", async (text) => {
+    '{"disabled":{"B":["same",123]}}',
+    '{"disabledTools":{"B":{"same":["search",123]}}}',
+    '{"disabledTools":{"A":{"same":["ok"]},"B":{"same":[123]}}}',
+    JSON.stringify({ ...initial, disabled: { A: false, B: ["same"] } }),
+  ])("非法状态 %s 阻止启动和写入，修复后两键可保存", async (text) => {
     writeFileSync(file, text);
-    await save("disabled");
-    await save("disabledTools");
-    expect(readFileSync(file, "utf8")).toBe(text);
+    await expect(storeApi.loadUserState(file)).rejects.toThrow(SyntaxError);
+    await expect(storeApi.loadDisabledTools(file)).rejects.toThrow(SyntaxError);
+    const instance = manager();
+    instance.disabledByRoot.set("stale", new Set(["same"]));
+    instance.disabledTools.set("stale", new Map());
+    await expect(instance.initMiddleware()).rejects.toThrow(SyntaxError);
+    expect(instance.middleware).toBeUndefined();
+    expect(instance.disabledByRoot.size).toBe(0);
+    expect(instance.disabledTools.size).toBe(0);
+    await instance.dispose();
+    for (const key of ["disabled", "disabledTools"]) {
+      warn.mockClear();
+      await expectFailure(save(key), "invalid JSON or state", text);
+    }
     expect(writers).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledTimes(2);
+    for (const key of ["disabled", "disabledTools"]) {
+      writeFileSync(file, bytes);
+      await save(key);
+      expect(disk()).toEqual(expected(key));
+    }
   });
 
-  it("读取时保留可识别记录，写入时拒绝覆盖部分损坏的状态", async () => {
-    const text = JSON.stringify({ ...initial, disabled: { A: false, B: ["same"] } });
-    writeFileSync(file, text);
-    expect(await storeApi.loadUserState(file)).toEqual(new Map([["B", new Set(["same"])]]));
-    expect(await storeApi.loadDisabledTools(file)).toEqual(
-      storeApi.parseDisabledTools(initial.disabledTools),
-    );
+  it("缺省 version 可启动，合并保存时补齐版本并保留两键", async () => {
+    writeFileSync(file, JSON.stringify({ ...initial, version: undefined }));
+    const instance = manager();
+    const mw = await instance.initMiddleware();
+    expect(mw.disabledByRoot).toEqual(new Map([["B", new Set(["same"])]]));
+    expect(mw.disabledTools.get("B")?.get("same")).toEqual(new Set(["search"]));
     await save("disabled");
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(readFileSync(file, "utf8")).toBe(text);
+    expect(disk()).toEqual(expected("disabled"));
+    await instance.dispose();
+  });
+
+  it("工具增量与 Map 快照都忽略空工具名，不持久化空条目", async () => {
+    await storeApi.saveDisabledTools(file, { root: "B", server: "same", tool: "", disabled: true });
+    expect(disk()).toEqual(initial);
+    await storeApi.saveDisabledTools(
+      file,
+      new Map([
+        [
+          "B",
+          new Map([
+            ["same", new Set(["", "search"])],
+            ["empty", new Set([""])],
+          ]),
+        ],
+        ["A", new Map([["empty", new Set([""])]])],
+      ]),
+    );
+    expect(disk()).toEqual(initial);
+    const instance = manager();
+    const mw = await instance.initMiddleware();
+    await instance.setToolDisabled("B", "same", "", true);
+    expect(mw.disabledTools.get("B")?.get("same")).toEqual(new Set(["search"]));
+    expect(disk()).toEqual(initial);
+    await instance.dispose();
+  });
+
+  it("同文件的下一笔事务已排队时，前笔拒绝不阻断另一键", async () => {
+    readers.mockRejectedValueOnce(unitShapeErrno("EIO", file));
+    const first = save("disabled");
+    const next = save("disabledTools");
+    await expect(first).rejects.toThrow(/^dsh-mcp-manager: user state save failed [(]EIO[)]$/);
+    await next;
+    expect(disk()).toEqual(expected("disabledTools"));
+    expect(warn.mock.calls).toEqual([["dsh-mcp-manager: user state save failed (EIO)"]]);
+  });
+
+  it("中间层 host.saveUserState 向上抛错，管理器队列仍可保存", async () => {
+    const instance = manager();
+    const mw = await instance.initMiddleware();
+    readers.mockRejectedValueOnce(unitShapeErrno("EIO", file));
+    await expectFailure(mw.host.saveUserState(units()), "EIO");
+    await mw.host.saveUserState(units());
+    expect(disk()).toEqual(expected("disabled"));
+    await instance.dispose();
   });
 
   it("目标为目录时保留目录且不进入替换", async () => {
-    await storeApi.saveUserState(dir, units(), warn);
+    await expectFailure(storeApi.saveUserState(dir, units(), warn), "EISDIR");
     expect(writers).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(readdirSync(dir)).toEqual(["custom.json"]);
+    await save("disabled");
+    expect(disk()).toEqual(expected("disabled"));
   });
 
   it("短锁恢复后每笔提交一次，两键并发互存，显式空工作区清除工具", async () => {
@@ -237,7 +323,7 @@ describe("用户禁用状态的事务与重启", () => {
 
   it("自定义路径替换耗尽不残留，后续保存恢复", async () => {
     writers.mockRejectedValue(unitShapeErrno("EPERM"));
-    await save("disabled");
+    await expectFailure(save("disabled"), "EPERM");
     expect(writers).toHaveBeenCalledTimes(9);
     expect(readdirSync(dir)).toEqual(["custom.json"]);
     expect(readFileSync(file, "utf8")).toBe(bytes);
@@ -247,27 +333,179 @@ describe("用户禁用状态的事务与重启", () => {
     expect(disk()).toEqual(expected("disabledTools"));
   });
 
-  it.each([1, 2])("启动第 %i 次读失败向上抛，恢复后重新装配", async (step) => {
+  it.each([1, 2])(
+    "启动第 %i 次读失败向上抛，手动重入 initMiddleware 验证幂等恢复",
+    async (step) => {
+      const instance = manager();
+      const error = unitShapeErrno(step === 1 ? "EBUSY" : "EIO");
+      if (step === 2) readers.mockResolvedValueOnce(bytes);
+      readers.mockRejectedValue(error);
+      await expect(instance.initMiddleware()).rejects.toBe(error);
+      expect(instance.middleware).toBeUndefined();
+      expect(instance.disabledByRoot.size).toBe(0);
+      expect(instance.disabledTools.size).toBe(0);
+      expect(readers).toHaveBeenCalledTimes(step === 1 ? 9 : 2);
+      readers.mockReset();
+      // 仅测试手动重入。生产环境 fiber.restart() 不会重跑 apply，需重载插件或重启宿主。
+      const mw = await instance.initMiddleware();
+      expect(await instance.initMiddleware()).toBe(mw);
+      expect(instance.disabledByRoot.get("B")).toEqual(new Set(["same"]));
+      expect(instance.disabledTools.get("B")?.get("same")).toEqual(new Set(["search"]));
+      await instance.dispose();
+    },
+  );
+
+  async function stateFixture(disabled: boolean) {
+    const names = disabled ? ["keep", "same"] : ["keep"];
+    const original = JSON.stringify({
+      ...initial,
+      disabled: { ...initial.disabled, "@global": names },
+      disabledTools: { ...initial.disabledTools, "@global": { same: ["keep"] } },
+    });
+    writeFileSync(file, original);
     const instance = manager();
-    const error = unitShapeErrno(step === 1 ? "EBUSY" : "EIO");
-    if (step === 2) readers.mockResolvedValueOnce(bytes);
-    readers.mockRejectedValue(error);
-    await expect(instance.initMiddleware()).rejects.toBe(error);
-    expect(instance.middleware).toBeUndefined();
-    expect(instance.disabledByRoot.size).toBe(0);
-    expect(instance.disabledTools.size).toBe(0);
-    expect(readers).toHaveBeenCalledTimes(step === 1 ? 9 : 2);
-    readers.mockReset();
-    await instance.initMiddleware();
-    expect(instance.disabledByRoot.get("B")).toEqual(new Set(["same"]));
-    expect(instance.disabledTools.get("B")?.get("same")).toEqual(new Set(["search"]));
+    const mw = await instance.initMiddleware();
+    // 先建空单元，再注册配置，避免惰性连接触发 SDK。失败路径不应尝试挂载。
+    const unit = (await mw.projectUnitFor("@global"))!;
+    instance.store.upsert(
+      configModelApi.normalizeServer({ name: "same", transport: "stdio", command: "echo" }),
+    );
+    const statuses: unknown[] = [];
+    instance.emitStatus = () => {
+      statuses.push(instance.summary().servers);
+    };
+    return { instance, mw, unit, statuses, original, names };
+  }
+
+  async function compareRestart(instance: McpManager) {
+    const restarted = manager();
+    const fresh = await restarted.initMiddleware();
+    expect(fresh.disabledByRoot).toEqual(instance.disabledByRoot);
+    expect(fresh.disabledTools).toEqual(instance.disabledTools);
+    expect((await fresh.projectUnitFor("@global"))!.userDisabled).toEqual(
+      instance.middleware!.units.get("@global")!.userDisabled,
+    );
+    await restarted.dispose();
+  }
+
+  describe.each([ROUTES.toolDisable, ROUTES.disconnect, ROUTES.connect])("真实路由 %s", (path) => {
+    it.each(["EIO", "ENOSPC", "invalid JSON or state"])(
+      "保存遇 %s 返回脱敏 400，禁用表与重启一致",
+      async (reason) => {
+        const { instance, mw, unit, statuses, original, names } = await stateFixture(
+          path === ROUTES.connect,
+        );
+        const root = mw.disabledByRoot.get("@global");
+        const tools = mw.disabledTools.get("@global")!.get("same");
+        const bad = '{"sensitive":';
+        const corrupt = reason === "invalid JSON or state";
+        if (corrupt) writeFileSync(file, bad);
+        else if (reason === "EIO")
+          readers.mockRejectedValueOnce(unitShapeErrno(reason, `sensitive ${file}`));
+        else writers.mockRejectedValueOnce(unitShapeErrno(reason, `sensitive ${file}`));
+        const route = makeRoutes(instance).find((item) => item.path === path)!;
+        const request = () =>
+          path === ROUTES.toolDisable
+            ? unitShapeFakeReq("PATCH", path, {
+                server: "@global/same",
+                tool: "search",
+                disabled: true,
+              })
+            : unitShapeFakeReq("POST", `${path}?name=same&scope=global`);
+        const message = `dsh-mcp-manager: user state save failed (${reason})`;
+        const response = await callHandler(route, request());
+        expect(response).toEqual({ status: 400, payload: { error: message } });
+        expect(warn.mock.calls).toEqual([[message]]);
+        expect(readFileSync(file)).toEqual(Buffer.from(corrupt ? bad : original));
+        expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+        expect(instance.disabledByRoot).toBe(mw.disabledByRoot);
+        expect(instance.disabledTools).toBe(mw.disabledTools);
+        expect(mw.disabledByRoot.get("@global")).toBe(root);
+        expect(mw.disabledTools.get("@global")!.get("same")).toBe(tools);
+        expect(root).toEqual(new Set(names));
+        expect(unit.userDisabled).toEqual(new Set(names));
+        expect(tools).toEqual(new Set(["keep"]));
+        expect(unit.connections.size).toBe(0);
+        if (path === ROUTES.connect) {
+          expect(statuses.at(-1)).toMatchObject([{ status: "failed", error: message }]);
+        } else expect(statuses).toEqual([]);
+        if (corrupt) {
+          const broken = manager();
+          await expect(broken.initMiddleware()).rejects.toThrow(SyntaxError);
+          expect(broken.middleware).toBeUndefined();
+          await broken.dispose();
+          writeFileSync(file, original);
+        }
+        await compareRestart(instance);
+        if (path !== ROUTES.connect) {
+          const retry = await callHandler(route, request());
+          expect(retry).toMatchObject({
+            status: path === ROUTES.toolDisable ? 200 : 202,
+            payload: { ok: true },
+          });
+          if (path === ROUTES.toolDisable) expect(tools).toEqual(new Set(["keep", "search"]));
+          else expect(root).toEqual(new Set(["keep", "same"]));
+          await compareRestart(instance);
+        }
+        await instance.dispose();
+      },
+    );
+  });
+
+  it("并发连接请求共享保存结果，拒绝时均不能提前返回 202", async () => {
+    const { instance, original, unit } = await stateFixture(true);
+    const route = makeRoutes(instance).find((item) => item.path === ROUTES.connect)!;
+    const request = () =>
+      callHandler(route, unitShapeFakeReq("POST", `${ROUTES.connect}?name=same`));
+    readers.mockRejectedValueOnce(unitShapeErrno("EIO", file));
+    const message = "dsh-mcp-manager: user state save failed (EIO)";
+    const failure = { status: 400, payload: { error: message } };
+    expect(await Promise.all([request(), request()])).toEqual([failure, failure]);
+    expect(warn.mock.calls).toEqual([[message]]);
+    expect(readFileSync(file, "utf8")).toBe(original);
+    expect(unit.userDisabled).toEqual(new Set(["keep", "same"]));
+    await compareRestart(instance);
+    await instance.dispose();
+  });
+
+  it.each(["connect", "disconnect"] as const)(
+    "宿主 %s 保存失败不改变单元与共享表",
+    async (action) => {
+      const { instance, unit, original, names, statuses } = await stateFixture(
+        action === "connect",
+      );
+      readers.mockRejectedValueOnce(unitShapeErrno("EIO", file));
+      await expectFailure(instance[action]("same", "global"), "EIO", original);
+      expect(unit.userDisabled).toEqual(new Set(names));
+      expect(statuses).toEqual([]);
+      await compareRestart(instance);
+      await instance.dispose();
+    },
+  );
+
+  it("同 root 并发断开时，失败增量不混入后续成功写，未建单元也可合并", async () => {
+    const instance = manager();
+    const mw = await instance.initMiddleware();
+    readers.mockRejectedValueOnce(unitShapeErrno("EIO", file));
+    const result = await Promise.allSettled(
+      ["bad", "one", "two"].map((name) => instance.disconnectForRequest(name, "global")),
+    );
+    expect(result.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+    expect(mw.disabledByRoot.get("@global")).toEqual(new Set(["one", "two"]));
+    expect(disk()).toEqual({
+      ...initial,
+      disabled: { ...initial.disabled, "@global": ["one", "two"] },
+    });
+    await mw.projectUnitFor("@global");
+    await compareRestart(instance);
     await instance.dispose();
   });
 
   it("仅更改 A/same/search，未载入的 B 和同名工具经重启保持，解除 A 后仍保留 B", async () => {
     const instance = manager();
     readers.mockRejectedValueOnce(unitShapeErrno("EIO"));
-    await instance.setToolDisabled("A", "same", "search", true);
+    await expectFailure(instance.setToolDisabled("A", "same", "search", true), "EIO");
+    expect(instance.disabledTools.size).toBe(0);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("EIO"));
     expect(readFileSync(file, "utf8")).toBe(bytes);
     await instance.setToolDisabled("A", "same", "search", true);

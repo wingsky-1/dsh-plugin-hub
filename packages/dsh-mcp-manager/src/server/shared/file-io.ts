@@ -20,6 +20,7 @@ import { directoryMode, fileMode } from "./paths.ts";
  */
 const writeChains = new Map<string, Promise<void>>();
 
+// McpStore 写 mcp.json 的重试参数与外部修改冲突检查不同，有意保留独立实现。
 const RETRY_MS = [5, 10, 20, 40, 60, 75, 85, 85];
 
 function errorCode(cause: unknown): unknown {
