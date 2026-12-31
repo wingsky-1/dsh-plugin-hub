@@ -388,6 +388,14 @@ v1 旧契约已随破坏性变更 #932 删除，仅支持 v2 契约（`fetchData
 
 ## 安全模型
 
+- **Provider 保留名**。适配器的 `providers` 固定排除 `Object.prototype` 上的 12 个名称，
+  包括 `constructor`、`__defineGetter__`、`__defineSetter__`、
+  `hasOwnProperty`、`__lookupGetter__`、`__lookupSetter__`、`isPrototypeOf`、
+  `propertyIsEnumerable`、`toString`、`valueOf`、`__proto__`、`toLocaleString`。
+  只要声明包含任一保留名，宿主就拒绝整个适配器。`prototype` 仍可使用。启动时宿主按旧清单
+  找到文件，再校验磁盘上的 `.mjs`。修好文件后重启即可恢复加载，仍不合规时会记录 `load` 错误。
+- **启用状态**。读取旧 `adapter-state.json` 时，宿主忽略保留键，不为它们恢复启用或采样。
+  下次正常保存时会清除保留键，保留 `prototype` 和其他合法名称的选择及显式停用状态。
 - **适配器代码 = 宿主完整 Node 权限**（网络/文件/环境变量），等同用户自己写的进程内插件；
   仅加载你信任的本地文件，插件绝不从网络拉取执行代码
 - **密钥不进浏览器端**：apiKey 仅存于宿主进程内存，经入参注入 fetchData；

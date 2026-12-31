@@ -5,6 +5,8 @@
  * smoke 经 lib/index.js 做行为级断言，client bundle 由 esbuild 内联同一实现。
  */
 
+import { isReservedProvider } from "./provider.ts";
+
 // ------------------------------------------------------------------ 设置页·提供商列表
 
 /** 提供商列表拆分的输入（全部来自 adapters.json 响应）。 */
@@ -27,10 +29,11 @@ export interface ProviderListItem {
 }
 
 function toListItem(input: ProviderListInput, provider: string): ProviderListItem {
+  const { candidatesByProvider: candidates, enabled } = input;
   return {
     provider,
-    hasCandidates: (input.candidatesByProvider[provider]?.length ?? 0) > 0,
-    enabledId: input.enabled?.[provider] ?? null,
+    hasCandidates: Object.hasOwn(candidates, provider) && (candidates[provider]?.length ?? 0) > 0,
+    enabledId: enabled && Object.hasOwn(enabled, provider) ? (enabled[provider] ?? null) : null,
   };
 }
 
@@ -45,16 +48,17 @@ export function splitProviderList(input: ProviderListInput): {
   main: ProviderListItem[];
   extra: ProviderListItem[];
 } {
-  const modelSet = new Set(input.modelProviders ?? []);
-  const main = (input.modelProviders ?? []).map((p) => toListItem(input, p));
-  const extraKeys = new Set<string>();
-  for (const p of Object.keys(input.candidatesByProvider)) {
-    if (!modelSet.has(p)) extraKeys.add(p);
-  }
-  for (const p of Object.keys(input.enabled ?? {})) {
-    if (!modelSet.has(p)) extraKeys.add(p);
-  }
-  const extra = [...extraKeys].sort((a, b) => a.localeCompare(b)).map((p) => toListItem(input, p));
+  const models = (input.modelProviders ?? []).filter((p) => !isReservedProvider(p));
+  const modelSet = new Set(models);
+  const main = models.map((p) => toListItem(input, p));
+  const extraKeys = new Set([
+    ...Object.keys(input.candidatesByProvider),
+    ...Object.keys(input.enabled ?? {}),
+  ]);
+  const extra = [...extraKeys]
+    .filter((p) => !modelSet.has(p) && !isReservedProvider(p))
+    .sort((a, b) => a.localeCompare(b))
+    .map((p) => toListItem(input, p));
   return { main, extra };
 }
 

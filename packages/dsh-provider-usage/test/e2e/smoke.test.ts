@@ -1071,6 +1071,207 @@ describe("卸载清理不抛错", () => {
 
 // ---------------------------------------------------------------- adapters.json / select / inspect / add
 
+describe("provider 保留键：路由与重载", () => {
+  const reservedProviders = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+  ];
+
+  async function mount(historyDir: string, autoReload = false) {
+    const { ctx, routes, effects } = makeFakeCtx({
+      llm: { listProviders: () => [{ id: "constructor" }, { id: "ordinary" }] },
+    });
+    await apply(ctx, { ...ISOLATED_CONFIG, historyDir, autoReload });
+    const route = (path: string) => routes.find((r) => r.path === path)!;
+    return {
+      async request(path: string, body?: unknown, query = "") {
+        let status = 0;
+        const req = fakeReq({
+          url: path + query,
+          method: body ? "POST" : "GET",
+          body: JSON.stringify(body),
+        });
+        const payload = await callHandler<InspectPayload>(route(path), req, {
+          writeHead: (code: number) => {
+            status = code;
+          },
+        });
+        return { status, payload };
+      },
+      adapters: async () => callHandler<AdaptersPayload>(route(ROUTES.adapters), fakeReq()),
+      async stop() {
+        for (const dispose of effects) await dispose();
+      },
+    };
+  }
+
+  function localFile(dir: string, providers: string[]) {
+    const file = join(dir, "local.mjs");
+    writeFileSync(
+      file,
+      `
+export const version = 2;
+export const name = "local";
+export const providers = ${JSON.stringify(providers)};
+export async function fetchData() { return { v: 1 }; }
+export function formatCapsule() { return "<span>local</span>"; }
+export function formatPanel() { return "<p>local</p>"; }
+`,
+    );
+    return file;
+  }
+
+  it.each([
+    { providers: ["__proto__"] },
+    { providers: ["constructor"] },
+    { providers: ["ordinary", "toString"] },
+  ])("拒绝认领 $providers，清单和状态不变", async ({ providers }) => {
+    const dir = mkdtempSync(join(tmpdir(), "dou-reject-"));
+    const file = localFile(dir, providers);
+    const app = await mount(dir);
+    try {
+      const before = await app.adapters();
+      for (const path of [ROUTES.inspect, ROUTES.add]) {
+        const { status, payload } = await app.request(path, { file });
+        expect.soft(status, path).toBe(422);
+        expect.soft(payload.error, path).toBe("invalid-adapter");
+        expect.soft(payload.detail, path).toContain("Object.prototype");
+      }
+      const after = await app.adapters();
+      expect(after.host).toEqual(before.host);
+      expect(after.enabled).toEqual(before.enabled);
+      expect(existsSync(userAdaptersFile(dir))).toBe(false);
+      expect(existsSync(adapterStateFile(dir))).toBe(false);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("旧清单含保留键但磁盘文件已修复时，重启按文件契约自动恢复", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dou-manifest-"));
+    const file = localFile(dir, ["ordinary"]);
+    const record = { id: "local", label: "local", file, providers: ["ordinary", "__proto__"] };
+    const raw = JSON.stringify({ version: 1, adapters: [record] });
+    writeFileSync(userAdaptersFile(dir), raw);
+    const app = await mount(dir, true);
+    try {
+      const snap = await app.adapters();
+      expect(snap.host.find((a) => a.name === "local")?.providers).toEqual(["ordinary"]);
+      expect(snap.enabled.ordinary).toBe("local");
+      expect(hotReloaders.some((hr) => hr["file"] === file)).toBe(true);
+      expect(readFileSync(userAdaptersFile(dir), "utf8")).toBe(raw);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("旧清单与磁盘文件都含保留键时，重启拒收文件并登记清晰 load 诊断", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dou-manifest-invalid-"));
+    const file = localFile(dir, ["ordinary", "__proto__"]);
+    writeFileSync(
+      userAdaptersFile(dir),
+      JSON.stringify({
+        version: 1,
+        adapters: [{ id: "local", label: "local", file, providers: ["ordinary", "__proto__"] }],
+      }),
+    );
+    const app = await mount(dir);
+    try {
+      const snap = await app.adapters();
+      expect(snap.host.some((a) => a.name === "local")).toBe(false);
+      const error = snap.errors.find((e) => e.key === "file:local.mjs");
+      expect(error?.kind).toBe("load");
+      expect(error?.message).toContain("Object.prototype");
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("保留键选择与清空返回 400，stats 和 history 返回 200 no-adapter 且不写状态", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dou-select-"));
+    const app = await mount(dir);
+    try {
+      for (const provider of reservedProviders) {
+        for (const adapterName of [null, "local"]) {
+          const result = await app.request(ROUTES.select, { provider, adapterName });
+          expect(result).toMatchObject({
+            status: 400,
+            payload: { error: "invalid provider/adapterName" },
+          });
+        }
+        for (const path of [ROUTES.stats, ROUTES.history]) {
+          expect(await app.request(path, undefined, "?provider=" + provider)).toMatchObject({
+            status: 200,
+            payload: { provider, ok: false, reason: "no-adapter" },
+          });
+        }
+      }
+      expect(existsSync(adapterStateFile(dir))).toBe(false);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("普通名与 prototype 可添加、停用、重载和重新启用，保留键不进入运行时", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dou-restart-"));
+    const file = localFile(dir, ["ordinary", "prototype"]);
+    const stateFile = adapterStateFile(dir);
+    const legacy = { ["__proto__"]: "local", constructor: "local", hasOwnProperty: null };
+    writeFileSync(stateFile, JSON.stringify(legacy));
+    async function checkSaved(value: string | null) {
+      const read = () => JSON.parse(readFileSync(stateFile, "utf8"));
+      expect(await pollUntil(() => read().prototype === value, 4000, 50)).toBe(true);
+      const saved = read();
+      expect(saved).toMatchObject({
+        ordinary: "local",
+        prototype: value,
+        "opencode-go": "opencode-go-builtin",
+        "deepseek-official": "deepseek-official-builtin",
+        "zai-coding-cn": "zai-coding-cn-builtin",
+      });
+      for (const key of reservedProviders) expect(Object.hasOwn(saved, key)).toBe(false);
+    }
+    const first = await mount(dir);
+    try {
+      expect((await first.request(ROUTES.inspect, { file })).status).toBe(200);
+      expect((await first.request(ROUTES.add, { file })).status).toBe(200);
+      await checkSaved("local");
+      expect(
+        (await first.request(ROUTES.select, { provider: "prototype", adapterName: null })).status,
+      ).toBe(200);
+      await checkSaved(null);
+    } finally {
+      await first.stop();
+    }
+    const second = await mount(dir);
+    try {
+      const snap = await second.adapters();
+      expect(snap.modelProviders).toEqual(["ordinary"]);
+      expect(snap.enabled.ordinary).toBe("local");
+      expect(Object.hasOwn(snap.enabled, "prototype")).toBe(false);
+      for (const key of reservedProviders) expect(Object.hasOwn(snap.enabled, key)).toBe(false);
+      expect(snap.errors.some((e) => e.key === "adapter-state")).toBe(false);
+      expect(
+        (await second.request(ROUTES.select, { provider: "prototype", adapterName: "local" }))
+          .status,
+      ).toBe(200);
+      await checkSaved("local");
+    } finally {
+      await second.stop();
+    }
+  });
+});
+
 describe("adapters.json / select / inspect / add", () => {
   // 观测袋：键预声明（undefined 占位），值由 beforeAll 填充；读侧为 unknown，经 expect 断言。
   const obs: Record<string, unknown> = {

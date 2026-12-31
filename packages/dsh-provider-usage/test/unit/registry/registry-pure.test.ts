@@ -476,11 +476,23 @@ describe("user-adapters 清单归一纯面", () => {
 });
 
 describe("user-adapters 启用状态归一纯面", () => {
-  it("adapterStateMap：null 保留为显式清空，非空串保留，其余丢弃", () => {
-    expect(adapterStateMap({ p1: "a", p2: null, p3: "", p4: 7, p5: {} })).toEqual({
+  it("adapterStateMap：保留合法状态，忽略保留键并使用无原型字典", () => {
+    const mapped = adapterStateMap({
       p1: "a",
       p2: null,
+      p3: "",
+      p4: 7,
+      p5: {},
+      prototype: "valid",
+      constructor: "legacy",
+      ["__proto__"]: "legacy",
     });
+    expect(mapped).toEqual({
+      p1: "a",
+      p2: null,
+      prototype: "valid",
+    });
+    expect(Object.getPrototypeOf(mapped)).toBe(null);
   });
 
   it("adapterStateMap：空 provider 键丢弃", () => {

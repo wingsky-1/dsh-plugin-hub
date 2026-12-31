@@ -8,7 +8,7 @@
 import { copyFile, link, mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { temporaryNameFor } from "../../shared/interface.ts";
+import { isReservedProvider, temporaryNameFor } from "../../shared/interface.ts";
 import { expandHomePath, pluginHome, resolvePath } from "./path-resolve.ts";
 import { dshHome as dshHomeDefault } from "../../../../../shared/dsh-home.js";
 
@@ -281,14 +281,16 @@ async function quarantineAdapterState(
 /**
  * 启用映射归一（纯函数，两条读路径共用同一容错口径）：
  * - key 必须是非空串；
+ * - Object.prototype 保留键被安全忽略；
  * - 值为 null 表示「显式清空」，保留；
  * - 值为非空串表示启用者，保留；
  * - 其余（空串、数字、对象、数组、undefined）一律丢弃。
  */
 export function adapterStateMap(data: Record<string, unknown>): Record<string, string | null> {
-  const out: Record<string, string | null> = {};
+  const out: Record<string, string | null> = Object.create(null);
   for (const [provider, id] of Object.entries(data)) {
     if (provider.length === 0) continue;
+    if (isReservedProvider(provider)) continue;
     if (id === null) out[provider] = null;
     else if (typeof id === "string" && id.length > 0) out[provider] = id;
   }

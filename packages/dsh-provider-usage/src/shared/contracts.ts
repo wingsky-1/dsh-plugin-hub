@@ -8,6 +8,7 @@
  * 字段可选，适配器 `const U = input.utils` 后优先消费，缺失时回退文件内私有副本。
  */
 import type { AdapterUtils } from "./charts.ts";
+import { isReservedProvider } from "./provider.ts";
 
 // ------------------------------------------------------------------ 契约版本
 
@@ -140,7 +141,7 @@ function isAdapterName(v: unknown): v is string {
   return typeof v === "string" && ADAPTER_NAME_RE.test(v);
 }
 
-/** providers 的基础形状：非空数组。describe 侧只收这一层（见下条注释）。 */
+/** providers 的基础形状：非空数组。 */
 function isNonEmptyList(v: unknown): v is unknown[] {
   return Array.isArray(v) && v.length > 0;
 }
@@ -148,12 +149,15 @@ function isNonEmptyList(v: unknown): v is unknown[] {
 /**
  * providers 的完整形状：非空**字符串**数组。
  *
- * 只有 isUsageStatsAdapter 收这一层；describe 侧停在 isNonEmptyList，故 providers: [1]
+ * 两侧都拒绝保留键；仅 isUsageStatsAdapter 逐项检查字符串类型，故 providers: [1]
  * 判「不合格」但不报形状问题——两条判据刻意不等宽（文案是给人看的引导，不承担裁决），
  * 合并成一张表会把这条差异抹平，故此处分开。
  */
 function isProviderList(v: unknown): v is string[] {
-  return isNonEmptyList(v) && v.every((p) => typeof p === "string" && p.length > 0);
+  return (
+    isNonEmptyList(v) &&
+    v.every((p) => typeof p === "string" && p.length > 0 && !isReservedProvider(p))
+  );
 }
 
 /** 三个方法字段齐备（缺失即不合格；every 短路语义与 && 链一致）。 */
@@ -187,6 +191,10 @@ export function describeUsageStatsAdapterShape(v: unknown): string | null {
     missing.push(`version 必须 === ${ADAPTER_CONTRACT_VERSION}（实际 ${String(a.version)}）`);
   if (!isAdapterName(a.name)) missing.push("name（2-64 位字母数字下划线连字符）");
   if (!isNonEmptyList(a.providers)) missing.push("providers（非空字符串数组）");
+  else if (a.providers.some(isReservedProvider))
+    missing.push(
+      "providers 不能包含 Object.prototype 保留名 / providers must not include names reserved by Object.prototype",
+    );
   for (const key of missingMethodKeys(a)) missing.push(`${key}（函数）`);
   return missing.length > 0 ? missing.join("、") : null;
 }

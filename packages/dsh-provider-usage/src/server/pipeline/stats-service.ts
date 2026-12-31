@@ -7,7 +7,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { Mutex } from "async-mutex";
 import { errorMessage } from "../../../../../shared/host-utils.js";
-import { atomicWrite, type NormalizedConfig } from "../../shared/interface.ts";
+import { atomicWrite, isReservedProvider, type NormalizedConfig } from "../../shared/interface.ts";
 import type { HistoryStore } from "../history/interface.ts";
 import {
   runV2Pipeline,
@@ -183,6 +183,7 @@ export class StatsService {
   }
 
   scheduleWriteAdapterState(override?: Record<string, string | null>): void {
+    const patch = Object.entries(override ?? {});
     this.stateChain = this.stateChain
       .catch(() => {})
       .then(async () => {
@@ -194,10 +195,15 @@ export class StatsService {
             `读取旧 adapter-state.json 失败（${saved.detail ?? "未知错误"}），为避免覆盖旧状态已取消写入`,
           );
         }
-        const merged: Record<string, string | null> = { ...saved.state };
-        for (const [provider, name] of Object.entries(this.registry.snapshot().enabled))
+        const merged: Record<string, string | null> = Object.assign(
+          Object.create(null),
+          saved.state,
+          this.registry.snapshot().enabled,
+        );
+        for (const [provider, name] of patch) {
+          if (isReservedProvider(provider)) continue;
           merged[provider] = name;
-        if (override !== undefined) Object.assign(merged, override);
+        }
         await this.registry.writeAdapterState(this.historyRoot, merged, (message) =>
           this.recordAdapterStateDiagnostic(this.sanitizeDiagnostic(message)),
         );

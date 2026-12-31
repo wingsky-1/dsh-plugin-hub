@@ -415,6 +415,7 @@ export async function apply(ctx: Context, rawConfig: Record<string, unknown> = {
     zaiCodingCnAdapter,
   ]);
 
+  // 清单只提供文件路径和历史元数据，实际 providers 以 .mjs 内容和契约校验为准。
   const userRecords = await readUserAdapters(historyRoot);
   await registerUserAdapters(registry, config, userRecords);
 

@@ -23,6 +23,7 @@ import {
   isUsageStatsAdapter,
   sanitizeHtml,
   describeUsageStatsAdapterShape,
+  isReservedProvider,
   type CapsuleInput,
   type FetchContext,
   type PanelInput,
@@ -527,6 +528,70 @@ function mkAdapter(over: Record<string, unknown> = {}): Record<string, unknown> 
     ...over,
   };
 }
+
+describe("provider 保留键", () => {
+  const reservedProviders = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+  ];
+
+  it.each(reservedProviders)("拒绝 %s 和混合认领", (key) => {
+    for (const providers of [[key], ["ordinary", key]]) {
+      const adapter = mkAdapter({ providers });
+      expect(isUsageStatsAdapter(adapter)).toBe(false);
+      const detail = describeUsageStatsAdapterShape(adapter);
+      expect(detail).toContain("Object.prototype");
+      expect(detail).toContain("保留");
+      expect(detail).toContain("reserved");
+    }
+  });
+
+  it("注册与热更整批拒绝，原候选、启用关系和合法 prototype 不变", () => {
+    const reg = makeAdapterRegistry({ diag: () => {} });
+    const file = "local.mjs";
+    expect(
+      reg.register(mkAdapter({ providers: ["ordinary", "prototype"] }), "user-file", file),
+    ).toBe(true);
+    const mixed = mkAdapter({ name: "other-adapter", providers: ["other", "constructor"] });
+    expect(reg.register(mixed, "user-file", "other.mjs")).toBe(false);
+    expect(reg.replaceByFile(file, mixed)).toMatchObject({ ok: false, code: "invalid-adapter" });
+    expect(reg.hasName("other-adapter")).toBe(false);
+    expect(reg.hasCandidates("other")).toBe(false);
+    expect(reg.enabledProviders()).toEqual(["ordinary", "prototype"]);
+    expect(reg.get("prototype")?.name).toBe("adapter-a");
+  });
+
+  it("直接选择或清空保留键均失败", () => {
+    const reg = makeAdapterRegistry();
+    for (const key of reservedProviders) {
+      expect(reg.select(key, "adapter-a")).toBe(false);
+      expect(reg.select(key, null)).toBe(false);
+    }
+  });
+
+  it("判定不随运行时向 Object.prototype 临时添加属性而改变", () => {
+    const key = "temporaryProviderCollisionProbe";
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, key);
+    Object.defineProperty(Object.prototype, key, { configurable: true, value: 1 });
+    try {
+      expect(isReservedProvider(key)).toBe(false);
+      expect(isReservedProvider("prototype")).toBe(false);
+    } finally {
+      if (previous) Object.defineProperty(Object.prototype, key, previous);
+      else Reflect.deleteProperty(Object.prototype, key);
+    }
+  });
+});
 
 describe("registry：register 契约失败分支（带 file / 无 file 两种诊断路径）", () => {
   let builtinRejected: boolean;

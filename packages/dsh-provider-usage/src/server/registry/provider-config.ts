@@ -22,6 +22,7 @@ import { join } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SettingsForms } from "@deepseek-ai/dsh-settings";
 import { dshHome as dshHomeShared, userHome } from "../../../../../shared/dsh-home.js";
+import { isReservedProvider } from "../../shared/interface.ts";
 
 /** 插件配置提供的 apiEndpoint/apiKey（可选）。 */
 export interface ProviderConfigInput {
@@ -106,6 +107,7 @@ export async function resolveProviderConfig(
   input?: ProviderConfigInput,
   onDiagnostic?: ProviderConfigDiagnosticSink,
 ): Promise<ResolvedProviderConfig> {
+  if (isReservedProvider(provider)) return {};
   const apiEndpoint = input?.apiEndpoint?.trim() || undefined;
 
   // 0. DSH 通用凭据 seam（最高优先，且不替换 V1 链）
@@ -358,9 +360,9 @@ async function resolveViaCredentialSeam(
  * apiKeyEnv（另一把 key/账户），此处会回落默认 ref，可能取到默认账户的 key——
  * 这是「最后兜底」的已知取舍，不覆盖显式配置/环境变量。
  */
-const KNOWN_CREDENTIAL_REFS: Readonly<Record<string, string>> = {
-  "deepseek-official": "DEEPSEEK_API_KEY",
-};
+const KNOWN_CREDENTIAL_REFS: ReadonlyMap<string, string> = new Map([
+  ["deepseek-official", "DEEPSEEK_API_KEY"],
+]);
 
 /**
  * 经 credentials 服务解析已知 ref（seam 不可用/无目录条目且 V1 链按 provider 名
@@ -370,7 +372,7 @@ async function resolveViaKnownCredentialRef(
   provider: string,
   ctx?: unknown,
 ): Promise<string | undefined> {
-  const ref = KNOWN_CREDENTIAL_REFS[provider];
+  const ref = KNOWN_CREDENTIAL_REFS.get(provider);
   if (ref === undefined) return undefined;
   if (!isCredentialSeamContext(ctx) || typeof ctx.get !== "function") return undefined;
   // 沿用 seam 的 anyCtx 别名：upstream-contract-warn 的 S2 只认字面量 ctx 接收者。

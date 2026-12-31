@@ -11,3 +11,23 @@
 
 /** 内置适配器的 provider 名（如 "opencode-go"）。 */
 export const OPENCODE_GO_PROVIDER = "opencode-go";
+
+const RESERVED_PROVIDERS: ReadonlySet<string> = new Set([
+  "constructor",
+  "__defineGetter__",
+  "__defineSetter__",
+  "hasOwnProperty",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toString",
+  "valueOf",
+  "__proto__",
+  "toLocaleString",
+]);
+
+/** 固定拒绝 Object.prototype 的 12 个保留名，prototype 本身仍是合法 provider。 */
+export function isReservedProvider(name: unknown): boolean {
+  return typeof name === "string" && RESERVED_PROVIDERS.has(name);
+}

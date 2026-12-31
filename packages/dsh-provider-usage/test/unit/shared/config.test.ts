@@ -298,6 +298,47 @@ function isolateCredEnv(homeDir?: string) {
 }
 
 describe("resolveProviderConfig 全链", () => {
+  it.each(["constructor", "__proto__"])(
+    "%s 不会把原型成员作为凭据 ref 传给 credentials.resolve",
+    async (provider) => {
+      let resolveCalls = 0;
+      const ctx = {
+        get: () => ({
+          resolve: async (_ref: unknown) => {
+            resolveCalls += 1;
+            return { value: "should-not-be-used" };
+          },
+        }),
+      };
+      const resolved = await resolveProviderConfig(provider, ctx);
+      expect(resolved).toStrictEqual({});
+      expect(resolveCalls).toBe(0);
+    },
+  );
+
+  it("合法 provider 走已知凭据兜底时不继承 Object.prototype 上的同名 ref", async () => {
+    const provider = "b03InheritedRefProbe";
+    const refs: unknown[] = [];
+    const restore = isolateCredEnv();
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, provider);
+    try {
+      Object.defineProperty(Object.prototype, provider, { configurable: true, value: "legacy" });
+      const credentials = {
+        resolve: async (ref: unknown) => {
+          refs.push(ref);
+        },
+      };
+      const ctx = { get: (key: string) => (key === "credentials" ? credentials : undefined) };
+      const result = await resolveProviderConfig(provider, ctx, { apiEndpoint: "local" });
+      expect(result).toStrictEqual({ apiEndpoint: "local", apiKey: undefined });
+      expect(refs).toEqual([]);
+    } finally {
+      if (previous) Object.defineProperty(Object.prototype, provider, previous);
+      else Reflect.deleteProperty(Object.prototype, provider);
+      restore();
+    }
+  });
+
   // 1) auth.json（opencodeKeyFromAuth 全分支）：HOME 指向临时目录且无 .credentials.yaml
   describe("auth.json：opencode-go 密钥", () => {
     let restore: () => void;

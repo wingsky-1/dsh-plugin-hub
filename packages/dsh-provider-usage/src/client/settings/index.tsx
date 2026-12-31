@@ -22,6 +22,8 @@ import {
   fetchTimeout,
 } from "../core.ts";
 import { splitProviderList } from "../../shared/client-logic.ts";
+import { isReservedProvider } from "../../shared/provider.ts";
+import { candidatesByProviderOf } from "./settings-view.ts";
 import type { ProviderListItem } from "../../shared/client-logic.ts";
 import { t } from "../../../../../shared/client/i18n.js";
 // 设置页顶部「使用趋势」区块（三维切换 + 堆叠柱状 + 汇总卡）
@@ -85,27 +87,16 @@ export function SettingsPage(): React.ReactElement {
       const m = (await jsonGet(ADAPTERS_URL).catch(() => null)) as AdaptersMeta | null;
       if (m !== null) {
         setMeta(m);
-        // 主列表 = modelProviders（与模型配置页精确一致），额外 provider 收进独立分组
-        const grouped: Record<string, Array<{ name: string; label: string; source: string }>> = {};
-        for (const info of m.host ?? []) {
-          for (const provider of info.providers) {
-            (grouped[provider] ??= []).push({
-              name: info.name,
-              label: info.label,
-              source: info.source,
-            });
-          }
-        }
         setList(
           splitProviderList({
-            candidatesByProvider: grouped,
+            candidatesByProvider: Object.fromEntries(candidatesByProviderOf(m)),
             enabled: m.enabled,
             modelProviders: m.modelProviders ?? [],
           }),
         );
       }
       // 用量可视化：仅对运行时启用的 provider 并行拉 /stats
-      const providers = Object.keys(m?.enabled ?? {});
+      const providers = Object.keys(m?.enabled ?? {}).filter((p) => !isReservedProvider(p));
       const pairs = await Promise.all(
         providers.map(async (provider) => {
           const s = (await jsonGet(`${STATS_URL}?provider=${encodeURIComponent(provider)}`).catch(
