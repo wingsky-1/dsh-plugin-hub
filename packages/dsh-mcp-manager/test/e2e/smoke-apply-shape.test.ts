@@ -6,14 +6,17 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { apply, MCP_SECTION_ORDER, ROUTES } from "../../lib/index.js";
-import { installCompositionPorts, releaseCompositionPorts } from "../helpers.ts";
+import { installCompositionPorts, releaseCompositionPorts, tempDshHome } from "../helpers.ts";
 import { fakeCtx } from "./remaining-smoke-support.ts";
 
 beforeAll(() => {
   installCompositionPorts();
 });
+
+// apply 还会写版本标记，同一进程环境下并行文件不得共用该目录。
+beforeEach(() => tempDshHome().dispose);
 
 afterAll(() => {
   releaseCompositionPorts();

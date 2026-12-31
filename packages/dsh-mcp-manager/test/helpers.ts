@@ -7,7 +7,7 @@
  * 禁止在测试里自行写固定 sleep。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Context } from "@deepseek-ai/cordis";
 import type {
@@ -24,9 +24,11 @@ import { dshHome, userHome } from "../../../shared/dsh-home.js";
 function canonicalPathForCompare(target: string): string {
   let real = resolve(target);
   try {
-    real = realpathSync(real);
-  } catch {
-    // 目标尚未落盘时退回 resolve 形式参与比较。
+    real = realpathSync.native(real);
+  } catch (error) {
+    // 只检查现存标记，尚未创建的候选不可能命中。
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return "";
   }
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
@@ -64,7 +66,7 @@ function assertMarkerFreeDir(
  */
 export function markerFreeTempParent() {
   const explicitTemp = ["TMPDIR", "TMP", "TEMP"].some((key) => process.env[key] !== undefined);
-  const parent = realpathSync(explicitTemp ? tmpdir() : "/var/tmp");
+  const parent = realpathSync.native(explicitTemp ? tmpdir() : "/var/tmp");
   const userHomePath = canonicalPathForCompare(userHome());
   const globalDshHomes = new Set([
     canonicalPathForCompare(dshHome()),
@@ -92,6 +94,17 @@ export function tempCatalogCache(ownRoot: (dir: string) => void) {
     }
     return file;
   };
+}
+
+/** Windows 普通用户可能无创建符号链接的权限，改用同样可解析的目录联接。 */
+export function linkDirectory(target: string, link: string) {
+  try {
+    symlinkSync(target, link, "dir");
+  } catch (error) {
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+      throw error;
+    symlinkSync(target, link, "junction");
+  }
 }
 
 /**

@@ -363,6 +363,20 @@ await ctx.wsMcpManager.registerServer({
 
 ## Data and Security
 
+### Editing and moving one server
+
+Quick Add records the original project and server name when editing begins. After switching sessions, refresh and reopen the editor. Renaming or moving creates the destination before deleting the source. Switching sessions, editing a draft or cancelling the editor does not cancel a submitted save. If deletion fails, Quick Add keeps the draft and refreshes the list if the session is unchanged. Check both locations and remove duplicates manually after verifying the new configuration. For servers with credentials, create a new entry manually, supply the credentials and verify it before removing the original.
+
+For project writes to `/api/dsh-mcp/servers`, send `scope: "project"` and the project directory `cwd` in the POST body. PATCH and DELETE take `scope`, `name` and `cwd` in the query. Missing or invalid project directories return 400. The stdio form sends the child process directory as `serverCwd`, using `null` to clear it. The server trims surrounding whitespace from `serverCwd` and rejects blank strings with HTTP 400. Omitting both directory fields from a PATCH body keeps the existing value. HTTP servers never store a child process directory.
+
+A project POST can include both `cwd` and `serverCwd` in the body. The query parameter `cwd` can also locate the project. If both locations are given, they must resolve to the same directory. The resolved project root must exclude the user home and avoid collisions with global configuration. Even if `.dsh` does not yet exist, the check resolves directory links and Windows short names in its existing ancestors. On global POST and all PATCH requests, `cwd` and `serverCwd` in the body both denote the child process directory. Sending both returns 400.
+
+Legacy stdio POST bodies with only `cwd` use it for the child process and, for project writes, to locate the project. Global writes leave the session unchanged. A POST query with only `cwd` can locate the project without setting a child directory. Legacy PATCH bodies use `cwd` only for the child process. Refresh after upgrading the host. Old pages that omit the project directory on deletion will receive an error.
+
+A PATCH that enables a server saves its configuration before updating the user’s disable settings. If the second write fails, the request returns 400. The saved configuration remains in place and the request starts no new connection. Check both settings and resolve the storage error before retrying the connection.
+
+### Storing configuration and disable settings
+
 - Server and tool disable settings share `user-state.json`. A missing file means an empty initial state.
   A read error, malformed JSON, invalid structure or unsupported version stops initialization.
   The file may omit `version` or set it to `1`. The plugin remains unavailable and does not recover

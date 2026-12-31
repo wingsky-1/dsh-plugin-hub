@@ -6,7 +6,7 @@
  */
 
 import { el } from "../core/dom.ts";
-import { api, cwdQueryOf, assertActionSession } from "../core/api.ts";
+import { api, assertActionSession } from "../core/api.ts";
 import { t } from "../../../../../shared/client/i18n.js";
 import type { McpState, UiActions } from "../core/state.ts";
 import type { McpManagerServerInput, McpServerListEntry } from "../../shared/interface.ts";
@@ -118,9 +118,8 @@ export function readForm(state: McpState): McpManagerServerInput {
 
 /** 重置表单为默认值。 */
 export function resetForm(state: McpState): void {
-  state.editingName = undefined;
-  state.editingGeneration = undefined;
-  state.editing = undefined;
+  state.draftGeneration++;
+  state.editingSource = undefined;
   if (state.formName === undefined) return;
   state.formName.value = "";
   state.formScope!.value =
@@ -157,20 +156,20 @@ export function fillKvField(
 
 /** 用服务器数据填充表单（编辑模式）。 */
 export function fillForm(state: McpState, fill: McpServerListEntry): void {
-  // C1 链路修复：不再调 resetForm()——resetForm 会清空 editingName，导致
+  // C1 链路修复：不再调 resetForm()——resetForm 会清空 editingSource，导致
   // beginEdit 设置的编辑态丢失、saveForm 恒走 POST → 宿主抛 already exists
-  // （编辑保存整体坏死）。表单元素由 buildQuickAdd 按 state.editing 构建，
-  // 此处仅覆盖字段值，编辑态（editingName）保持 beginEdit 设定。
+  // （编辑保存整体坏死）。表单元素由 buildQuickAdd 按 state.editingSource 构建，
+  // 此处仅覆盖字段值，编辑态（editingSource）保持 beginEdit 设定。
   if (fill.name !== undefined) state.formName!.value = fill.name;
   state.formTransport!.value = fill.transport ?? "stdio";
-  if (fill.command !== undefined) state.formCommand!.value = fill.command;
-  if (Array.isArray(fill.args)) state.formArgs!.value = fill.args.join(", ");
+  state.formCommand!.value = fill.command ?? "";
+  state.formArgs!.value = fill.args?.join(", ") ?? "";
   // #770-A3：投影省略 env/headers（缺键）时表单清零——残留旧值会被 readForm
   // 原样读回并 PATCH 落盘（占位符同理）；缺键在宿主即「沿用既有」。
   fillKvField(state.formEnv, fill.env, "=");
-  if (fill.cwd !== undefined) state.formCwd!.value = fill.cwd;
+  state.formCwd!.value = fill.cwd ?? "";
   // url 投影为 B8 脱敏展示值（含占位符时仅展示用，保存时由 saveForm 省略，见上）。
-  if (fill.url !== undefined) state.formUrl!.value = fill.url;
+  state.formUrl!.value = fill.url ?? "";
   fillKvField(state.formHeaders, fill.headers, ": ");
   // C1 enabled 回填：resetForm 强制 checked=true，编辑 enabled:false 的服务器
   // 必须回填，否则保存时被静默重新启用并自动连接（宿主 update 分支）。
@@ -185,12 +184,12 @@ export function isMigratedEdit(
   server: McpManagerServerInput,
   payload: Record<string, unknown>,
 ): boolean {
-  const editingName = state.editingName;
-  if (editingName === undefined) return false;
+  const source = state.editingSource;
+  if (!source) return false;
   const serverName = typeof server.name === "string" ? server.name : "";
-  if (editingName !== serverName) return true;
-  const editScope = state.editing?.scope;
-  return editScope !== undefined && editScope !== payload.scope;
+  return (
+    source.name !== serverName || (source.scope !== undefined && source.scope !== payload.scope)
+  );
 }
 
 /** 投影 URL 含占位符时是否必须中止保存：迁移 POST 与新建都无既有可沿用 → 中止提示重填。 */
@@ -221,42 +220,111 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 /** 整表可能被投影省略的两张凭据表（清扫面）。 */
 const PROJECTION_TABLES: readonly ("env" | "headers")[] = ["env", "headers"];
 
-/** 是否处于编辑态（editingName 已设）。 */
+/** 是否处于编辑态（editingSource 已设）。 */
 export function isEditing(state: McpState): boolean {
-  return state.editingName !== undefined;
+  return state.editingSource !== undefined;
 }
 
-/** 保存表单（新增或更新）。 */
-export async function saveForm(state: McpState, actions: UiActions): Promise<void> {
+/** 只有会话和对应列表都已解析才可使用项目根。 */
+function projectCwd(state: McpState): string | undefined {
+  if (!state.sessionResolved || !state.currentCwd?.trim() || !state.projectRoot?.trim())
+    return undefined;
+  return state.projectRoot;
+}
+
+type SaveSnapshot = Readonly<{
+  mode: "create" | "patch" | "migrate";
+  endpoint: string;
+  scope: string;
+  cwd: string | undefined;
+  source: McpState["editingSource"];
+  sessionGeneration: number;
+  draftGeneration: number;
+  body: string;
+}>;
+
+function validateSave(state: McpState, scope: string, source: SaveSnapshot["source"]): void {
+  assertActionSession(state, scope, source?.sessionGeneration ?? state.sessionGeneration);
+  const root = projectCwd(state);
+  if (scope === "project" && root === undefined) throw new Error(t("sessionUnavailable"));
+  if (source?.scope === "project" && (root === undefined || source.cwd !== root))
+    throw new Error(t("sessionUnavailable"));
+}
+
+function checkedSource(state: McpState): McpState["editingSource"] {
+  const source = state.editingSource;
+  if (
+    source &&
+    ((source.scope !== "project" && source.scope !== "global") ||
+      source.sessionGeneration === undefined)
+  )
+    throw new Error(t("sessionUnavailable"));
+  return source;
+}
+
+/** 同步捕获请求。表单值序列化后不再持有控件、对象或凭据表的引用。 */
+export function saveSnapshot(
+  state: McpState,
+  server: McpManagerServerInput,
+  payload: Record<string, unknown>,
+): SaveSnapshot {
+  const source = checkedSource(state);
+  const scope = typeof payload.scope === "string" ? payload.scope : formScopeValue(state);
+  const mode = isMigratedEdit(state, server, payload) ? "migrate" : source ? "patch" : "create";
+  const cwd = scope === "project" ? projectCwd(state) : undefined;
+  // 有凭据的迁移在执行面统一给出 M7 手工迁移指引。
+  if (mode !== "migrate" || !source?.hasSecrets) validateSave(state, scope, source);
+  const body = mode !== "patch" && cwd !== undefined ? { ...payload, cwd } : payload;
+  return Object.freeze({
+    mode,
+    source,
+    scope,
+    cwd,
+    sessionGeneration: state.sessionGeneration,
+    draftGeneration: state.draftGeneration,
+    endpoint: state.API.servers,
+    body: JSON.stringify(body),
+  });
+}
+
+function formSnapshot(state: McpState): SaveSnapshot {
   const server = readForm(state);
-  const generation = state.sessionGeneration;
+  const { cwd, ...fields } = server;
+  const scope = formScopeValue(state);
+  const payload: Record<string, unknown> = { ...fields, scope };
+  if (server.transport === "stdio") payload.serverCwd = cwd ?? null;
+  if (isProjectionValue(payload.url)) {
+    if (urlPlaceholderBlocks(state, server, payload) && !state.editingSource?.hasSecrets)
+      throw new Error("URL 含脱敏占位符，请重填真实 URL 后再保存");
+    delete payload.url;
+  }
+  stripProjectionTables(payload);
+  return saveSnapshot(state, server, payload);
+}
+
+function setSaving(state: McpState, saving: boolean): void {
+  state.saving = saving;
+  if (state.saveButton) state.saveButton.disabled = saving;
+}
+
+export async function saveForm(state: McpState, actions: UiActions): Promise<void> {
+  if (state.saving) return;
+  setSaving(state, true);
   try {
-    const payload: Record<string, unknown> = {
-      ...server,
-      scope: formScopeValue(state),
-      ...currentCwdBody(state),
-    };
-    // #770-A3：投影 URL（含占位符）永不进入写路径——PATCH 省略即沿用既有；
-    // 迁移 POST 无既有可保，含占位符即中止并提示重填真值。
-    const urlIsProjection = typeof payload.url === "string" && isProjectionValue(payload.url);
-    if (urlIsProjection && urlPlaceholderBlocks(state, server, payload)) {
-      window.alert(t("saveFail", { msg: "URL 含脱敏占位符，请重填真实 URL 后再保存" }));
-      return;
-    }
-    if (urlIsProjection) delete payload.url;
-    // env/headers 占位符同理（投影本不下发占位符，此处防手工粘贴/直调污染写路径）。
-    stripProjectionTables(payload);
-    if (!(await performSaveRequest(state, server, payload))) return;
-    if (state.sessionGeneration !== generation) return;
-    resetForm(state);
-    await actions.refresh();
+    const snapshot = formSnapshot(state);
+    const result = await performSaveRequest(snapshot);
+    if (result === false || state.sessionGeneration !== snapshot.sessionGeneration) return;
+    if (result === true && state.draftGeneration === snapshot.draftGeneration) resetForm(state);
+    await actions.refresh(true);
   } catch (error) {
     window.alert(t("saveFail", { msg: error instanceof Error ? error.message : String(error) }));
+  } finally {
+    setSaving(state, false);
   }
 }
 
 /** JSON 写请求的公共 init（PATCH / POST 共用）。 */
-export function jsonWriteInit(payload: Record<string, unknown>): {
+export function jsonWriteInit(payload: Record<string, unknown> | string): {
   method: "POST" | "PATCH";
   headers: Record<string, string>;
   body: string;
@@ -264,65 +332,54 @@ export function jsonWriteInit(payload: Record<string, unknown>): {
   return {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
+    body: typeof payload === "string" ? payload : JSON.stringify(payload),
   };
 }
 
-/**
- * 保存执行面（三种落点）与中止信号。
- * C11 迁移式保存：宿主 PATCH 按 (scope,name) 定位且强制沿用定位名——编辑改名/改归属
- * 会 404 not found 无引导。先 POST 新条目再 DELETE 旧条目，任何失败即抛（保留原条目，
- * 由 saveForm 的 catch alert），避免半迁移脏数据。
- * @returns false = 已中止（大声失败），调用方不得 resetForm / refresh。
- */
-export async function performSaveRequest(
-  state: McpState,
-  server: McpManagerServerInput,
-  payload: Record<string, unknown>,
-): Promise<boolean> {
-  if (isMigratedEdit(state, server, payload)) {
-    // #770-L2：改名/改归属迁移丢 stdio 秘密——POST 新条目无既有可沿用，
-    // 省略的 env/headers 即永久丢失。M7 大声失败：原条目有秘密时无条件中止
-    // （表单即便已填值也不放行：payload 完整值放行本次不做，保持 fail-closed）。
-    // 文案须指引手动路径（新建同名条目填真值后删旧条目），不得承诺“重填后保存”
-    // ——无条件拦截下该后续路径不存在，旧文案误导。
-    if (state.editing?.hasSecrets === true) {
-      window.alert(
-        t("saveFail", {
-          msg: "改名/改归属迁移不会带入原有凭据，请新建同名条目并填写真实凭据，确认可用后再删除旧条目",
-        }),
-      );
-      return false;
+function sourceUrl(endpoint: string, source: NonNullable<SaveSnapshot["source"]>): string {
+  const cwd = source.cwd === undefined ? "" : "&cwd=" + encodeURIComponent(source.cwd);
+  return endpoint + "?name=" + encodeURIComponent(source.name) + "&scope=" + source.scope + cwd;
+}
+
+/** false 表示写入前中止，partial 表示目标已创建、删除源失败。 */
+export async function performSaveRequest(snapshot: SaveSnapshot): Promise<boolean | "partial"> {
+  const { mode, source, endpoint, body } = snapshot;
+  if (mode === "patch") {
+    await api(sourceUrl(endpoint, source!), { ...jsonWriteInit(body), method: "PATCH" });
+    return true;
+  }
+  // M7：迁移无法还原投影省略的凭据，即使重填也不放行。
+  if (source?.hasSecrets) {
+    window.alert(
+      t("saveFail", {
+        msg: "改名/改归属迁移不会带入原有凭据，请新建同名条目并填写真实凭据，确认可用后再删除旧条目",
+      }),
+    );
+    return false;
+  }
+  await api(endpoint, jsonWriteInit(body));
+  if (mode === "migrate") {
+    try {
+      await api(sourceUrl(endpoint, source!), { method: "DELETE" });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      window.alert(t("migrationPartial", { msg }));
+      return "partial";
     }
-    await api<unknown>(state.API.servers, jsonWriteInit(payload));
-    await api<unknown>(
-      `${state.API.servers}?name=${encodeURIComponent(state.editingName ?? "")}&scope=${state.editing?.scope}`,
-      { method: "DELETE" },
-    );
-    return true;
   }
-  if (isEditing(state)) {
-    assertActionSession(
-      state,
-      formScopeValue(state),
-      state.editingGeneration ?? state.sessionGeneration,
-    );
-    const query = `name=${encodeURIComponent(state.editingName ?? "")}&scope=${formScopeValue(state)}`;
-    await api<unknown>(`${state.API.servers}?${query}${cwdQueryOf(state)}`, {
-      ...jsonWriteInit(payload),
-      method: "PATCH",
-    });
-    return true;
-  }
-  await api<unknown>(state.API.servers, jsonWriteInit(payload));
   return true;
 }
 
 /** 进入编辑模式：填充表单，切换到快速接入 tab。 */
 export function beginEdit(state: McpState, actions: UiActions, server: McpServerListEntry): void {
-  state.editingName = server.name;
-  state.editingGeneration = state.sessionGeneration;
-  state.editing = server;
+  state.draftGeneration++;
+  state.editingSource = Object.freeze({
+    name: server.name,
+    scope: server.scope,
+    cwd: server.scope === "project" ? projectCwd(state) : undefined,
+    sessionGeneration: state.sessionGeneration,
+    hasSecrets: server.hasSecrets === true,
+  });
   actions.switchTab("quick");
   fillForm(state, server);
   if (state.formScope !== undefined && (server.scope === "project" || server.scope === "global")) {
@@ -340,17 +397,23 @@ export function buildQuickAdd(state: McpState, actions: UiActions): HTMLElement 
 
   // 表单
   const form = el("section", { class: "dm-section" });
+  const markDraft = () => {
+    state.draftGeneration++;
+  };
+  markDraft();
+  form.addEventListener("input", markDraft);
+  form.addEventListener("change", markDraft);
   form.appendChild(el("h3", { id: "dm-form-title", text: t("addServer") }));
   state.formName = el("input", {
     id: "dm-f-name",
     placeholder: "context7",
-    value: state.editing?.name ?? "",
+    value: state.editingSource?.name ?? "",
   });
   state.formScope = el("select", { id: "dm-f-scope" });
   state.formScope!.appendChild(el("option", { value: "project", text: t("scopeProjectOpt") }));
   state.formScope!.appendChild(el("option", { value: "global", text: t("scopeGlobalOpt") }));
   state.formScope!.value =
-    state.editing?.scope ??
+    state.editingSource?.scope ??
     (state.projectRoot !== undefined && state.projectRoot !== "" ? "project" : "global");
   state.formTransport = el("select", { id: "dm-f-transport" });
   state.formTransport!.appendChild(el("option", { value: "stdio", text: t("transportStdioOpt") }));
@@ -432,6 +495,8 @@ export function buildQuickAdd(state: McpState, actions: UiActions): HTMLElement 
     text: t("save"),
     onclick: () => void saveForm(state, actions),
   });
+  state.saveButton = save;
+  save.disabled = state.saving;
   const cancel = el("button", {
     text: t("cancelEdit"),
     onclick: () => resetForm(state),

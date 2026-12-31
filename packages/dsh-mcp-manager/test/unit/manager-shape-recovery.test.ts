@@ -274,7 +274,7 @@ describe("#1120 resumeReconnect 非强制可用性恢复", () => {
     mkdirSync(subdir, { recursive: true });
     // 并发可变字段被改成别的 root：本次调用仍须用请求 cwd 解析出的 root。
     manager.projectRoot = MIDDLEWARE_GLOBAL_ROOT;
-    const expected = realpathSync(projRoot);
+    const expected = realpathSync.native(projRoot);
     await manager.resumeReconnect(subdir);
     expect(calls.some((c) => c[0] === "projectUnitFor" && c[1] === expected)).toBe(true);
     expect(calls.some((c) => c[0] === "projectUnitFor" && c[1] === MIDDLEWARE_GLOBAL_ROOT)).toBe(

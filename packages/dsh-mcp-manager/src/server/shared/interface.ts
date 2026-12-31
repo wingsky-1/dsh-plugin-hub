@@ -91,6 +91,7 @@ export {
   legacyProjectConfigFile,
   mcpManagerHome,
   projectConfigFile,
+  realpathWithMissing,
   statsFile,
   userStatePath,
   versionFile,

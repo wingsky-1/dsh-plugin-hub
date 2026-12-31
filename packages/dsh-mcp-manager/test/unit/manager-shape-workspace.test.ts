@@ -1,12 +1,12 @@
 /** Manager 方法面的自然职责测试与专属fixture。 */
 
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { fakeToolsService } from "../helpers.ts";
+import { linkDirectory, fakeToolsService } from "../helpers.ts";
 
 import type { MiddlewareHost } from "../../src/server/connection/runtime/deps.ts";
 
@@ -136,7 +136,7 @@ describe("#770 B2：symlink 双拼写收敛到同一项目根", () => {
       mkdirSync(join(realProj, ".git"), { recursive: true });
       mkdirSync(join(realProj, "sub"), { recursive: true });
       const linkProj = join(base, "link-proj");
-      symlinkSync(realProj, linkProj, "dir");
+      linkDirectory(realProj, linkProj);
       return await body({
         base,
         realProj,
@@ -153,7 +153,9 @@ describe("#770 B2：symlink 双拼写收敛到同一项目根", () => {
   it("symlink 拼写仍发现同一项目", async () => {
     await symlinkFixture(async ({ realProj, linkCwd }) => {
       // 两侧 realpath 对比：发现透过 symlink 不丢标记，只拼写不同。
-      expect(realpathSync(await findProjectRoot(linkCwd))).toBe(realpathSync(realProj));
+      expect(realpathSync.native(await findProjectRoot(linkCwd))).toBe(
+        realpathSync.native(realProj),
+      );
     });
   });
 
@@ -162,7 +164,7 @@ describe("#770 B2：symlink 双拼写收敛到同一项目根", () => {
       const fromReal = await normalizedProjectRoot(realCwd);
       const fromLink = await normalizedProjectRoot(linkCwd);
       expect(fromLink).toBe(fromReal);
-      expect(fromLink).toBe(realpathSync(realProj));
+      expect(fromLink).toBe(realpathSync.native(realProj));
     });
   });
 

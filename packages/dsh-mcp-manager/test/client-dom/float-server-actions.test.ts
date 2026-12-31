@@ -267,13 +267,13 @@ describe("servers：禁用与删除动作", () => {
 
   it("disableAction：正在编辑该条目才 resetForm（编辑别的条目不动表单）", async () => {
     const s = createState();
-    s.editingName = "ctx7";
+    s.editingSource = { name: "ctx7", scope: "global", sessionGeneration: 0, hasSecrets: false };
     const a1 = makeActions();
     await disableAction(entry(), s, a1.actions, "", "").run();
     expect(a1.calls).toEqual(["resetForm", "refresh"]);
 
     const s2 = createState();
-    s2.editingName = "other";
+    s2.editingSource = { name: "other", scope: "global", sessionGeneration: 0, hasSecrets: false };
     const a2 = makeActions();
     await disableAction(entry(), s2, a2.actions, "", "").run();
     expect(a2.calls).toEqual(["refresh"]);
@@ -306,13 +306,13 @@ describe("servers：禁用与删除动作", () => {
 
   it("deleteAction：正在编辑该条目才 resetForm", async () => {
     const s = createState();
-    s.editingName = "ctx7";
+    s.editingSource = { name: "ctx7", scope: "global", sessionGeneration: 0, hasSecrets: false };
     const a1 = makeActions();
     await deleteAction(entry(), s, a1.actions, "").run();
     expect(a1.calls).toEqual(["resetForm", "refresh"]);
 
     const s2 = createState();
-    s2.editingName = "other";
+    s2.editingSource = { name: "other", scope: "global", sessionGeneration: 0, hasSecrets: false };
     const a2 = makeActions();
     await deleteAction(entry(), s2, a2.actions, "").run();
     expect(a2.calls).toEqual(["refresh"]);

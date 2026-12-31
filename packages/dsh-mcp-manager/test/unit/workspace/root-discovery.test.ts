@@ -7,10 +7,10 @@
  *
  * 产物零污染：每个用例自建 mkdtemp 目录并在 afterEach 清理，不写仓库内任何路径。
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { markerFreeTempParent, tempDshHome } from "../../helpers.ts";
+import { linkDirectory, markerFreeTempParent, tempDshHome } from "../../helpers.ts";
 
 const { findProjectRoot, normalizedProjectRoot } =
   await import("../../../src/server/workspace/interface.ts");
@@ -143,7 +143,7 @@ describe("findProjectRoot 标记发现（#1137 D02）", () => {
     const deep = join(real, "src");
     mkdirSync(deep, { recursive: true });
     const link = join(root, "link-proj");
-    symlinkSync(real, link);
+    linkDirectory(real, link);
     const viaLink = join(link, "src");
 
     const viaReal = await normalizedProjectRoot(deep);
@@ -187,7 +187,7 @@ describe("markerFreeTempParent 全局 home 排除（模拟 Windows TEMP 位于 h
       mkdirSync(customDshHome);
       process.env.DSH_HOME = customDshHome;
 
-      expect(markerFreeTempParent()).toBe(realpathSync(tempRoot));
+      expect(markerFreeTempParent()).toBe(realpathSync.native(tempRoot));
 
       // home 与 TEMP 之间的非全局 .dsh 不是全局家目录，仍须判红（未放宽非全局标记）。
       const nonGlobalDsh = join(fakeUserHome, "AppData", ".dsh");
@@ -204,7 +204,7 @@ describe("markerFreeTempParent 全局 home 排除（模拟 Windows TEMP 位于 h
       // win32 短名/大小写拼写差异：USERPROFILE 大写拼写与 realpath 不同仍判同一 home。
       if (process.platform === "win32") {
         process.env.USERPROFILE = fakeUserHome.toUpperCase();
-        expect(markerFreeTempParent()).toBe(realpathSync(tempRoot));
+        expect(markerFreeTempParent()).toBe(realpathSync.native(tempRoot));
       }
     } finally {
       for (const [key, value] of prev) {

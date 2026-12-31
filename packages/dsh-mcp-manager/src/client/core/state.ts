@@ -41,11 +41,20 @@ export interface McpState {
   /** 各状态计数。 */
   counts: McpCounts;
   refreshError: string | undefined;
-  /** 正在编辑的服务器名称（undefined 表示新建）。 */
-  editingName: string | undefined;
-  /** 正在编辑的服务器原始数据。 */
-  editing: McpServerListEntry | undefined;
-  editingGeneration: number | undefined;
+  /** beginEdit 时冻结，列表刷新和表单变更均不能改写原目标。 */
+  editingSource:
+    | Readonly<{
+        name: string;
+        scope: string;
+        cwd?: string;
+        sessionGeneration: number;
+        hasSecrets: boolean;
+      }>
+    | undefined;
+  /** 独立于会话代数，编辑切换、取消、重建、继续输入都使旧保存失去清表权限。 */
+  draftGeneration: number;
+  saving: boolean;
+  saveButton: HTMLButtonElement | undefined;
 
   // 表单 DOM 引用
   formName: HTMLInputElement | undefined;
@@ -98,9 +107,10 @@ export function createState(): McpState {
     pending: new Map(),
     counts: {},
     refreshError: undefined,
-    editingName: undefined,
-    editing: undefined,
-    editingGeneration: undefined,
+    editingSource: undefined,
+    draftGeneration: 0,
+    saving: false,
+    saveButton: undefined,
     formName: undefined,
     formScope: undefined,
     formTransport: undefined,

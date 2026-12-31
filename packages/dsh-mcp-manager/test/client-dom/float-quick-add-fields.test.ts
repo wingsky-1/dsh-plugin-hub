@@ -344,10 +344,10 @@ describe("quick-add：fillForm 回填", () => {
 });
 
 describe("quick-add：迁移判据", () => {
-  it("isEditing：editingName 已设即为编辑态", () => {
+  it("isEditing：editingSource 已设即为编辑态", () => {
     const s = builtState();
     expect(isEditing(s)).toBe(false);
-    s.editingName = "a";
+    s.editingSource = { name: "a", scope: "global", sessionGeneration: 0, hasSecrets: false };
     expect(isEditing(s)).toBe(true);
   });
 
@@ -358,22 +358,22 @@ describe("quick-add：迁移判据", () => {
   });
 
   it("isMigratedEdit：同名同 scope 判假（PATCH 按 (scope,name) 定位得住）", () => {
-    const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
+    const s = builtState({ editing: entry({ name: "a", scope: "global" }) });
     expect(isMigratedEdit(s, { name: "a", transport: "stdio" }, { scope: "global" })).toBe(false);
   });
 
   it("isMigratedEdit：改名判真（PATCH 会 404，必须走 POST+DELETE）", () => {
-    const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
+    const s = builtState({ editing: entry({ name: "a", scope: "global" }) });
     expect(isMigratedEdit(s, { name: "b", transport: "stdio" }, { scope: "global" })).toBe(true);
   });
 
   it("isMigratedEdit：改归属判真", () => {
-    const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
+    const s = builtState({ editing: entry({ name: "a", scope: "global" }) });
     expect(isMigratedEdit(s, { name: "a", transport: "stdio" }, { scope: "project" })).toBe(true);
   });
 
   it("isMigratedEdit：editing 缺 scope 时同名判假（无定位信息可据）", () => {
-    const s = builtState({ editingName: "a" });
+    const s = builtState({ editing: entry({ name: "a", scope: undefined }) });
     expect(isMigratedEdit(s, { name: "a", transport: "stdio" }, { scope: "project" })).toBe(false);
   });
 
@@ -381,7 +381,6 @@ describe("quick-add：迁移判据", () => {
     const server = { name: "a", transport: "stdio" } as const;
     expect(urlPlaceholderBlocks(builtState(), server, { scope: "global" })).toBe(true);
     const editing = builtState({
-      editingName: "a",
       editing: entry({ name: "a", scope: "global" }),
     });
     expect(urlPlaceholderBlocks(editing, server, { scope: "global" })).toBe(false);

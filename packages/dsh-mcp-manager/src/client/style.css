@@ -935,7 +935,8 @@ html.dark,
 }
 .dm-form {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* 表单控件的固有宽度不能撑开网格，否则目录字段在窄屏上会被截断。 */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
   max-width: 640px;
 }
@@ -948,6 +949,7 @@ html.dark,
   gap: 4px;
 }
 .dm-field label {
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--dsw-alias-label-secondary, #525866);
   font-weight: 600;

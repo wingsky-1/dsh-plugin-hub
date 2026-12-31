@@ -26,9 +26,11 @@
  */
 import {
   beginEdit,
+  isEditing,
   buildQuickAdd,
   jsonWriteInit,
   performSaveRequest,
+  saveSnapshot,
   resetForm,
   saveForm,
 } from "../../src/client/float/quick-add.ts";
@@ -93,7 +95,9 @@ describe("quick-add：保存三种落点", () => {
 
   it("新建：单发 POST 到 servers 端点", async () => {
     const s = builtState();
-    const ok = await performSaveRequest(s, { name: "a", transport: "stdio" }, { name: "a" });
+    const ok = await performSaveRequest(
+      saveSnapshot(s, { name: "a", transport: "stdio" }, { name: "a" }),
+    );
     expect(ok).toBe(true);
     expect(fetchFake.calls).toEqual([
       { url: "/api/dsh-mcp/servers", method: "POST", body: '{"name":"a"}' },
@@ -101,12 +105,10 @@ describe("quick-add：保存三种落点", () => {
   });
 
   it("编辑（同名同 scope）：PATCH 按 (scope,name) 定位", async () => {
-    const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
+    const s = builtState({ editing: entry({ name: "a", scope: "global" }) });
     s.formScope!.value = "global";
     const ok = await performSaveRequest(
-      s,
-      { name: "a", transport: "stdio" },
-      { name: "a", scope: "global" },
+      saveSnapshot(s, { name: "a", transport: "stdio" }, { name: "a", scope: "global" }),
     );
     expect(ok).toBe(true);
     expect(fetchFake.calls).toEqual([
@@ -119,22 +121,18 @@ describe("quick-add：保存三种落点", () => {
   });
 
   it("编辑：名称与 scope 都被 URL 编码", async () => {
-    const s = builtState({ editingName: "a b", editing: entry({ name: "a b", scope: "global" }) });
+    const s = builtState({ editing: entry({ name: "a b", scope: "global" }) });
     s.formScope!.value = "global";
     await performSaveRequest(
-      s,
-      { name: "a b", transport: "stdio" },
-      { name: "a b", scope: "global" },
+      saveSnapshot(s, { name: "a b", transport: "stdio" }, { name: "a b", scope: "global" }),
     );
     expect(fetchFake.calls[0]!.url).toBe("/api/dsh-mcp/servers?name=a%20b&scope=global");
   });
 
   it("迁移（改名）：先 POST 新条目再 DELETE 旧条目，顺序不可颠倒", async () => {
-    const s = builtState({ editingName: "a", editing: entry({ name: "a", scope: "global" }) });
+    const s = builtState({ editing: entry({ name: "a", scope: "global" }) });
     const ok = await performSaveRequest(
-      s,
-      { name: "b", transport: "stdio" },
-      { name: "b", scope: "global" },
+      saveSnapshot(s, { name: "b", transport: "stdio" }, { name: "b", scope: "global" }),
     );
     expect(ok).toBe(true);
     expect(fetchFake.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
@@ -145,13 +143,10 @@ describe("quick-add：保存三种落点", () => {
 
   it("迁移且原条目有凭据：**无条件中止**，零请求且大声失败（M7）", async () => {
     const s = builtState({
-      editingName: "a",
       editing: entry({ name: "a", scope: "global", hasSecrets: true }),
     });
     const ok = await performSaveRequest(
-      s,
-      { name: "b", transport: "stdio" },
-      { name: "b", scope: "global" },
+      saveSnapshot(s, { name: "b", transport: "stdio" }, { name: "b", scope: "global" }),
     );
     expect(ok).toBe(false);
     expect(fetchFake.calls).toHaveLength(0);
@@ -162,13 +157,10 @@ describe("quick-add：保存三种落点", () => {
 
   it("迁移且原条目无凭据：放行", async () => {
     const s = builtState({
-      editingName: "a",
       editing: entry({ name: "a", scope: "global", hasSecrets: false }),
     });
     const ok = await performSaveRequest(
-      s,
-      { name: "b", transport: "stdio" },
-      { name: "b", scope: "global" },
+      saveSnapshot(s, { name: "b", transport: "stdio" }, { name: "b", scope: "global" }),
     );
     expect(ok).toBe(true);
     expect(fetchFake.calls).toHaveLength(2);
@@ -176,11 +168,15 @@ describe("quick-add：保存三种落点", () => {
 
   it("迁移时 DELETE 用**原归属**而非新归属（旧条目就位在原 scope 上）", async () => {
     const s = builtState({
-      editingName: "a",
       editing: entry({ name: "a", scope: "project" }),
+      currentCwd: "/A",
+      projectRoot: "/A",
+      sessionResolved: true,
     });
-    await performSaveRequest(s, { name: "a", transport: "stdio" }, { name: "a", scope: "global" });
-    expect(fetchFake.calls[1]!.url).toBe("/api/dsh-mcp/servers?name=a&scope=project");
+    await performSaveRequest(
+      saveSnapshot(s, { name: "a", transport: "stdio" }, { name: "a", scope: "global" }),
+    );
+    expect(fetchFake.calls[1]!.url).toBe("/api/dsh-mcp/servers?name=a&scope=project&cwd=%2FA");
   });
 });
 
@@ -194,7 +190,7 @@ describe("quick-add：saveForm 全链路", () => {
     expect(fetchFake.calls).toHaveLength(1);
     expect(calls).toEqual(["refresh"]);
     // resetForm 已把编辑态与表单清空
-    expect(s.editingName).toBeUndefined();
+    expect(s.editingSource?.name).toBeUndefined();
     expect(s.formName!.value).toBe("");
     expect(s.formCommand!.value).toBe("");
   });
@@ -226,7 +222,6 @@ describe("quick-add：saveForm 全链路", () => {
 
   it("投影 URL 含占位符但走 PATCH（既有可沿用）：省略 url 字段后放行", async () => {
     const s = builtState({
-      editingName: "a",
       editing: entry({ name: "a", scope: "global" }),
     });
     s.formScope!.value = "global";
@@ -262,8 +257,8 @@ describe("quick-add：saveForm 全链路", () => {
     expect(Object.hasOwn(body, "env")).toBe(false);
   });
 
-  it("有 currentCwd 时 payload 带 cwd（宿主据此切换项目级 MCP）", async () => {
-    const s = builtState({ currentCwd: "/w" });
+  it("项目新建 payload 带 cwd 固定项目", async () => {
+    const s = builtState({ currentCwd: "/w", sessionResolved: true, projectRoot: "/w" });
     s.formName!.value = "a";
     s.formCommand!.value = "npx";
     const { actions } = makeActions();
@@ -273,7 +268,7 @@ describe("quick-add：saveForm 全链路", () => {
   });
 
   it("scope 由表单决定并进 payload", async () => {
-    const s = builtState();
+    const s = builtState({ currentCwd: "/w", sessionResolved: true, projectRoot: "/w" });
     s.formName!.value = "a";
     s.formCommand!.value = "npx";
     s.formScope!.value = "project";
@@ -286,7 +281,7 @@ describe("quick-add：saveForm 全链路", () => {
 
 describe("quick-add：resetForm 与 beginEdit", () => {
   it("resetForm：清编辑态 + 清空全部字段 + transport 回落 stdio + enabled 回勾", () => {
-    const s = builtState({ editingName: "a", editing: entry(), projectRoot: "/p" });
+    const s = builtState({ editing: entry({ name: "a" }), projectRoot: "/p" });
     s.formName!.value = "a";
     s.formCommand!.value = "npx";
     s.formArgs!.value = "-y";
@@ -299,8 +294,8 @@ describe("quick-add：resetForm 与 beginEdit", () => {
 
     resetForm(s);
 
-    expect(s.editingName).toBeUndefined();
-    expect(s.editing).toBeUndefined();
+    expect(isEditing(s)).toBe(false);
+    expect(s.editingSource).toBeUndefined();
     expect(s.formName!.value).toBe("");
     expect(s.formCommand!.value).toBe("");
     expect(s.formArgs!.value).toBe("");
@@ -339,19 +334,27 @@ describe("quick-add：resetForm 与 beginEdit", () => {
 
   it("resetForm：表单未构建时只清编辑态，不抛", () => {
     const s = createState();
-    s.editingName = "a";
+    s.editingSource = { name: "a", scope: "global", sessionGeneration: 0, hasSecrets: false };
     expect(() => {
       resetForm(s);
     }).not.toThrow();
-    expect(s.editingName).toBeUndefined();
+    expect(s.editingSource?.name).toBeUndefined();
   });
 
   it("beginEdit：设编辑态、切 quick tab、回填字段、改 scope、启用取消按钮", () => {
-    const s = builtState();
+    const s = builtState({ currentCwd: "/w", sessionResolved: true, projectRoot: "/w" });
     const { actions, calls } = makeActions();
     beginEdit(s, actions, entry({ name: "ctx7", scope: "project", command: "npx" }));
-    expect(s.editingName).toBe("ctx7");
-    expect(s.editing?.name).toBe("ctx7");
+    expect(isEditing(s)).toBe(true);
+    expect(s.editingSource?.name).toBe("ctx7");
+    expect(Object.isFrozen(s.editingSource)).toBe(true);
+    expect(s.editingSource).toEqual({
+      name: "ctx7",
+      scope: "project",
+      cwd: "/w",
+      sessionGeneration: 0,
+      hasSecrets: false,
+    });
     expect(calls).toContain("switchTab:quick");
     expect(s.formName!.value).toBe("ctx7");
     expect(s.formCommand!.value).toBe("npx");
@@ -409,7 +412,7 @@ describe("quick-add：buildQuickAdd 页面构建", () => {
     expect(builtState().formScope!.value).toBe("global");
   });
 
-  it("编辑态下构建：name 与 scope 预填（buildQuickAdd 按 state.editing 预填）", () => {
+  it("编辑态下构建：name 与 scope 预填（buildQuickAdd 按 state.editingSource 预填）", () => {
     const s = builtState({ editing: entry({ name: "ctx7", scope: "project" }) });
     expect(s.formName!.value).toBe("ctx7");
     expect(s.formScope!.value).toBe("project");
@@ -555,5 +558,192 @@ describe("quick-add：粘贴 JSON 导入", () => {
     button.dispatchEvent(new Event("click"));
     await settle();
     expect(calls).toEqual(["refresh"]);
+  });
+});
+
+describe("编辑迁移快照", () => {
+  function editing() {
+    const s = builtState({ currentCwd: "/A/sub", sessionResolved: true, projectRoot: "/A" });
+    const { actions, calls } = makeActions();
+    beginEdit(s, actions, entry({ name: "same", scope: "project", command: "node", cwd: "/C" }));
+    s.formScope!.value = "global";
+    return { s, actions, calls };
+  }
+
+  it.each(["unknown", "changed", "empty", "missingRoot"])(
+    "源项目 %s 首写前拒绝",
+    async (reason) => {
+      const { s, actions } = editing();
+      if (reason === "unknown") s.sessionResolved = false;
+      if (reason === "changed") {
+        s.sessionGeneration++;
+        s.currentCwd = "/B";
+        s.projectRoot = "/B";
+      }
+      if (reason === "empty") s.currentCwd = " ";
+      if (reason === "missingRoot") s.projectRoot = undefined;
+      await saveForm(s, actions);
+      expect(fetchFake.calls).toEqual([]);
+      expect(alerts).toEqual(["保存失败：当前项目会话已变化或不可用，请刷新后重试"]);
+      expect(s.editingSource?.name).toBe("same");
+    },
+  );
+
+  it.each(["create", "edit"])("目标项目未知时 %s 零请求", async (mode) => {
+    const s = builtState();
+    const { actions } = makeActions();
+    if (mode === "edit") beginEdit(s, actions, entry());
+    s.formScope!.value = "project";
+    await saveForm(s, actions);
+    expect(fetchFake.calls).toEqual([]);
+    expect(alerts).toHaveLength(1);
+  });
+
+  it.each(["other", "cancel", "session", "input"])(
+    "POST 等待时 %s 不改变删除对象或清空新草稿",
+    async (action) => {
+      const { s, actions, calls } = editing();
+      const pending = saveForm(s, actions);
+      expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST"]);
+      if (action === "other") beginEdit(s, actions, entry({ name: "other", scope: "project" }));
+      if (action === "cancel") resetForm(s);
+      if (action === "session") {
+        s.sessionGeneration++;
+        s.currentCwd = "/B";
+        s.projectRoot = "/B";
+      }
+      s.formName!.value = "draft";
+      if (action === "input") s.formName!.dispatchEvent(new Event("input", { bubbles: true }));
+      await pending;
+      expect(fetchFake.calls.map((c) => [c.method, c.url])).toEqual([
+        ["POST", "/api/dsh-mcp/servers"],
+        ["DELETE", "/api/dsh-mcp/servers?name=same&scope=project&cwd=%2FA"],
+      ]);
+      expect(JSON.parse(String(fetchFake.calls[0].body)).name).toBe("same");
+      expect(s.formName!.value).toBe("draft");
+      if (action === "other") {
+        expect(s.editingSource?.name).toBe("other");
+        expect(s.formCwd!.value).toBe("");
+      }
+      if (action === "session") expect(calls).toEqual(["switchTab:quick"]);
+      expect(alerts).toEqual([]);
+    },
+  );
+
+  it("重复提交和重建表单共享同一把锁", async () => {
+    const { s, actions } = editing();
+    const save = saveForm(s, actions);
+    const button = document.querySelector<HTMLButtonElement>(".dm-form-actions button")!;
+    expect(button.disabled).toBe(true);
+    const page = buildQuickAdd(s, actions);
+    const next = page.querySelector<HTMLButtonElement>(".dm-form-actions button")!;
+    expect(next.disabled).toBe(true);
+    await Promise.all([save, saveForm(s, actions)]);
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(next.disabled).toBe(false);
+  });
+
+  it("POST 失败保留旧服务并解锁；DELETE 失败说明部分成功与清理方式", async () => {
+    const { s, actions, calls } = editing();
+    const refreshes: Array<boolean | undefined> = [];
+    actions.refresh = async (fresh) => {
+      refreshes.push(fresh);
+      return true;
+    };
+    s.formName!.value = "draft";
+    fetchFake.failOnce();
+    await saveForm(s, actions);
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST"]);
+    expect(refreshes).toEqual([]);
+    const pending = saveForm(s, actions);
+    fetchFake.failOnce();
+    await pending;
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST", "POST", "DELETE"]);
+    expect(alerts).toEqual([
+      "保存失败：boom",
+      "新配置已创建，但旧配置删除失败（boom）。请检查目标与原位置并手动清理重复项。",
+    ]);
+    expect(s.editingSource?.name).toBe("same");
+    expect(s.formName!.value).toBe("draft");
+    expect(s.formCwd!.value).toBe("/C");
+    expect(calls).toEqual(["switchTab:quick"]);
+    expect(refreshes).toEqual([true]);
+    expect(s.saving).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>(".dm-form-actions button")!.disabled).toBe(
+      false,
+    );
+  });
+
+  it("迁移期间切换会话后 DELETE 失败仍提示部分成功，保留草稿且不刷新", async () => {
+    const { s, actions, calls } = editing();
+    const pending = saveForm(s, actions);
+    fetchFake.failOnce();
+    s.sessionGeneration++;
+    s.currentCwd = s.projectRoot = "/B";
+    s.formName!.value = "new draft";
+    await pending;
+    expect(fetchFake.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(alerts).toEqual([
+      "新配置已创建，但旧配置删除失败（boom）。请检查目标与原位置并手动清理重复项。",
+    ]);
+    expect(s.editingSource?.name).toBe("same");
+    expect(s.formName!.value).toBe("new draft");
+    expect(calls).toEqual(["switchTab:quick"]);
+    expect(s.saving).toBe(false);
+    expect(s.saveButton!.disabled).toBe(false);
+  });
+
+  it("编辑源冻结凭据标记，列表条目后续变化不能放行迁移", async () => {
+    const s = builtState();
+    const { actions } = makeActions();
+    const original = entry({ name: "source", command: "node", hasSecrets: true });
+    beginEdit(s, actions, original);
+    original.hasSecrets = false;
+    original.name = "changed";
+    s.formName!.value = "renamed";
+    await saveForm(s, actions);
+    expect(fetchFake.calls).toHaveLength(0);
+    expect(s.editingSource?.name).toBe("source");
+    expect(alerts[0]).toContain("新建同名条目");
+  });
+
+  it("M7 有凭据迁移只提示手工路径，不请求、不重置、不刷新", async () => {
+    const s = builtState();
+    const { actions, calls } = makeActions();
+    beginEdit(
+      s,
+      actions,
+      entry({ name: "same", scope: "global", hasSecrets: true, command: "node" }),
+    );
+    s.formName!.value = "draft";
+    await saveForm(s, actions);
+    expect(fetchFake.calls).toEqual([]);
+    expect(alerts).toEqual([expect.stringContaining("新建同名条目")]);
+    expect(s.editingSource?.name).toBe("same");
+    expect(s.formName!.value).toBe("draft");
+    expect(calls).toEqual(["switchTab:quick"]);
+    expect(s.saving).toBe(false);
+    expect(s.saveButton!.disabled).toBe(false);
+  });
+});
+
+describe("子进程目录与项目定位", () => {
+  it.each(["/C", ""])("stdio 创建、更新与改名分别表达目录 %j", async (cwd) => {
+    const s = builtState({ currentCwd: "/A/sub", sessionResolved: true, projectRoot: "/A" });
+    const { actions } = makeActions();
+    s.formName!.value = "same";
+    s.formCommand!.value = "node";
+    s.formCwd!.value = cwd;
+    await saveForm(s, actions);
+    for (const name of ["same", "new"]) {
+      beginEdit(s, actions, entry({ name: "same", scope: "project", command: "node", cwd: "/D" }));
+      s.formName!.value = name;
+      s.formCwd!.value = cwd;
+      await saveForm(s, actions);
+    }
+    const bodies = fetchFake.calls.slice(0, 3).map((c) => JSON.parse(String(c.body)));
+    expect(bodies.map((b) => b.serverCwd)).toEqual([cwd || null, cwd || null, cwd || null]);
+    expect(bodies.map((b) => b.cwd)).toEqual(["/A", undefined, "/A"]);
+    expect(fetchFake.calls[1].url).toBe("/api/dsh-mcp/servers?name=same&scope=project&cwd=%2FA");
   });
 });
