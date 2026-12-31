@@ -90,6 +90,8 @@ const pendingRootInits = new WeakMap<McpMiddleware, Map<string, InitTask>>();
  *   `units`（防迟到复活）。
  */
 interface InitTask {
+  /** 显式连接先保存用户状态，不能由同一次初始化抢先挂载。 */
+  explicit: Set<string>;
   promise: Promise<ProjectUnit | undefined>;
   cancelled: boolean;
 }
@@ -151,11 +153,11 @@ async function runRootInit(
   // 一律返回 undefined，既不派发连接也不把已拆单元当结果返回（防迟到复活）。
   if (!initOwned(registry, root, task) || self.units.get(root) !== unit) return undefined;
   // 后台惰性连接（fire-and-forget，不阻塞调用方）。单池（#767 笔 1a）后本层是唯一
-  // 连接路径：单元内**全部** enabled 服务器都归本层，不再有所有权过滤器。
+  // 连接路径。显式连接的目标由调用方在用户状态保存成功后启动。
   // #903 M4：浮空拒绝即 unhandled——失败记 warn（错因已由 connectInternal 落
   // entry.error，日志只记名，不重复泄露凭据面）。ensureConnected 内的登记在**任何
   // await 之前**同步完成（#1168 窗口 A），故此处返回时 in-flight 标记已在册。
-  launchBackgroundConnects(self, root, servers);
+  launchBackgroundConnects(self, root, servers, task.explicit);
   unit.lastTouchedAt = Date.now();
   return unit;
 }
@@ -206,7 +208,7 @@ async function loadRootCatalog(
 }
 
 /**
- * 派发全部 enabled 服务器的后台惰性连接（fire-and-forget，不阻塞调用方）。
+ * 派发未由显式请求接管的 enabled 服务器的后台惰性连接。
  * ensureConnected 内的登记在**任何 await 之前**同步完成（#1168 窗口 A），故本函数
  * 返回时 in-flight 标记已在册。
  */
@@ -214,9 +216,10 @@ function launchBackgroundConnects(
   self: McpMiddleware,
   root: string,
   servers: ServerConfig[],
+  explicit: ReadonlySet<string>,
 ): void {
   for (const server of servers) {
-    if (server.enabled === false) continue;
+    if (server.enabled === false || explicit.has(server.name)) continue;
     void self.ensureConnected(root, server.name).catch(() => {
       self.host.logger.warn(
         `dsh-mcp-manager: background connect ${server.name}@${root} failed (see entry error)`,
@@ -420,16 +423,22 @@ export class McpMiddleware {
    *  **配置读取开始前**就同步占位（Promise.resolve().then 把真正工作推迟一拍，但登记
    *  在同一同步段完成），堵住「两个调用都越过 units.get 判空」的窗口。
    *
-   *  init 何时 resolve：目录缓存（last-good）已载入、且 enabled 连接的 in-flight 任务已
+   *  init 何时 resolve：目录缓存（last-good）已载入、且后台连接的 in-flight 任务已
    *  登记之后——不等远端连接本身（连接是 fire-and-forget）。于是并发首次读拿到的一定是
    *  已完成目录载入的完整单元，而不是半初始化对象。
    */
-  async projectUnitFor(root: string | undefined): Promise<ProjectUnit | undefined> {
+  async projectUnitFor(
+    root: string | undefined,
+    explicitServer?: string,
+  ): Promise<ProjectUnit | undefined> {
     if (root === undefined) return undefined;
     // 在飞 init 优先于 units 查询：同根并发首次读共享同一次 init（#1168 窗口 B）。
     const registry = initRegistryFor(this);
     const pending = registry.get(root);
-    if (pending !== undefined) return awaitPendingInit(this, root, pending);
+    if (pending !== undefined) {
+      if (explicitServer !== undefined) pending.explicit.add(explicitServer);
+      return awaitPendingInit(this, root, pending);
+    }
     // 无在飞 init 且已有成单元：直接触达。
     const existing = this.units.get(root);
     if (existing !== undefined) {
@@ -437,7 +446,11 @@ export class McpMiddleware {
       return existing;
     }
     // 同步占位后再排队真正的工作：登记与判空在同一同步段，杜绝并发各建一份。
-    const task: InitTask = { promise: Promise.resolve(undefined), cancelled: false };
+    const task: InitTask = {
+      promise: Promise.resolve(undefined),
+      cancelled: false,
+      explicit: new Set(explicitServer === undefined ? [] : [explicitServer]),
+    };
     task.promise = Promise.resolve().then(() => runRootInit(this, root, task));
     registry.set(root, task);
     return awaitPendingInit(this, root, task);

@@ -1,5 +1,5 @@
 /** HTTP 连接受理相关用例注册；测试生命周期由调用方提供。 */
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
@@ -32,6 +32,7 @@ async function pendingServer() {
 
 export function registerHttpConnectionTests(): void {
   registerWriteTests();
+  registerColdConnectionTests();
   registerCase0();
   registerCase1();
   registerCase2();
@@ -47,6 +48,82 @@ export function registerHttpConnectionTests(): void {
   registerCase12();
   registerCase13();
   registerCase14();
+}
+
+function registerColdConnectionTests(): void {
+  it.each([0, 30])(
+    "冷启动 PATCH 启用遇状态保存失败不挂载，配置仍可重载并重试（%i ms）",
+    async (delay) => {
+      const { manager, store } = await pendingServer();
+      const deps = orchestratorPorts.get();
+      const original = deps.configStore;
+      const broken = '{"private":';
+      writeFileSync(manager.userStatePath, broken);
+      deps.configStore = {
+        ...original,
+        async saveUserState(...args) {
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+          await original.saveUserState(...args);
+        },
+      };
+      const message = "dsh-mcp-manager: user state save failed (invalid JSON or state)";
+      try {
+        const result = await serverRequest(manager)("PATCH", "?name=pending&scope=global", {
+          command: "new-command",
+          enabled: true,
+        });
+        expect(result).toEqual({ status: 400, payload: { error: message } });
+      } finally {
+        deps.configStore = original;
+      }
+      expect(summaryView(manager).servers[0]).toMatchObject({ status: "failed", error: message });
+      const unit = manager.middleware!.units.get("@global")!;
+      expect(unit.inFlight.has("pending")).toBe(false);
+      expect(unit.connections.has("pending")).toBe(false);
+      expect(poolLoader!.handles).toHaveLength(0);
+      expect(readFileSync(manager.userStatePath, "utf8")).toBe(broken);
+      // mcp.json 已成功提交，后续 user-state.json 失败不得回滚配置或毒化队列。
+      const disk = new McpStore(store.path);
+      await disk.load();
+      expect(disk.find("pending")?.command).toBe("new-command");
+      writeFileSync(manager.userStatePath, "{}");
+      await manager.acceptConnection("pending", "global");
+      await pollUntil("修复后只挂载一次", () => poolLoader!.handles.length === 1);
+      poolLoader!.settleReady();
+      await pollUntil("重试连接完成", () => unit.connections.get("pending")?.id !== undefined);
+      const id = unit.connections.get("pending")!.id;
+      (manager.ctx.tools as unknown as { entries: FakeToolEntry[] }).entries = [
+        { name: `mcp__${id}__tool` },
+      ];
+      await pollUntil(
+        "重试状态已发布",
+        () => summaryView(manager).servers[0].status === "connected",
+      );
+      expect(poolLoader!.handles).toHaveLength(1);
+      expect(summaryView(manager).servers[0].status).toBe("connected");
+    },
+  );
+
+  it("冷启动共享初始化只推迟显式连接的目标，状态写失败不影响其它服务器", async () => {
+    const { manager, store } = await pendingServer();
+    for (const name of ["second", "other"]) store.upsert(normalizeServer(quietServer(name)));
+    writeFileSync(manager.userStatePath, "{");
+    const opening = manager.middleware!.projectUnitFor("@global");
+    const failed = ["pending", "second"].map((name) =>
+      expect(manager.connect(name, "global")).rejects.toThrow("user state save failed"),
+    );
+    await Promise.all(failed);
+    const unit = (await opening)!;
+    await pollUntil(
+      "其它服务器仍自动挂载",
+      () => unit.connections.has("other") && poolLoader!.handles.length === 1,
+    );
+    expect([...unit.connections.keys()]).toEqual(["other"]);
+    expect([...unit.inFlight.keys()]).toEqual(["other"]);
+    expect(poolLoader!.handles).toHaveLength(1);
+    poolLoader!.settleReady();
+    await pollUntil("其它服务器已就绪", () => unit.connections.get("other")?.id !== undefined);
+  });
 }
 
 function registerCase0(): void {
@@ -405,8 +482,14 @@ function registerCase9(): void {
         throw new Error("fixture capture failed");
       };
       try {
+        // 独立触发首次惰性挂载，等它失败后再显式连接，不能依赖状态保存前抢跑。
+        const unit = (await manager.middleware!.projectUnitFor("@global"))!;
+        await pollUntil("首次惰性挂载失败", () => !unit.inFlight.has("pending"));
+        expect(poolLoader!.handles).toHaveLength(1);
+        expect(unit.connections.get("pending")?.status).toBe("failed");
         await manager.acceptConnection("pending", "global");
         await pollUntil("日志捕获失败", () => summaryView(manager).servers[0].status === "failed");
+        expect(poolLoader!.handles[0].state.disposed).toBe(true);
         expect(poolLoader!.handles.length).toBe(2);
         const oldHandle = poolLoader!.handles[1];
         logs.capture = capture;

@@ -373,6 +373,8 @@ A project POST can include both `cwd` and `serverCwd` in the body. The query par
 
 Legacy stdio POST bodies with only `cwd` use it for the child process and, for project writes, to locate the project. Global writes leave the session unchanged. A POST query with only `cwd` can locate the project without setting a child directory. Legacy PATCH bodies use `cwd` only for the child process. Refresh after upgrading the host. Old pages that omit the project directory on deletion will receive an error.
 
+A PATCH that enables a server saves its configuration before updating the user’s disable settings. If the second write fails, the request returns 400. The saved configuration remains in place and the request starts no new connection. Check both settings and resolve the storage error before retrying the connection.
+
 ### Storing configuration and disable settings
 
 - Server and tool disable settings share `user-state.json`. A missing file means an empty initial state.

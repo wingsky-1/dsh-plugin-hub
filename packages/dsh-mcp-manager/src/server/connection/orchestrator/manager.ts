@@ -611,7 +611,7 @@ export class McpManager {
     // 所有复用该任务的请求都等同一笔保存。SDK ready 仍在后台等待。
     const job: HttpConnection = {
       state: "connecting",
-      saved: mw.projectUnitFor(root).then(async (unit) => {
+      saved: mw.projectUnitFor(root, name).then(async (unit) => {
         if (this.httpConnections.get(key) !== job) throw new Error("connection request cancelled");
         if (unit === undefined) throw new Error(`workspace ${root} has no project MCP config`);
         await this.setServerDisabled(mw, root, name, false);
@@ -1781,7 +1781,7 @@ export class McpManager {
     const root = scope === SCOPE_PROJECT ? this.projectRoot : MIDDLEWARE_GLOBAL_ROOT;
     if (root === undefined)
       throw new Error("no active project session (call session with a cwd first)");
-    const unit = await mw.projectUnitFor(root);
+    const unit = await mw.projectUnitFor(root, name);
     if (unit === undefined) throw new Error(`workspace ${root} has no project MCP config`);
     await this.setServerDisabled(mw, root, name, false);
     // force 受控重建（#412）：半开卡在 connected 的连接也强制重建（切回前台/刷新
