@@ -74,16 +74,16 @@ beforeEach(() => {
 // releaseLifecycle() 同时复位生命周期端口表，故每个用例都要重新装配；
 // 组合根六张静态端口表同用 beforeEach/afterEach 配对释放。
 beforeEach(() => {
-  // 平台原生真实目录作 root：makeResolveRoot 内部走 normalizedProjectRoot（resolve + realpathSync），
+  // 平台原生真实目录作 root：makeResolveRoot 内部走 normalizedProjectRoot（resolve + realpathSync.native），
   // 嵌入 `@<root>/<server>` 的 root 必须与生产归一化结果逐字节一致（Windows 为反斜杠盘符路径，
-  // 且 realpathSync 消解 8.3 短名），不能写死 POSIX `/var/tmp/...`。
+  // 且 realpathSync.native 消解 8.3 短名），不能写死 POSIX `/var/tmp/...`。
   const rootParent = mkdtempSync(join(markerFreeTempParent(), "dsh-mcp-conc-root-"));
   const pDir = join(rootParent, "P");
   const wDir = join(rootParent, "W");
   mkdirSync(pDir, { recursive: true });
   mkdirSync(wDir, { recursive: true });
-  P_ROOT = realpathSync(pDir);
-  W_ROOT = realpathSync(wDir);
+  P_ROOT = realpathSync.native(pDir);
+  W_ROOT = realpathSync.native(wDir);
   tempDirs.push(rootParent);
 
   fixtureWorkspaceIds = makeFixtureWorkspaceIds();

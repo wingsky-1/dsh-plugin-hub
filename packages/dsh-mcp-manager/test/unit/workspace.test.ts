@@ -100,18 +100,18 @@ describe("makeResolveRoot 基本路由（#1137 语义 A：活动目录优先）"
 
   beforeEach(() => {
     // 平台原生绝对路径 + realpath：生产 makeResolveRoot 经 normalizedProjectRoot 做
-    // resolve + realpathSync（POSIX 的 /active-project 在 win32 会被解析成 <盘符>:\active-project）。
+    // resolve + realpathSync.native（POSIX 的 /active-project 在 win32 会被解析成 <盘符>:\active-project）。
     // 放在 markerFreeTempParent 下保证祖先无项目标记，findProjectRoot 回落 cwd 自身。
     dir = mkdtempSync(join(markerFreeTempParent(), "dsh-mcp-ws-"));
     const headerProject = join(dir, "header-project");
     activeProject = join(dir, "active-project");
     mkdirSync(headerProject, { recursive: true });
     mkdirSync(activeProject, { recursive: true });
-    activeProject = realpathSync(activeProject);
+    activeProject = realpathSync.native(activeProject);
     const store = new McpStore(join(dir, "global.json"));
     store.data = { version: 1, servers: [] };
     manager = new McpManager(fakeManagerCtx(), store);
-    session = { header: { cwd: realpathSync(headerProject) } };
+    session = { header: { cwd: realpathSync.native(headerProject) } };
     resolveRoot = makeResolveRoot(manager, (candidate) =>
       candidate === session ? activeProject : undefined,
     );

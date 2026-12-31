@@ -38,6 +38,7 @@ import {
   ROUTE_FENCE,
 } from "../../shared/interface.ts";
 import type { RouteName } from "../../shared/interface.ts";
+import { realpathWithMissing } from "../shared/interface.ts";
 import { apiPorts } from "./impl/service/index.ts";
 import { queryParam } from "./routes-helpers.ts";
 
@@ -185,7 +186,7 @@ async function writeRoot(
   const root = await manager.rootForRequest(scope, cwd);
   if (!isAbsolute(root)) throw new Error("invalid project cwd");
   const realRoot = await realpath(root);
-  await assertProjectRoot(realRoot, cwd);
+  assertProjectRoot(realRoot, cwd);
   return realRoot;
 }
 
@@ -207,21 +208,10 @@ function pathForComparison(path: string): string {
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 
-// 新项目可能还没有 .dsh；已有目录（包括目录联接）按物理路径比较。
-async function comparableDirectory(path: string): Promise<string> {
-  const canonical = await realpath(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-    return resolve(path);
-  });
-  return pathForComparison(canonical);
-}
-
-async function assertProjectRoot(root: string, cwd: string): Promise<void> {
-  const [home, globalDir, projectDir] = await Promise.all([
-    comparableDirectory(userHome()),
-    comparableDirectory(dshHome()),
-    comparableDirectory(join(root, ".dsh")),
-  ]);
+function assertProjectRoot(root: string, cwd: string): void {
+  const home = pathForComparison(realpathWithMissing(userHome()));
+  const globalDir = pathForComparison(realpathWithMissing(dshHome()));
+  const projectDir = pathForComparison(realpathWithMissing(join(root, ".dsh")));
   // 根发现会跳过 home 的标记并继续查父目录，不能因此接受直接指向 home 的请求。
   if (
     pathForComparison(cwd) === home ||

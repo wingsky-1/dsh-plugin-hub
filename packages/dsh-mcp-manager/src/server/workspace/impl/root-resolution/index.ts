@@ -7,10 +7,11 @@
  * makeResolveRoot。引用面经 workspace/interface.ts。
  */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { dshHome, userHome } from "../../../../../../../shared/dsh-home.js";
 import type { McpManager } from "../../../connection/interface.ts";
+import { realpathWithMissing } from "../../../shared/interface.ts";
 import type { ActiveWorkingDirectoryPort } from "../../../shared/interface.ts";
 import { MIDDLEWARE_GLOBAL_ROOT } from "../../../../shared/interface.ts";
 
@@ -55,14 +56,15 @@ export async function findProjectRoot(cwd: string | undefined): Promise<string> 
   return resolve(cwd ?? process.cwd());
 }
 
-/** 归一化项目根（realpath；失败回退 resolve）。中间层路由使用。 */
+/** 读取、会话和写请求共用物理根，避免短名与长名各开一份 store。 */
 export async function normalizedProjectRoot(cwd: string | undefined): Promise<string | undefined> {
   if (cwd === undefined || cwd === null || cwd === "") return undefined;
   const root = await findProjectRoot(cwd);
-  // 同一项目经符号链接进入时拼写不同，收敛到同一键防止连接池分裂。
   try {
-    return realpathSync(root);
+    return realpathWithMissing(root);
   } catch {
+    // 保留历史行为：遇到 ENOTDIR、EACCES、EINVAL 等异常时回退词法路径。
+    // 写守卫直接使用 realpathWithMissing，仍然保持 fail-closed。
     return root;
   }
 }

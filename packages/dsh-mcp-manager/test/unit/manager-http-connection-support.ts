@@ -1,6 +1,15 @@
 /** HTTP 连接受理相关用例注册；测试生命周期由调用方提供。 */
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogDirectory } from "../../src/server/catalog/interface.ts";
 import { callHandler, fakeRes, linkDirectory, pollUntil } from "../helpers.ts";
@@ -13,6 +22,7 @@ import { orchestratorPorts } from "../../src/server/connection/orchestrator/impl
 import { unitShapeFakeReq } from "./unit-shape-routes-support.ts";
 import {
   managerFixture,
+  tempDirs,
   loaderScript,
   poolLoader,
   summaryView,
@@ -321,10 +331,11 @@ function registerCase5(): void {
 function registerCase6(): void {
   describe("HTTP 连接受理与宿主连接", () => {
     it("项目 PATCH 保存期间切换会话，响应和写入仍属于原请求 root", async () => {
-      const { dir, manager } = await pendingServer();
-      const [firstRoot, secondRoot] = [join(dir, "first"), join(dir, "second")];
+      const { manager } = await pendingServer();
+      const [first, second] = workspaceInputs();
+      const firstRoot = realpathSync.native(first);
+      const secondRoot = realpathSync.native(second);
       const stores = [firstRoot, secondRoot].map((root, index) => {
-        mkdirSync(join(root, ".git"), { recursive: true });
         const store = new McpStore(join(root, "project.json"));
         store.upsert(normalizeServer(quietServer("shared", { command: `command-${index}` })));
         manager.projectStores.set(root, store);
@@ -344,11 +355,11 @@ function registerCase6(): void {
         await originalSave();
       };
       const route = makeRoutes(manager).find((item) => item.path === ROUTES.servers)!;
-      const url = `${ROUTES.servers}?name=shared&scope=project&cwd=${encodeURIComponent(firstRoot)}`;
+      const url = `${ROUTES.servers}?name=shared&scope=project&cwd=${encodeURIComponent(first)}`;
       const pending = callHandler(route, unitShapeFakeReq("PATCH", url, { enabled: false }));
       try {
         await pollUntil("项目 PATCH 已到保存闸门", () => saveStarted);
-        await manager.setSession(secondRoot);
+        await manager.setSession(second);
         release();
         const response = await pending;
         expect(response.status).toBe(202);
@@ -694,6 +705,13 @@ function registerCase14(): void {
   });
 }
 
+// 故意把 TEMP 原始拼写传给路由。只有库、连接和响应按物理根断言，子进程 cwd 保留原值。
+function workspaceInputs() {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-input-"));
+  tempDirs.push(dir);
+  return workspaces(dir);
+}
+
 function workspaces(dir: string) {
   const paths = ["A", "B", "C", "D"].map((name) => join(dir, name));
   for (const path of paths) mkdirSync(join(path, ".git"), { recursive: true });
@@ -704,6 +722,37 @@ function serverRequest(manager: ReturnType<typeof managerFixture>["manager"]) {
   const route = makeRoutes(manager).find((item) => item.path === ROUTES.servers)!;
   return (method: string, query: string, body?: unknown) =>
     callHandler(route, unitShapeFakeReq(method, ROUTES.servers + query, body));
+}
+
+async function assertProjectPathConverges(
+  manager: ReturnType<typeof managerFixture>["manager"],
+  dir: string,
+  inputCwd: string,
+  expectedRoot: string,
+  serverName: string,
+  query = "",
+  fields: Record<string, unknown> = {},
+) {
+  const root = realpathSync.native(expectedRoot);
+  manager.userStatePath = join(dir, "user-state.json");
+  await manager.initMiddleware();
+  await manager.setSession(inputCwd);
+  const response = await serverRequest(manager)("POST", query, {
+    ...quietServer(serverName),
+    scope: "project",
+    cwd: inputCwd,
+    ...fields,
+  });
+  expect(response.status).toBe(201);
+  expect(response.payload).toMatchObject({ summary: { projectRoot: root } });
+  expect(manager.projectRoot).toBe(root);
+  expect([...manager.projectStores.keys()]).toEqual([root]);
+  await pollUntil(
+    `${serverName} 进入真实 root 单元`,
+    () => manager.middleware?.units.get(root)?.connections.has(serverName) === true,
+  );
+  expect(manager.middleware?.units.has(inputCwd)).toBe(false);
+  return response;
 }
 
 /** 保留真实 save 链、序列化与原子落盘，仅令指定次写盘失败。 */
@@ -806,6 +855,76 @@ function registerConcurrentWrites() {
 }
 
 function registerDirectoryTests() {
+  it("全局 .dsh 尚不存在时，目录链接或 TEMP 短名祖先仍须在开库前拒绝", async () => {
+    const { manager, dir } = managerFixture("mcp-missing-home-");
+    // 故意保留原始 TEMP 拼写，Windows CI 下可包含 RUNNER~1。另建链接覆盖无短名的卷。
+    const project = mkdtempSync(join(tmpdir(), "mcp-global-parent-"));
+    const previous = process.env.DSH_HOME;
+    try {
+      mkdirSync(join(project, ".git"));
+      const root = realpathSync.native(project);
+      const alias = join(dir, "alias");
+      linkDirectory(project, alias);
+      const opened: string[] = [];
+      manager.projectStoreFor = async (path) => {
+        opened.push(String(path));
+        throw new Error("unexpected project store");
+      };
+      const request = serverRequest(manager);
+      const query = "?name=protected&scope=project&cwd=" + encodeURIComponent(root);
+      const denied = { status: 400, payload: { error: "invalid project cwd" } };
+      for (const parent of [alias, project]) {
+        process.env.DSH_HOME = join(parent, ".dsh");
+        expect(existsSync(process.env.DSH_HOME)).toBe(false);
+        expect(
+          await request("POST", "", { ...quietServer("new"), scope: "project", cwd: root }),
+        ).toEqual(denied);
+        expect(await request("PATCH", query, { enabled: false })).toEqual(denied);
+        expect(await request("DELETE", query)).toEqual(denied);
+        expect(opened).toEqual([]);
+        expect(manager.projectStores.size).toBe(0);
+        expect(existsSync(join(root, ".dsh"))).toBe(false);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = previous;
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("Windows 8.3 临时路径在会话、写根、store 和连接池中收敛为同一物理根", async (context) => {
+    if (process.platform !== "win32") {
+      context.skip();
+      return;
+    }
+    const shortTemp = tmpdir();
+    const nativeTemp = realpathSync.native(shortTemp);
+    // 只有当前进程确实通过含 ~ 的 8.3 路径访问临时目录时才运行这条 Windows 特例。
+    // 其余 Windows NTFS 配置仍由上面的跨平台目录链接回归覆盖，不把系统能力缺失误报成失败。
+    if (!shortTemp.includes("~") || shortTemp === nativeTemp) {
+      context.skip();
+      return;
+    }
+
+    const { manager, dir } = managerFixture("mcp-short-path-");
+    const project = mkdtempSync(join(nativeTemp, "mcp-83-project-"));
+    tempDirs.push(project);
+    mkdirSync(join(project, ".git"), { recursive: true });
+    const shortProject = join(shortTemp, basename(project));
+    const realProject = realpathSync.native(project);
+    expect(realpathSync.native(shortProject)).toBe(realProject);
+
+    const previous = process.env.DSH_HOME;
+    try {
+      // DSH_HOME 故意留在未创建状态，确保 assertProjectRoot 也走同一祖先归一口径。
+      process.env.DSH_HOME = join(dir, "missing-global-home");
+      await assertProjectPathConverges(manager, dir, shortProject, realProject, "short-path");
+    } finally {
+      if (previous === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = previous;
+    }
+  });
+
   it.each(["home", "parent", "dot-dsh"])(
     "项目目录链接 %s 不得写全局配置或打开项目库",
     async (kind) => {
@@ -856,36 +975,40 @@ function registerDirectoryTests() {
 
   it("项目真实路径与目录链接的读写共用一个库，定位允许末尾分隔符", async () => {
     const { manager, dir } = managerFixture("mcp-link-project-");
-    const [a, child] = workspaces(dir);
-    const root = realpathSync(a);
+    const [a, child] = workspaceInputs();
+    const root = realpathSync.native(a);
     const alias = join(dir, "alias");
     linkDirectory(a, alias);
     const request = serverRequest(manager);
-    const input = {
-      ...quietServer("one"),
-      scope: "project",
-      cwd: a,
-      enabled: false,
-      serverCwd: child,
-    };
     const query = (cwd: string) => "?cwd=" + encodeURIComponent(cwd);
-    const created = await request("POST", query(a + "/"), input);
-    expect(created.status).toBe(201);
-    expect(created.payload).toMatchObject({
-      server: { cwd: child },
-      summary: { projectRoot: root },
-    });
+    const created = await assertProjectPathConverges(
+      manager,
+      dir,
+      alias,
+      root,
+      "one",
+      query(alias + "/"),
+      { serverCwd: child },
+    );
+    expect(created.payload).toMatchObject({ server: { cwd: child } });
     const store = manager.projectStores.get(root)!;
     expect(store.path).toBe(join(root, ".dsh", "@wingsky-1", "dsh-mcp-manager", "mcp.json"));
-    expect((await request("POST", query(a), { ...input, name: "two", cwd: alias })).status).toBe(
-      201,
-    );
+    expect(
+      (
+        await request("POST", query(a), {
+          ...quietServer("two", { enabled: false }),
+          scope: "project",
+          cwd: alias,
+          serverCwd: child,
+        })
+      ).status,
+    ).toBe(201);
     const changed = await request("PATCH", query(alias) + "&name=one&scope=project", {
       serverCwd: null,
     });
     expect(changed.payload).toMatchObject({ summary: { projectRoot: root } });
     expect(store.find("one")).not.toHaveProperty("cwd");
-    for (const cwd of [a, alias]) {
+    for (const cwd of [a, root, alias]) {
       const result = await request("GET", query(cwd));
       expect(result.payload).toMatchObject({
         projectRoot: root,
@@ -922,8 +1045,8 @@ function registerWriteTests() {
   registerDirectoryTests();
   registerConcurrentWrites();
   it.each(["user", "dsh"])("拒绝 %s 家目录作为项目根，Windows 忽略大小写且不开库", async (home) => {
-    const { manager, dir } = managerFixture("mcp-home-");
-    const [a] = workspaces(dir);
+    const { manager } = managerFixture("mcp-home-");
+    const [a] = workspaceInputs();
     const windows = process.platform === "win32";
     const key = home === "dsh" ? "DSH_HOME" : windows ? "USERPROFILE" : "HOME";
     const previous = process.env[key];
@@ -951,8 +1074,8 @@ function registerWriteTests() {
   });
 
   it.each(["POST", "PATCH"])("%s 去掉 serverCwd 首尾空白并拒绝纯空白", async (method) => {
-    const { manager, dir } = managerFixture("mcp-trim-");
-    const [a, , c, d] = workspaces(dir);
+    const { manager } = managerFixture("mcp-trim-");
+    const [a, , c, d] = workspaceInputs();
     const request = serverRequest(manager);
     const input = { ...quietServer("same"), scope: "project", cwd: a, enabled: false };
     if (method === "PATCH") await manager.add({ ...input, cwd: d }, "project", a);
@@ -965,8 +1088,11 @@ function registerWriteTests() {
     });
     const response = await send(`  ${c}  `);
     expect(response.status).toBe(method === "POST" ? 201 : 200);
-    expect(response.payload).toMatchObject({ server: { cwd: c }, summary: { projectRoot: a } });
-    const disk = new McpStore(manager.projectStores.get(a)!.path);
+    expect(response.payload).toMatchObject({
+      server: { cwd: c },
+      summary: { projectRoot: realpathSync.native(a) },
+    });
+    const disk = new McpStore(manager.projectStores.get(realpathSync.native(a))!.path);
     expect(JSON.parse(readFileSync(disk.path, "utf8")).servers).toMatchObject([
       { name: "same", cwd: c },
     ]);
@@ -1071,12 +1197,12 @@ function registerWriteTests() {
   });
 
   it("新建和删除落盘失败时后续保存不带入失败的改动", async () => {
-    const { manager, dir } = managerFixture("mcp-write-error-");
-    const [a, b] = workspaces(dir);
+    const { manager } = managerFixture("mcp-write-error-");
+    const [a, b] = workspaceInputs();
     await manager.setSession(b);
     const src = normalizeServer(quietServer("same", { enabled: false }));
     await manager.add(src, "project", a);
-    const store = manager.projectStores.get(a)!;
+    const store = manager.projectStores.get(realpathSync.native(a))!;
     const save = store.save.bind(store);
     store.save = async () => {
       throw new Error("write failed");
@@ -1100,7 +1226,7 @@ function registerWriteTests() {
     const disk = new McpStore(store.path);
     await disk.load();
     expect(disk.data.servers.map((s) => s.name)).toEqual(["same", "other"]);
-    expect(manager.projectRoot).toBe(b);
+    expect(manager.projectRoot).toBe(realpathSync.native(b));
   });
 
   it("拒绝冲突的项目定位和不存在的目标目录", async () => {
@@ -1157,8 +1283,9 @@ function registerWriteTests() {
     const { dir, manager } = managerFixture("mcp-pin-");
     manager.userStatePath = join(dir, "user-state.json");
     await manager.initMiddleware();
-    const [a, b] = workspaces(dir);
-    const store = (await manager.projectStoreFor(a))!;
+    const [a, b] = workspaceInputs();
+    const root = realpathSync.native(a);
+    const store = (await manager.projectStoreFor(root))!;
     const save = store.save.bind(store);
     store.save = async () => {
       await manager.setSession(b);
@@ -1168,25 +1295,27 @@ function registerWriteTests() {
     const result = await request("POST", "", { ...quietServer("same"), scope: "project", cwd: a });
     expect(result.status).toBe(201);
     expect(result.payload).toMatchObject({
-      summary: { projectRoot: a, servers: [{ name: "same", scope: "project" }] },
+      summary: { projectRoot: root, servers: [{ name: "same", scope: "project" }] },
     });
-    expect(manager.projectRoot).toBe(b);
+    expect(manager.projectRoot).toBe(realpathSync.native(b));
     expect(manager.projectStore!.find("same")).toBeUndefined();
     const disk = new McpStore(store.path);
     await disk.load();
     expect(disk.find("same")!.command).toBe("dsh-noop-cmd");
     await pollUntil(
       "连接属于 A",
-      () => manager.middleware!.units.get(a)?.connections.has("same") === true,
+      () => manager.middleware!.units.get(root)?.connections.has("same") === true,
     );
-    expect(manager.middleware!.units.get(b)?.connections.has("same")).not.toBe(true);
+    expect(manager.middleware!.units.get(realpathSync.native(b))?.connections.has("same")).not.toBe(
+      true,
+    );
   });
 
   it("stdio 目录 C 传给连接器，PATCH 省略保留、显式清空删除，旧 cwd 可更新为 D", async () => {
     const { manager, dir } = managerFixture("mcp-child-");
     manager.userStatePath = join(dir, "user-state.json");
     await manager.initMiddleware();
-    const [a, b, c, d] = workspaces(dir);
+    const [a, b, c, d] = workspaceInputs();
     await manager.setSession(b);
     const request = serverRequest(manager);
     const query = "?name=same&scope=project&cwd=" + encodeURIComponent(a);
@@ -1197,12 +1326,19 @@ function registerWriteTests() {
       serverCwd: c,
     });
     expect(created.status).toBe(201);
-    expect(created.payload).toMatchObject({ server: { cwd: c }, summary: { projectRoot: a } });
+    expect(created.payload).toMatchObject({
+      server: { cwd: c },
+      summary: { projectRoot: realpathSync.native(a) },
+    });
     await pollUntil("连接器收到配置", () => poolLoader!.handles.length === 1);
     expect(poolLoader!.handles[0].config).toMatchObject({ cwd: c, command: "dsh-noop-cmd" });
-    expect(manager.middleware!.units.get(a)?.connections.has("same")).toBe(true);
-    expect(manager.middleware!.units.get(b)?.connections.has("same")).not.toBe(true);
-    const store = manager.projectStores.get(a)!;
+    expect(manager.middleware!.units.get(realpathSync.native(a))?.connections.has("same")).toBe(
+      true,
+    );
+    expect(manager.middleware!.units.get(realpathSync.native(b))?.connections.has("same")).not.toBe(
+      true,
+    );
+    const store = manager.projectStores.get(realpathSync.native(a))!;
     const reload = async () => {
       const disk = new McpStore(store.path);
       await disk.load();
@@ -1234,14 +1370,14 @@ function registerWriteTests() {
       ).status,
     ).toBe(200);
     expect(await reload()).not.toHaveProperty("cwd");
-    expect(manager.projectRoot).toBe(b);
+    expect(manager.projectRoot).toBe(realpathSync.native(b));
   });
 
   it.each(["global", "project"])(
     "旧 POST %s 单 cwd 与新请求的缺省、清空分别落盘",
     async (scope) => {
-      const { manager, dir } = managerFixture("mcp-legacy-");
-      const [a, b, c] = workspaces(dir);
+      const { manager } = managerFixture("mcp-legacy-");
+      const [a, b, c] = workspaceInputs();
       await manager.setSession(b);
       const request = serverRequest(manager);
       const input = { ...quietServer("old"), scope, enabled: false };
@@ -1258,14 +1394,16 @@ function registerWriteTests() {
           .status,
       ).toBe(400);
       const disk = new McpStore(
-        scope === "project" ? manager.projectStores.get(a)!.path : manager.store.path,
+        scope === "project"
+          ? manager.projectStores.get(realpathSync.native(a))!.path
+          : manager.store.path,
       );
       await disk.load();
       expect(disk.data.servers.map((s) => s.name)).toEqual(["old", "missing", "null"]);
       expect(disk.find("old")!.cwd).toBe(cwd);
       expect(disk.find("missing")).not.toHaveProperty("cwd");
       expect(disk.find("null")).not.toHaveProperty("cwd");
-      expect(manager.projectRoot).toBe(b);
+      expect(manager.projectRoot).toBe(realpathSync.native(b));
     },
   );
 }

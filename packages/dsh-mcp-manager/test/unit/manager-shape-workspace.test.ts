@@ -153,7 +153,9 @@ describe("#770 B2：symlink 双拼写收敛到同一项目根", () => {
   it("symlink 拼写仍发现同一项目", async () => {
     await symlinkFixture(async ({ realProj, linkCwd }) => {
       // 两侧 realpath 对比：发现透过 symlink 不丢标记，只拼写不同。
-      expect(realpathSync(await findProjectRoot(linkCwd))).toBe(realpathSync(realProj));
+      expect(realpathSync.native(await findProjectRoot(linkCwd))).toBe(
+        realpathSync.native(realProj),
+      );
     });
   });
 
@@ -162,7 +164,7 @@ describe("#770 B2：symlink 双拼写收敛到同一项目根", () => {
       const fromReal = await normalizedProjectRoot(realCwd);
       const fromLink = await normalizedProjectRoot(linkCwd);
       expect(fromLink).toBe(fromReal);
-      expect(fromLink).toBe(realpathSync(realProj));
+      expect(fromLink).toBe(realpathSync.native(realProj));
     });
   });
 

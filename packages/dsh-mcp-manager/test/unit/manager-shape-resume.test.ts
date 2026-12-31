@@ -162,8 +162,8 @@ function registerCrossRootResume() {
     const subB = join(projB, "work");
     mkdirSync(subA, { recursive: true });
     mkdirSync(subB, { recursive: true });
-    const rootA = realpathSync(projA);
-    const rootB = realpathSync(projB);
+    const rootA = realpathSync.native(projA);
+    const rootB = realpathSync.native(projB);
     const storeA = new McpStore(join(projA, ".dsh", "mcp.json"));
     storeA.data = { version: 1, servers: [normalizeServer(quietServer("a1"))] };
     const storeB = new McpStore(join(projB, ".dsh", "mcp.json"));
@@ -190,8 +190,8 @@ function registerCrossRootResume() {
     mkdirSync(join(projB, ".git"), { recursive: true });
     const subA = join(projA, "work");
     mkdirSync(subA, { recursive: true });
-    const rootA = realpathSync(projA);
-    const rootB = realpathSync(projB);
+    const rootA = realpathSync.native(projA);
+    const rootB = realpathSync.native(projB);
     const storeA = new McpStore(join(projA, ".dsh", "mcp.json"));
     storeA.data = { version: 1, servers: [normalizeServer(quietServer("a1"))] };
     const storeB = new McpStore(join(projB, ".dsh", "mcp.json"));

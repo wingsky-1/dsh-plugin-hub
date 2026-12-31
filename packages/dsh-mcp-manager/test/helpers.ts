@@ -24,9 +24,11 @@ import { dshHome, userHome } from "../../../shared/dsh-home.js";
 function canonicalPathForCompare(target: string): string {
   let real = resolve(target);
   try {
-    real = realpathSync(real);
-  } catch {
-    // 目标尚未落盘时退回 resolve 形式参与比较。
+    real = realpathSync.native(real);
+  } catch (error) {
+    // 只检查现存标记，尚未创建的候选不可能命中。
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return "";
   }
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
@@ -64,7 +66,7 @@ function assertMarkerFreeDir(
  */
 export function markerFreeTempParent() {
   const explicitTemp = ["TMPDIR", "TMP", "TEMP"].some((key) => process.env[key] !== undefined);
-  const parent = realpathSync(explicitTemp ? tmpdir() : "/var/tmp");
+  const parent = realpathSync.native(explicitTemp ? tmpdir() : "/var/tmp");
   const userHomePath = canonicalPathForCompare(userHome());
   const globalDshHomes = new Set([
     canonicalPathForCompare(dshHome()),

@@ -6,7 +6,8 @@
  * 不认字面量。根目录只认 `DSH_HOME` 一个变量（经仓库共享层 `shared/dsh-home.js`），
  * 隔离验证换掉它即换掉全部落盘位置。
  */
-import { basename, dirname, join } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { dshHome } from "../../../../../shared/dsh-home.js";
 import { pluginHome } from "../../../../../shared/paths.js";
 
@@ -42,6 +43,24 @@ export const LEGACY_LAYOUT = {
   config: "dsh-mcp.json",
   userState: "dsh-mcp-user-state.json",
 } as const;
+
+/** 只对缺失的尾段作词法拼接。native 与 fs.promises.realpath 一样会展开 Windows 8.3 短名。 */
+export function realpathWithMissing(path: string): string {
+  const absolute = resolve(path);
+  const missing: string[] = [];
+  let current = absolute;
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), ...missing.reverse());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const parent = dirname(current);
+    if (parent === current) return absolute;
+    missing.push(basename(current));
+    current = parent;
+  }
+}
 
 /** 本插件私有目录。 */
 export function mcpManagerHome(): string {

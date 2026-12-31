@@ -9,7 +9,7 @@
  *
  * 全部离线、无网络、无真实凭据；文件系统 fixture 落 mkdtemp 隔离目录。
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -96,7 +96,7 @@ describe("makeResolveRoot 跟随活动目录（#1137 语义 A）", () => {
     const w = project("w");
     const session = { header: { cwd: p } };
     const resolveRoot = resolverFor((candidate) => (candidate === session ? w : undefined));
-    expect(await resolveRoot({ session })).toBe(w);
+    expect(await resolveRoot({ session })).toBe(realpathSync.native(w));
   });
 
   it("W→P 切回：下一次调用重新使用 P，无上一工作区污染", async () => {
@@ -106,11 +106,11 @@ describe("makeResolveRoot 跟随活动目录（#1137 语义 A）", () => {
     let current = p;
     const resolveRoot = resolverFor((candidate) => (candidate === session ? current : undefined));
 
-    expect(await resolveRoot({ session })).toBe(p);
+    expect(await resolveRoot({ session })).toBe(realpathSync.native(p));
     current = w;
-    expect(await resolveRoot({ session })).toBe(w);
+    expect(await resolveRoot({ session })).toBe(realpathSync.native(w));
     current = p;
-    expect(await resolveRoot({ session })).toBe(p);
+    expect(await resolveRoot({ session })).toBe(realpathSync.native(p));
   });
 
   it("每次调用取一次快照：同一次调用内目录变更不改投（已在飞的调用固定 root）", async () => {
@@ -126,7 +126,7 @@ describe("makeResolveRoot 跟随活动目录（#1137 语义 A）", () => {
 
     const pending = resolveRoot({ session });
     // 调用进行中：活动目录被切走，但已在飞的调用必须仍以起始快照 p 为准。
-    expect(await pending).toBe(p);
+    expect(await pending).toBe(realpathSync.native(p));
     // 一次调用只读一次活动目录（快照语义，不是每次 await 都重读）。
     expect(reads).toBe(1);
     expect(p).not.toBe(w);
@@ -167,7 +167,7 @@ describe("makeResolveRoot 跟随活动目录（#1137 语义 A）", () => {
     rmSync(deleted, { recursive: true, force: true });
     const deletedPort = resolverFor(() => deleted);
     const deletedRoot = await deletedPort({ session });
-    expect(deletedRoot === undefined || deletedRoot === p).toBe(false);
+    expect(deletedRoot === undefined || deletedRoot === realpathSync.native(p)).toBe(false);
   });
 
   it("无 agent 但显式 @global 仍可达（全局仅 runtime 来源）", async () => {

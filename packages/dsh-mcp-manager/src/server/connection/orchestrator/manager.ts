@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { SseHub } from "../../../../../../shared/sse-hub.js";
 import type { Context, LoggerService } from "@deepseek-ai/cordis";
 import type { ServerConfig } from "../../config/interface.ts";
@@ -43,6 +43,7 @@ import { orchestratorPorts } from "./impl/service/index.ts";
 import {
   fileMode,
   readRegisteredTools,
+  realpathWithMissing,
   readTextFile,
   writeFileAtomic,
 } from "../../shared/interface.ts";
@@ -1593,7 +1594,8 @@ export class McpManager {
   private readonly storeWrites = new Map<string, Promise<void>>();
 
   private withStoreWriteLock<T>(store: McpStore, write: () => Promise<T>): Promise<T> {
-    const path = resolve(store.path);
+    // 同步确定队列键，避免异步解析改变入队顺序。原子替换以父目录和文件名为准。
+    const path = join(realpathWithMissing(dirname(store.path)), basename(store.path));
     const key = process.platform === "win32" ? path.toLowerCase() : path;
     const previous = this.storeWrites.get(key) ?? Promise.resolve();
     // 调用方直接等待 result，下一笔只等清理后的 tail。这样成功写的同步连接处理

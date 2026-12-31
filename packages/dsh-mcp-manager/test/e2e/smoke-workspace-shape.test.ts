@@ -9,7 +9,7 @@
 // import 实例纪律（与原文件一致，不得改动）：lib/index.js 是自包含 bundle、有自己一份已装配的
 // 六张静态端口单例；本文件同时从 src 域门面取符号，故按同实参、同顺序手装组合根端口
 // （重复装配会抛，故 beforeAll 只装一次、afterAll 逆序释放）。
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -104,7 +104,7 @@ describe("项目根发现（findProjectRoot / setSession）", () => {
     const root = await findProjectRoot(leetcode);
     expect(root).toBe(leetcode);
     await manager.setSession(leetcode);
-    expect(manager.projectRoot).toBe(leetcode);
+    expect(manager.projectRoot).toBe(realpathSync.native(leetcode));
     expect(manager.projectStore !== undefined).toBeTruthy();
     expect(
       (manager.summary() as unknown as { servers: { scope: string }[] }).servers.filter(
@@ -139,7 +139,7 @@ describe("项目根发现（findProjectRoot / setSession）", () => {
 
   it("切回带 .dsh 的项目：加载项目级 store", async () => {
     await manager.setSession(proj);
-    expect(manager.projectRoot).toBe(proj);
+    expect(manager.projectRoot).toBe(realpathSync.native(proj));
     expect(manager.projectStore !== undefined).toBeTruthy();
   });
 });
@@ -217,7 +217,7 @@ describe("目录数据源按工作区计算（切换工作区不抖动）", () =
 
   it("同名碰撞取项目条目（项目优先，#770-11）", async () => {
     // projB 里放一台与全局同名的服务器（描述打标，用于断言取的是项目条目）。
-    const storeB = (await manager.projectStoreFor(rootB))!;
+    const storeB = (await manager.projectStoreFor(realpathSync.native(rootB)))!;
     storeB.upsert(
       normalizeServer({
         name: "g1",
@@ -235,8 +235,8 @@ describe("目录数据源按工作区计算（切换工作区不抖动）", () =
   });
 
   it("projectStoreFor 缓存复用（同 root 返回同一实例）", async () => {
-    const first = await manager.projectStoreFor(rootA);
-    const second = await manager.projectStoreFor(rootA);
+    const first = await manager.projectStoreFor(realpathSync.native(rootA));
+    const second = await manager.projectStoreFor(realpathSync.native(rootA));
     expect(first).toBe(second);
   });
 

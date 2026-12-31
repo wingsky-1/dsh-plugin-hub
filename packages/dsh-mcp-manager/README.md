@@ -290,7 +290,7 @@ await ctx.wsMcpManager.registerServer({
 
 `/api/dsh-mcp/servers` 的项目级 POST 在请求体传 `scope: "project"`、`cwd`（项目定位），PATCH 和 DELETE 在查询参数传 `scope`、`name`、`cwd`。缺失或无效的项目目录返回 400。stdio 表单用 `serverCwd` 指定子进程目录，留空传 `null` 清除。服务端去掉 `serverCwd` 字符串首尾空白，全空白返回 400。PATCH 省略两个目录字段时保留原值。HTTP 服务不保存子进程目录。
 
-项目 POST 的请求体可同时传 `cwd` 与 `serverCwd`。定位也可用查询参数 `cwd`，两处同传时必须指向同一目录。项目根按真实路径校验，拒绝用户主目录及与全局配置碰撞的目录。全局 POST 和所有 PATCH 的请求体中，`cwd` 和 `serverCwd` 均表示子进程目录，同传返回 400。
+项目 POST 的请求体可同时传 `cwd` 与 `serverCwd`。定位也可用查询参数 `cwd`，两处同传时必须指向同一目录。项目根按真实路径校验，拒绝用户主目录及与全局配置碰撞的目录。即使 `.dsh` 尚未创建，也会解析现有祖先目录的链接和 Windows 短名后再比较。全局 POST 和所有 PATCH 的请求体中，`cwd` 和 `serverCwd` 均表示子进程目录，同传返回 400。
 
 旧客户端只传请求体 `cwd` 时，stdio POST 仍用它设置子进程目录，项目级还用它定位项目，全局不切换会话。也可只用 POST 查询参数 `cwd` 定位项目并省略子进程目录。PATCH 的旧请求体 `cwd` 只修改子进程目录。升级宿主后请刷新页面，旧页面省略项目定位的删除将被拒绝。
 
